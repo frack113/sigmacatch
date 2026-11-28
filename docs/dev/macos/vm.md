@@ -98,9 +98,11 @@ look like the same symptom, which is why all three are written down:
    # boot script: -drive if=pflash,format=raw,file="$OVMF_VARS"
    ```
 
-   Then select **MacOS** once in the picker and press **Ctrl+Enter** (with
-   `Misc/Security/AllowSetDefault=true`) to store it as the default. After
-   that, cold starts go straight to the Apple logo.
+   Then select **MacOS** once in the picker and press **Ctrl+Enter** (not
+   Enter; with `Misc/Security/AllowSetDefault=true`) to store it as the
+   default. Plain Enter boots the entry but does not store it, so the picker
+   comes back on the next cold start. After that, cold starts go straight to
+   the Apple logo.
 
    Rollback to a virgin NVRAM: delete `ovmf-vars-4m.fd`, re-run the
    `qemu-img convert` above; the next boot needs one manual selection again.
