@@ -60,6 +60,10 @@ cargo clippy -p sigmacatch --no-default-features --features auditd,builtin,sysmo
 cargo clippy -p sigmacatch --no-default-features --features auditd,builtin,ebpf -- -W warnings
 ```
 
+The Linux release archive follows the `ubuntu-latest` runner image, so its
+glibc requirement moves with that image (Ubuntu 26.04 currently means glibc
+2.42). Build locally on an older LTS if you need broader compatibility.
+
 `SIGMACATCH_EBPF_OBJECT` may point at a prebuilt probe object. It must be
 built from the current wire format and expose the `EVENTS_ABI_V2` map; an
 older object is rejected at load time instead of decoding records with stale
@@ -128,17 +132,12 @@ The event model and the `eslogger` NDJSON parser are platform-independent and
 also run on Linux with the same feature. The ES client and the process-spawning
 code are compiled and tested only on macOS.
 
-The macOS executable cannot be linked from Linux: the `x86_64-apple-darwin`
-linker needs the macOS SDK and its frameworks. A compile-only cross-check is
-still useful before a PR:
-
-```bash
-CRATE_CC_NO_DEFAULTS=1 CC_x86_64_apple_darwin=cc AR_x86_64_apple_darwin=ar \
-  cargo clippy --target x86_64-apple-darwin --all-targets -p sigmacatch \
-  --no-default-features --features macos
-```
-
-CI builds and tests the binary on a `macos-15-intel` runner.
+The macOS executable cannot be linked from Linux: the `aarch64-apple-darwin`
+and `x86_64-apple-darwin` linkers need the macOS SDK and its frameworks. The C
+dependencies (tree-sitter) do not cross-compile without that SDK either, so the
+macOS CI jobs are the build and test gate; use a Mac for a local build. Releases
+ship two archives, built natively on `macos-latest` (arm64,
+`aarch64-apple-darwin`) and `macos-15-intel` (x86_64, `x86_64-apple-darwin`).
 
 ## Windows cross-compilation (from Linux)
 

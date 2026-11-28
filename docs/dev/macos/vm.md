@@ -23,15 +23,35 @@ analogue of the [Windows dev VM](../windows/vm.md).
   --locked --target x86_64-apple-darwin -p sigmacatch --no-default-features
   --features macos --all-targets`, `cargo clippy --all-targets
   --no-default-features --features macos -- -W warnings`, `cargo test --locked
-  -p sigmacatch --no-default-features --features macos`, i.e. the same commands
-  as the macOS CI jobs. `clippy` and `rustfmt` are separate components:
+  -p sigmacatch --no-default-features --features macos`. The guest is x86_64
+  and keeps the explicit `--target`; the GitHub `macos-latest` runner is arm64
+  and builds natively. `clippy` and `rustfmt` are separate components:
   `rustup component add clippy rustfmt`. A macOS binary cannot be produced from
-  a Linux host — no Apple SDK, no linker — so this guest is the only local
-  alternative to the macOS CI jobs; the Endpoint Security *runtime* still
-  needs root and an interactive TCC approval (see [Build](../build.md)).
+  a Linux host — no Apple SDK, no linker — so this guest is the local x86_64
+  alternative to the macOS CI jobs; both the x86_64 and arm64 releases are
+  covered by CI. The Endpoint Security *runtime* still needs root and an
+  interactive TCC approval (see [Build](../build.md)).
 - Auto-updates fully locked (system and user plists: check/download/install/
   critical all false). Re-verify the locks after any update attempt — a
   Sequoia VM got force-upgraded to Tahoe despite the locks.
+
+### arm64: CI, or reims-vgpu
+
+Upstream QEMU has no usable arm64 macOS machine on this x86_64 host: `vmapple`
+needs an Apple Silicon host and a macOS 12 Virtualization.framework guest, and
+[`cylance/macos-arm64-emulation`](https://github.com/cylance/macos-arm64-emulation)
+only boots an arm64e kernel/ramdisk.
+
+[`reims-vgpu`](https://github.com/steelbrain/reims-vgpu) is the exception: it
+ships a patched QEMU, the Ambrosia firmware and a Vulkan vGPU, and runs arm64
+macOS 14–27 under TCG on x86_64 Linux (14, 15 and 26 tested), with graphics on
+the host GPU. It is beta, needs Linux 7.2+, KVM, Vulkan and `/dev/udmabuf`, and
+TCG makes CPU-heavy builds slow; it also downloads a ~25 GB IPSW. UTM, Tart,
+VirtualBuddy and Anka need Apple Silicon for macOS guests; OSX-KVM and
+Docker-OSX are x86_64-only.
+
+The `macos-latest` CI job remains the arm64 test gate; this x86_64 guest remains
+the local x86_64 test box.
 
 ## The settings that are load-bearing
 
@@ -78,9 +98,11 @@ look like the same symptom, which is why all three are written down:
    # boot script: -drive if=pflash,format=raw,file="$OVMF_VARS"
    ```
 
-   Then select **MacOS** once in the picker and press **Ctrl+Enter** (with
-   `Misc/Security/AllowSetDefault=true`) to store it as the default. After
-   that, cold starts go straight to the Apple logo.
+   Then select **MacOS** once in the picker and press **Ctrl+Enter** (not
+   Enter; with `Misc/Security/AllowSetDefault=true`) to store it as the
+   default. Plain Enter boots the entry but does not store it, so the picker
+   comes back on the next cold start. After that, cold starts go straight to
+   the Apple logo.
 
    Rollback to a virgin NVRAM: delete `ovmf-vars-4m.fd`, re-run the
    `qemu-img convert` above; the next boot needs one manual selection again.
