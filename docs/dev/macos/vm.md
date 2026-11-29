@@ -70,12 +70,24 @@ one (2222 belongs to the x86_64 guest), and Remote Login still has to be
 enabled inside the guest (`System Settings > General > Sharing`, or `sudo
 systemsetup -setremotelogin on` from a Terminal).
 
-What it is good for: **running** an arm64 binary built by the x86_64 guest
-(`scp -P 2223 target/aarch64-apple-darwin/release/sigmacatch frack113@127.0.0.1:~`)
-and, with root and a TCC approval, the Endpoint Security runtime. What it is not:
-a build box. TCG emulates every instruction, so a cold `cargo build` of this
-workspace takes hours; compile on the x86_64 guest instead and copy the binary
-over. `macos-latest` remains the arm64 gate for anything that must run in CI.
+It has its own toolchain since 2026-11-29 — Command Line Tools (Apple clang
+21.0.0, installed with `softwareupdate -i "Command Line Tools for Xcode 27.2"`)
+and Rust 1.100.1 installed natively with rustup — so it builds, lints and tests
+the way the `macos-latest` runner does, and TCG only makes it slow. Measured on
+this host, 8 vCPU, `-p sigmacatch --no-default-features --features macos`,
+`--locked`, after the dependency download:
+
+| Step | arm64 guest (TCG) | x86_64 guest (KVM) |
+|---|---|---|
+| `cargo build --all-targets` | 25 min 04 | ~1 min 20 |
+| `cargo test` | 12 min 12 | ~1 min |
+| `cargo clippy -- -W warnings` | 7 min 45 | ~2 min |
+
+`cargo test` there is the arm64 run: 19 suites, 54 tests, all passing; `clippy`
+reports zero warnings. That makes the guest an arm64 **build and test** box, not
+just a binary runner — and its binary is the one to try with root and a TCC
+approval for the Endpoint Security runtime, which `macos-latest` cannot do
+either. `macos-latest` remains the release gate.
 
 ## The settings that are load-bearing
 
