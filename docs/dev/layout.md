@@ -21,16 +21,16 @@ built outside it.*
         style="display:block;width:100%;aspect-ratio:1162/1096;border:0;margin:0 auto"></iframe>
 <!-- markdownlint-enable MD033 -->
 
-*Which crate depends on which. `CollectorKind` — the contract the runner
-drives — is implemented by the two orchestrators (`WindowsCollector`,
-`LinuxCollector`, in the binary) and by the two self-contained inputs
-(`evtx`, `macos`); the other collector crates implement `EventProducer` and are
-spawned by their orchestrator. Drag to pan, scroll to zoom — the Flow animation
+*Which crate depends on which. Drag to pan, scroll to zoom — the Flow animation
 starts on its own.*
 
 `sigmacatch-core` (`common/core`) owns the `exchange` data models, `evtx_reader`
 and the shared regression vocabulary; `sigmacatch-detection` (`detection/`)
 owns the engine; `sigmacatch-runner` (`runner/`) owns the loop.
+`CollectorKind` — the contract the runner drives — is implemented by the two
+orchestrators (`WindowsCollector`, `LinuxCollector`, in the binary) and by the
+two self-contained inputs (`evtx`, `macos`); the other collector crates implement
+`EventProducer` and are spawned by their orchestrator.
 `sigma-regression` handles `info.yml`, and `sigmacatch-output-regression`
 (`persist/regression`) writes the sets. `regressiondata-check` reuses the
 detection engine plus the common modules according to each entry's `LogType`.

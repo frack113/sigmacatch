@@ -25,8 +25,7 @@ runs the detection engine and the regression generation off it.
 
 Behaviour the diagram cannot show: `--dry-run` stops after building the engine
 (no repo, no logs); an empty resolved channel list warns and returns; the stop
-file is polled every 500 ms; `--evtx` keeps the 30-second generation cycle but
-has no stop-file poller.
+file is polled every 500 ms.
 
 ## The 30-second cycle
 

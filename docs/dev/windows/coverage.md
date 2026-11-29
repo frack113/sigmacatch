@@ -79,10 +79,12 @@ match on a sigmacatch host:
   per-process GUID. Pivoting on `ProcessGuid` is impossible; `ProcessId` +
   `Image` + `UtcTime` is the equivalent. No rule of the 3807 in SigmaHQ reads
   the field, so nothing in the corpus depends on it.
-- **`Hashes`** — present on 1, 6, 7 and on 23/26 when the file is still
-  readable (SHA1/SHA256/MD5/IMPHASH computed in user mode from the file on
-  disk, first 16 MiB). EID 15 (`Hash`) and 29 (`Hashes`) are narrower: one SHA1
-  pass, no PE parse. On 6/7 it is computed once per image path and cached.
+- **`Hashes`** — present on 1, 6, 7 (computed once per image path and cached)
+  and on 23/26 when the content is still readable, which it usually is because
+  the disposition is reported in the pre-operation; an unreadable file leaves the
+  field out. The value is `SHA1/SHA256/MD5/IMPHASH` computed in user mode from the
+  file on disk, first 16 MiB. EID 15 (`Hash`) and 29 (`Hashes`) are narrower: one
+  SHA1 pass, no PE parse.
 - **Authenticode** — `Signed` and `SignatureStatus` on 6/7 come from
   `WinVerifyTrust`, with a second pass through the security catalogs (most
   Windows binaries are catalog-signed, and reporting them as unsigned would be
@@ -91,9 +93,6 @@ match on a sigmacatch host:
   embedded-signed images and absent for catalog-signed ones.
 - **`User` / `LogonId` / `IntegrityLevel`** — `User` is present on 1, 3, 5, 7
   and 500; `LogonId`/`LogonGuid` and `IntegrityLevel` outside EID 1 are absent.
-- **`Hashes` on EID 23/26** — best effort: the disposition is reported in the
-  pre-operation, so the content is usually still readable and the file is hashed;
-  an unreadable file leaves the field out.
 - **Version fields** (`FileVersion`, `Description`, `Product`, `Company`,
   `OriginalFileName`) come from the PE version resource and are present on
   EID 7.
