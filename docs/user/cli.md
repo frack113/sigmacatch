@@ -108,13 +108,18 @@ The release Linux archive carries `sigmacatch-linux-sysmon` (standard:
 
 ## Windows: which sources run
 
-There is no flag for this — the build and the machine decide:
+There is no flag for this — the binary name and the machine decide:
 
-| Build | Sources |
-|---|---|
-| `winevt` (default) | Event Log channels only |
-| `winevt,etw` | Event Log channels + native ETW, no Sysmon needed |
-| `winevt,etw,driver` | Event Log channels + the kernel driver when it is loaded, else native ETW |
+| Binary | Build | Sources |
+|---|---|---|
+| `sigmacatch-windows-sysmon.exe` | `winevt,evtx` | Event Log channels (including `Microsoft-Windows-Sysmon/Operational` when Sysmon is installed) + one-shot EVTX |
+| `sigmacatch-windows-etw.exe` | `winevt,evtx,etw,driver` | Event Log channels + native ETW, no Sysmon needed; the kernel driver when loaded, else native ETW; + one-shot EVTX |
+
+The `-sysmon` binary is the Event Log route and does not require Sysmon for
+Windows. The `-etw` binary is the native route; it still reads the Event Log
+channels and adds ETW/driver. Source builds use the same features:
+`cargo build` is `winevt+evtx`; add `--features etw,driver` for the native
+route.
 
 On macOS the `macos` feature selects the single Endpoint Security collector
 (`macos-es`): the native `endpoint-sec` client when the binary is entitled,

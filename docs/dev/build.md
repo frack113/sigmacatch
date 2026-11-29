@@ -89,9 +89,10 @@ cargo build --release -p sigmacatch --features etw,driver  # + kernel sensor cli
 cargo build --release -p sigmacatch --no-default-features --features winevt  # winevt only
 ```
 
-The release ships a single Windows binary built with `winevt,evtx` (live
-Event Log + one-shot EVTX). The `etw` and `driver` source-build options are
-not part of that artefact.
+The release ships two Windows binaries: `sigmacatch-windows-sysmon.exe`
+(`winevt,evtx`, Event Log route) and `sigmacatch-windows-etw.exe`
+(`winevt,evtx,etw,driver`, native ETW/driver route). Both include the
+one-shot EVTX writer.
 
 The **winevt** collector uses the native Winevt API on the resolved channels
 and requires admin rights for the `Security` and `System` channels. The
@@ -124,9 +125,9 @@ settings. Driver and collector both depend on `sensor/windows/protocol/`
 (`sigmacatch-driver-protocol`: wire record + IOCTLs, protocol version 6): a
 mismatched pair logs a warning and the collector runs on ETW alone.
 
-> The `etw` feature has no dedicated CI job — the Windows CI job builds
-> `winevt` and `winevt+evtx`. Cross-build it before a PR:
-> `cargo xwin build --release --target x86_64-pc-windows-msvc -p sigmacatch --features winevt,etw`.
+> The Windows CI job builds and clippies both release flavours, including
+> `winevt,evtx,etw,driver`. Cross-build the ETW route locally when touching it:
+> `cargo xwin build --release --target x86_64-pc-windows-msvc -p sigmacatch --features winevt,etw,driver`.
 
 ## macOS
 
