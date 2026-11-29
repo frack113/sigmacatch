@@ -199,13 +199,20 @@ fn check_entry(
     let errs = validate_declared_tests(info, info_dir);
     if !errs.is_empty() {
         let msg = errs.join("; ");
-        r.total += 1;
-        r.failed.push(CheckFail {
-            rule_name: entry.rule_name.clone(),
-            error: msg.clone(),
-        });
-        if !json_output {
-            out!(r, "[FAIL] {msg} — {}", entry.rule_name);
+        if ignore_invalid {
+            r.ignored += 1;
+            if !json_output {
+                out!(r, "[IGNORE] {msg} — {}", entry.rule_name);
+            }
+        } else {
+            r.total += 1;
+            r.failed.push(CheckFail {
+                rule_name: entry.rule_name.clone(),
+                error: msg.clone(),
+            });
+            if !json_output {
+                out!(r, "[FAIL] {msg} — {}", entry.rule_name);
+            }
         }
         return r;
     }

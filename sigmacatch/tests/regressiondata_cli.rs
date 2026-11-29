@@ -159,3 +159,42 @@ fn unknown_and_renamed_flags_exit_non_zero() {
     assert_eq!(out.status.code(), Some(2), "a typo must not exit 0");
     assert!(String::from_utf8_lossy(&out.stderr).contains("Unknown argument: --lnit"));
 }
+
+/// `--ignore` still covers the case it documents: an entry whose sample is not
+/// on disk (a partial clone) is skipped instead of failing the run.
+#[test]
+fn ignore_covers_a_missing_sample() {
+    let tmp = std::env::temp_dir().join("regressiondata-check-cli-ignore-missing");
+    let _ = fs::remove_dir_all(&tmp);
+    let sigma = tmp.join("sigma");
+    fs::create_dir_all(sigma.join("rules")).unwrap();
+    fs::write(
+        sigma.join("rules").join("fixture_rule.yml"),
+        "title: Fixture Rule\nid: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\nstatus: test\nlevel: low\nlogsource:\n  product: windows\ndetection:\n  selection:\n    EventID: 1\n  condition: selection\n",
+    )
+    .unwrap();
+    let info_dir = sigma.join("regression_data").join("rules").join("fixture");
+    fs::create_dir_all(&info_dir).unwrap();
+    fs::write(info_dir.join("info.yml"), INFO_YML).unwrap();
+    // The sample INFO_YML declares (`dummy.json`) is deliberately absent.
+
+    let out = run(&["--path", sigma.to_str().unwrap()]);
+    assert!(
+        !out.status.success(),
+        "a missing sample must fail by default"
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).contains("path not found"));
+
+    let out = run(&["--ignore", "--path", sigma.to_str().unwrap()]);
+    assert!(
+        out.status.success(),
+        "--ignore must skip the entry, stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("[IGNORE]"),
+        "got: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let _ = fs::remove_dir_all(&tmp);
+}
