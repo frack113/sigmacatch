@@ -249,6 +249,22 @@ impl InfoYml {
                 "info.yml: 'rules' must be a non-empty sequence".to_string(),
             ));
         }
+        // A committed sample lives in the repository: a path that is absolute or
+        // climbs out with `..` names a file the checkout cannot vouch for, and
+        // the resolver's walk-up would happily follow it.
+        for (i, case) in info.test_cases.iter().enumerate() {
+            let path = Path::new(&case.path);
+            let escapes = path.is_absolute()
+                || path
+                    .components()
+                    .any(|c| c == std::path::Component::ParentDir);
+            if escapes {
+                return Err(crate::Error::Invalid(format!(
+                    "info.yml: test_cases[{i}].path must be repository-relative, got {:?}",
+                    case.path
+                )));
+            }
+        }
         Ok(info)
     }
 }
@@ -560,6 +576,32 @@ rules:
 
         let err = InfoYml::load(&path).unwrap_err().to_string();
         assert!(err.contains("not a valid UUID"), "got: {err}");
+    }
+
+    /// A sample is a repository file: an absolute path, or one that climbs out
+    /// with `..`, is refused at load rather than resolved by the walk-up.
+    #[test]
+    fn load_rejects_a_sample_path_outside_the_repository() {
+        for path in ["/etc/passwd", "../../secrets/x.evtx", "rules/../../x.evtx"] {
+            let content = format!(
+                "id: a1b2c3d4-e5f6-7890-abcd-ef1234567890\ndescription: N/A\ndate: 2024-01-15\nauthor: sigmacatch\nrules:\n  - id: d059842b-6b9d-4ed1-b5c3-5b89143c6ede\ntest_cases:\n  - type: evtx\n    path: {path}\n"
+            );
+            let tmp = tempfile::tempdir().unwrap();
+            let file = tmp.path().join("info.yml");
+            std::fs::write(&file, content).unwrap();
+
+            let err = InfoYml::load(&file).unwrap_err().to_string();
+            assert!(
+                err.contains("repository-relative"),
+                "{path} must be rejected, got: {err}"
+            );
+        }
+
+        let ok = "id: a1b2c3d4-e5f6-7890-abcd-ef1234567890\ndescription: N/A\ndate: 2024-01-15\nauthor: sigmacatch\nrules:\n  - id: d059842b-6b9d-4ed1-b5c3-5b89143c6ede\ntest_cases:\n  - type: evtx\n    path: regression_data/rules/x/sample.evtx\n";
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("info.yml");
+        std::fs::write(&file, ok).unwrap();
+        assert!(InfoYml::load(&file).is_ok());
     }
 
     #[test]

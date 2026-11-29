@@ -52,13 +52,14 @@ test_cases:
       match_count: 1              # Expected number of matches; omit for "at least one"
       pipelines: []               # optional, overrides the root-level `pipelines`
       filters: []                 # optional, applied by `sigma convert`
-      path: regression_data/.../<sample>  # Relative path to the data file
+      path: regression_data/.../<sample>  # Repository-relative path to the data file
 ```
 
 `type` qualifies the file named by `path` — the accepted values and the
 cross-check with the file extension are specified in
 [Validation](validation.md#type-must-describe-the-data-file). The file name is
-arbitrary; only `path` matters.
+arbitrary; only `path` matters, and it must stay inside the repository: an
+absolute path or a `..` component is rejected at load.
 
 ## Examples
 
