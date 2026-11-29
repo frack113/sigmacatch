@@ -153,7 +153,9 @@ and `x86_64-apple-darwin` linkers need the macOS SDK and its frameworks. The C
 dependencies (tree-sitter) do not cross-compile without that SDK either, so the
 macOS CI jobs are the build and test gate; use a Mac for a local build. Releases
 ship two archives, built natively on `macos-latest` (arm64,
-`aarch64-apple-darwin`) and `macos-15-intel` (x86_64, `x86_64-apple-darwin`).
+`aarch64-apple-darwin`) and `macos-15-intel` (x86_64, `x86_64-apple-darwin`):
+`sigmacatch-macos-arm.tar.gz` / `sigmacatch-macos-x86.tar.gz`, each containing
+`sigmacatch-macos-arm` / `sigmacatch-macos-x86`.
 
 ## Windows cross-compilation (from Linux)
 
