@@ -16,9 +16,9 @@
 
 ## Cargo features
 
-One binary `sigmacatch` (plus the standalone `regressiondata-check`
-validator); the **cargo features** select which inputs are compiled in, and
-`--inputs` narrows the Linux set at runtime:
+Each build produces one `sigmacatch` binary (plus the standalone
+`regressiondata-check` validator); the **cargo features** select which inputs
+are compiled in, and `--inputs` narrows the Linux set at runtime:
 
 | Feature | Input | Platform | Default? |
 |---|---|---|---|

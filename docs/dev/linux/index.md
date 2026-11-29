@@ -13,8 +13,10 @@ syslog tail.
 | Sysmon eBPF | `ebpf` | kernel probes (Aya) | `.json` |
 | Sysmon-for-Linux tail | `sysmon` | syslog lines tagged `sysmon`, winevt XML bodies | `.log` |
 
-Each collector is guarded by its source: a missing log file, or a failed eBPF
-probe load, leaves that source out instead of failing startup. The full
+Each collector is guarded by its source. In automatic mode a missing log file
+leaves that source out; `--inputs` selects a subset and fails if a requested
+source is unavailable. A failed eBPF probe load aborts the run unless it is an
+automatic run with a Sysmon tail available to fall back to. The full
 specification — tailed paths, guards, parsing, field mapping and the eBPF
 coverage list — is in [Linux collectors](../collectors/linux.md).
 
