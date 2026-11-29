@@ -44,17 +44,17 @@ jobs:
           mkdir -p "${{ runner.tool_cache }}/bpf-linker"
           tar --zstd -xf /tmp/bpf-linker.tar.zst -C "${{ runner.tool_cache }}/bpf-linker"
           echo "${{ runner.tool_cache }}/bpf-linker" >> "$GITHUB_PATH"
-      # One standard Linux binary (auditd + syslog + sysmon + evtx) plus the
-      # eBPF flavour. eBPF needs nightly + bpf-linker and a privileged runtime,
-      # so it stays a separate artefact; `--inputs` selects the sources at
-      # runtime. The standard build is the superset of the former base and
-      # sysmon builds.
+      # One standard Linux binary (auditd + syslog + sysmon + evtx,
+      # `sigmacatch-linux-sysmon`) plus the eBPF flavour. eBPF needs nightly +
+      # bpf-linker and a privileged runtime, so it stays a separate artefact;
+      # `--inputs` selects the sources at runtime. The standard build is the
+      # superset of the former base and sysmon builds.
       - name: Build sigmacatch (standard Linux inputs) + regressiondata-check
         run: >
           cargo build --release --locked -p sigmacatch --no-default-features
           --features auditd,builtin,sysmon,evtx --all-targets
-      - name: Rename standard flavour
-        run: cp target/release/sigmacatch target/release/sigmacatch-linux
+      - name: Rename sysmon flavour
+        run: cp target/release/sigmacatch target/release/sigmacatch-linux-sysmon
       - name: Build sigmacatch (auditd + builtin + ebpf)
         run: >
           cargo build --release --locked -p sigmacatch --no-default-features
@@ -65,7 +65,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          cp target/release/sigmacatch-linux target/release/sigmacatch-ebpf \
+          cp target/release/sigmacatch-linux-sysmon target/release/sigmacatch-ebpf \
              target/release/regressiondata-check dist/
           (cd dist && sha256sum *) > SHA256SUMS.linux
           tar -czf sigmacatch-linux-x86_64.tar.gz -C dist .

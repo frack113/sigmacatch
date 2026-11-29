@@ -102,8 +102,8 @@ sigmacatch --inputs auditd,syslog          # no eBPF, no privilege requirement
 sigmacatch --inputs ebpf                   # fail fast if privileges are missing
 ```
 
-The release `sigmacatch-linux` archive carries the standard binary
-(`auditd`, `syslog`, `sysmon`, `evtx`) and `sigmacatch-ebpf` (`auditd`,
+The release Linux archive carries `sigmacatch-linux-sysmon` (standard:
+`auditd`, `syslog`, `sysmon`, `evtx`) and `sigmacatch-ebpf` (`auditd`,
 `syslog`, `ebpf`).
 
 ## Windows: which sources run
