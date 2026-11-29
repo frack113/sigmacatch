@@ -744,10 +744,28 @@ fn wide(field: &[u16], length: u16) -> String {
 // ---------------------------------------------------------------------------
 
 /// True when the driver is loaded and speaks our protocol version.
+///
+/// This is the only place the decision is taken, so it is also the only place
+/// it can be reported: the producer is spawned *after* a `true` answer, and the
+/// messages it carries for the absent and mismatched cases could never fire.
 pub fn is_available() -> bool {
-    Device::open()
-        .map(|device| device.version() == Some(SIGMACATCH_PROTOCOL_VERSION))
-        .unwrap_or(false)
+    let Some(device) = Device::open() else {
+        tracing::info!("kernel sensor not loaded — driver path disabled");
+        return false;
+    };
+    match device.version() {
+        Some(version) if version == SIGMACATCH_PROTOCOL_VERSION => true,
+        Some(version) => {
+            tracing::warn!(
+                "kernel sensor protocol mismatch (driver {version}, collector {SIGMACATCH_PROTOCOL_VERSION}) — driver path disabled"
+            );
+            false
+        }
+        None => {
+            tracing::warn!("kernel sensor version unreadable — driver path disabled");
+            false
+        }
+    }
 }
 
 /// Async producer draining the kernel sensor into detection events.
