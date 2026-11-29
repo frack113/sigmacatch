@@ -1,9 +1,10 @@
 # info.yml
 
-Every set has an `info.yml`: it identifies the rule under test and points at
-the data file. It is the entry point of the set — the data files are named
-after `rule_metadata[0].id`, and `regression_tests_info[0].path` locates the
-stored event.
+Every set has an `info.yml`: it names the rule(s) under test and describes the
+samples they are tested against. Since
+[SigmaHQ/sigma#6471](https://github.com/SigmaHQ/sigma/pull/6471) the entry
+references its rule by `id` — a rule no longer declares where it is tested — and
+each sample gets an entry under `test_cases`.
 
 ## Required fields
 
@@ -13,43 +14,52 @@ stored event.
 | `description` | string | Test description (often `"N/A"`) |
 | `date` | string (ISO 8601) | Test creation date (`YYYY-MM-DD`) |
 | `author` | string | Test author |
-| `rule_metadata` | sequence | List of at least one element containing rule metadata |
+| `rules` | sequence | Rule references, at least one `- id:` entry |
 
 ## Optional fields
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `regression_tests_info` | sequence | Regression test details |
+| `pipelines` | sequence | Pipelines applied to every test case that declares none (JSON tests only) |
+| `test_cases` | sequence | Regression test entries |
 
-## `rule_metadata` structure
+## `rules` structure
 
 ```yaml
-rule_metadata:
+rules:
     - id: <rule-UUID>           # Canonical SigmaHQ rule ID (UUID v4)
-      title: <string>           # Rule title
 ```
 
-`rule_metadata[0].id` is the **canonical ID**. This UUID uniquely identifies
-the rule across the entire system. It is used for:
+`rules[].id` is the **canonical ID**. This UUID uniquely identifies the rule
+across the entire system; the runner resolves it against the rule directories it
+was given. It is used for:
 
-- Naming data files (`.evtx`, `.log`, `.json`)
-- Lookup key in Sigma engines
+- Lookup of the rule under test (no back-reference in the rule file)
 - Indexing in data structures
+- Naming the data files sigmacatch generates (`regression_data/rules/<rel>/<rule_id>.<ext>`)
 
-## `regression_tests_info` structure (optional)
+There is no `title:` field: a stored title drifts from the rule and is not
+read. A single `info.yml` may name several rules — every listed rule is run
+against every test case.
+
+## `test_cases` structure (optional)
 
 ```yaml
-regression_tests_info:
+test_cases:
     - name: Positive Detection Test
       type: evtx                  # raw for cisco; log for auditd/syslog/sysmon tail; json/ndjson for eBPF
       provider: <ProviderName>    # dynamically extracted from event's XML ProviderName (e.g., Microsoft-Windows-Sysmon, sigmacatch, or "auditd")
-      match_count: <int>          # Number of matches found
-      path: regression_data/.../<rule_id>.evtx  # Relative path to the data file
+      match_count: 1              # Expected number of matches; omit for "at least one"
+      pipelines: []               # optional, overrides the root-level `pipelines`
+      filters: []                 # optional, applied by `sigma convert`
+      path: regression_data/.../<sample>  # Repository-relative path to the data file
 ```
 
 `type` qualifies the file named by `path` — the accepted values and the
 cross-check with the file extension are specified in
-[Validation](validation.md#type-must-describe-the-data-file).
+[Validation](validation.md#type-must-describe-the-data-file). The file name is
+arbitrary; only `path` matters, and it must stay inside the repository: an
+absolute path or a `..` component is rejected at load.
 
 ## Examples
 
@@ -60,10 +70,9 @@ id: a1b2c3d4-e5f6-7890-abcd-ef1234567890
 description: N/A
 date: 2024-01-15
 author: sigmacatch
-rule_metadata:
+rules:
     - id: d059842b-6b9d-4ed1-b5c3-5b89143c6ede
-      title: Suspicious BitsAdmin Download
-regression_tests_info:
+test_cases:
     - name: Positive Detection Test
       type: evtx
       provider: Microsoft-Windows-Sysmon
@@ -80,10 +89,9 @@ id: 60ff02c2-a649-436c-972d-7c6fe6af8711
 description: N/A
 date: 2026-08-20
 author: frack113
-rule_metadata:
+rules:
     - id: 1543ae20-cbdf-4ec1-8d12-7664d667a825
-      title: Suspicious Commands Linux
-regression_tests_info:
+test_cases:
     - name: Positive Detection Test
       type: log
       provider: auditd
@@ -100,13 +108,23 @@ id: 8f2a5c31-9d64-4b7e-a1c2-3f5d8e90b7aa
 description: N/A
 date: 2026-08-23
 author: frack113
-rule_metadata:
+rules:
     - id: f74107df-b6c6-4e80-bf00-4170b658162b
-      title: Sudo Privilege Escalation CVE-2019-14287
-regression_tests_info:
+test_cases:
     - name: Positive Detection Test
       type: log
       provider: Linux-Sysmon
       match_count: 1
       path: regression_data/rules/linux/builtin/lnx_sudo_privilege_escalation_cve_2019_14287/f74107df-b6c6-4e80-bf00-4170b658162b.log
 ```
+
+## A pre-6471 entry is invalid
+
+There is no compatibility mode: `rule_metadata`, `regression_tests_info` and a
+per-rule `title` are **unknown fields**, so an old entry is rejected with an
+error naming the key rather than read as if it were current. The reader refuses
+the document, `regressiondata-check` reports it as invalid, and the rule it was
+supposed to cover is reported without tests. Rewrite the entry with `rules` and
+`test_cases`; sigmacatch never converts one shape into the other, because a
+rewrite it cannot justify is how a validator corrupts the data it was asked to
+check.

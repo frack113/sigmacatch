@@ -20,8 +20,8 @@ to `sigmacatch`, the Windows one keeps its captured `siguser1`. Hostnames
 (`SigmaCatchVm`) and raw event data are kept
 byte-for-byte : the data is detection-valid only if it replays unchanged.
 
-Rules are upstream SigmaHQ copies with their `regression_tests_path` pointing
-at the entry `info.yml` below `regression_data/`.
+Rules are upstream SigmaHQ copies, unmodified: since SigmaHQ/sigma#6471 a
+rule no longer points at its `info.yml` — the entry names the rule by `id`.
 
 ## Regenerating
 
@@ -40,5 +40,5 @@ duplicate trees are committed:
 - negative — the mimikatz `rules/` file is removed from the copy ; the job
   asserts non-zero exit, with and without `--ignore`.
 - malformed — the mimikatz `.json` loses its trailing newline and its
-  `info.yml` is reindented to 2 spaces ; the job asserts `--fix` restores
+  `info.yml` is reindented to 2 spaces ; the job asserts `--lint` restores
   this canonical tree byte-for-byte and leaves the committed tree untouched.

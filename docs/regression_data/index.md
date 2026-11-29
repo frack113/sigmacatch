@@ -41,7 +41,7 @@ rule_id UUID.
 
 ```text
 <slug>/
-├── info.yml                    # Metadata + test results
+├── info.yml                    # Metadata + test cases
 ├── <rule_id>.evtx              # Windows (EvtExportLog or pure Rust writer)
 ├── <rule_id>.log               # Linux auditd/syslog/Sysmon tail
 └── <rule_id>.json              # Linux eBPF data, or optional auxiliary raw event
@@ -49,27 +49,36 @@ rule_id UUID.
 
 | File | Content | Condition |
 |---|---|---|
-| `info.yml` | Test metadata (always written) | — |
+| `info.yml` | Test metadata and test cases (always written) | — |
 | `<rule_id>.evtx` | Valid binary EVTX (Windows) | Windows collectors |
 | `<rule_id>.log` | Original lines (Linux auditd/syslog/Sysmon tail) | Linux line collectors |
 | `<rule_id>.json` | JSON/NDJSON event (Linux eBPF), or auxiliary raw event | eBPF collector, or `regression.add_json_output: true` (EVTX/log only) |
 
-The `<rule_id>` is always the **UUID** in `rule_metadata[0].id` of the
-`info.yml` file — never the directory name.
+The `<rule_id>` is always the **UUID** in `rules[0].id` of the `info.yml` file —
+never the directory name. It is also what the entry uses to name its rule: the
+link runs from the entry to the rule, not the other way round.
 
-The data file + `info.yml` are the mandatory output. Some rules (e.g. cisco)
-use `.raw` instead when the EVTX format is not applicable; for EVTX/log
-data, a `.json` export is an optional extra (see
+The data file + `info.yml` are the mandatory output. sigmacatch generates three
+formats — `.evtx`, `.log`, `.json`; the `.raw` files some committed SigmaHQ
+rules (e.g. cisco) carry are read and validated but never generated. For
+EVTX/log data, a `.json` export is an optional extra (see
 [Data files](data-files.md)).
 
-## Source rule annotation
+## No annotation on the source rule
 
-The source Sigma rule YAML is also annotated with:
+The rule file is left byte-for-byte untouched. Until
+[SigmaHQ/sigma#6471](https://github.com/SigmaHQ/sigma/pull/6471) sigmacatch
+appended a `regression_tests_path:` line to the matched rule; that key is gone
+from the format, so the rule no longer knows (or has to know) where it is
+tested. The `info.yml` names the rule by `rules[].id` instead — the id is also
+what the entry uses to name its rule, so the link runs from the entry to the
+rule, not the other way round — and `regressiondata-check` builds the id → rule
+index from the loaded rule set.
 
-```yaml
-regression_tests_path: regression_data/rules/<rule_rel_path>/info.yml
-```
+A rule file that still carries the key is read fine — the parser treats it as
+an ordinary unknown attribute, and the local validator ignores it — but a
+generated set now commits only the data file and `info.yml`.
 
-The path mirrors the rule's own location in the SigmaHQ rule trees — the
-annotation is how a reader (and `regressiondata-check`) links a rule to its
-regression set.
+An `info.yml` this schema cannot read is **occupied**: the generator leaves it
+untouched and logs a warning rather than replacing a committed entry it does not
+understand. Rewrite a pre-6471 document by hand; nothing converts it.

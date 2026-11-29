@@ -2,9 +2,10 @@
 
 The data file stores the captured event. Its format depends on the collector
 that produced it: `.evtx` for Windows, `.log` for the Linux line collectors,
-`.json`/NDJSON for eBPF, and `.raw` for a few network rules. The format is
-selected **per alert**, not globally — when eBPF and auditd run in the same
-binary, auditd alerts still produce `.log`.
+`.json`/NDJSON for eBPF. The format is selected **per alert**, not globally —
+when eBPF and auditd run in the same binary, auditd alerts still produce `.log`.
+`.raw` exists in committed SigmaHQ data for a few network rules; sigmacatch
+reads and validates those files but never generates one.
 
 ## Naming conventions
 
@@ -19,13 +20,14 @@ binary, auditd alerts still produce `.log`.
 
 | File | Format | Name | Content |
 |------|--------|------|---------|
-| `info.yml` | YAML | Always `info.yml` | Metadata + results |
+| `info.yml` | YAML | Always `info.yml` | Metadata + test cases |
 | `<rule_id>.evtx` | Binary | UUID v4 | Valid EVTX (EvtExportLog or pure Rust writer; validated ≥ 1 record at write time) |
 | `<rule_id>.log` | Text | UUID v4 | Complete event (multi-record auditd lines, syslog lines, or Sysmon-for-Linux XML) |
 | `<rule_id>.json` | JSON/NDJSON | UUID v4 | Linux eBPF primary data (single pretty JSON document, or NDJSON for several records), or optional `regression.add_json_output` raw event (nested Winevt JSON or flat Linux JSON) |
 
-The `<rule_id>` in file names is always the UUID from `rule_metadata[0].id`
-of the set's `info.yml` (see [info.yml](info-yml.md)).
+sigmacatch names every data file it generates `<rule_id>.<ext>`, from
+`rules[0].id` of the set's `info.yml` (see [info.yml](info-yml.md)); a committed
+entry may name its sample anything, as long as `test_cases[].path` points at it.
 
 ## What the pipeline writes
 
@@ -78,7 +80,7 @@ Windows. The `.json` event files contain Windows-specific keys (`Image`,
 
 Some network rules use native formats (`.raw` instead of `.json` + `.evtx`)
 when the EVTX format is not applicable. The `provider` field in
-`regression_tests_info` may be absent on read.
+`test_cases` may be absent on read.
 
 ### Linux (auditd / syslog / sysmon / eBPF)
 

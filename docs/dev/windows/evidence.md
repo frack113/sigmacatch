@@ -27,7 +27,7 @@ VM carries a **high-integrity token**, so kernel providers can be enabled.
 | Kernel-File 12/13/14/… | `FileName` as `\Device\HarddiskVolume3\...`, caller-preserved case, ~1 % empty | device→DOS mapping required |
 | Kernel-Registry 1/2/5/6/13 | `RelativeName` (**sometimes** `\Registry\Machine\...`, sometimes `Software\...`), `KeyName` empty on `SetValueKey`, `BaseName` always empty | pairing by `KeyObject` required |
 | DNS-Client 3006/3008/3010/3020 | `QueryName`, `QueryResults`, `QueryStatus`, `ClientPID` | EID 22 |
-| Classic kernel logger (opcode 1) | `ProcessId`, `ParentId`, `UserSID`, `ImageFileName`, `CommandLine`, `PackageFullName`, `ApplicationId` | the only source of EID 1 `CommandLine`/`User` |
+| Classic kernel logger (opcode 1) | `ProcessId`, `ParentId`, `UserSID`, `ImageFileName`, `CommandLine`, `PackageFullName`, `ApplicationId` | **not used**: `start_kernel_logger` has no caller. EID 1 `CommandLine`/`User` come from `NtQueryInformationProcess` and the process token instead |
 
 **Corrections to the design.**
 
@@ -87,12 +87,13 @@ The driver was loaded and exercised end to end on the QEMU test VM.
 
 **Setup** — test-signing in the VM:
 
-1. Secure Boot **must be disabled at the firmware level**: swap the libvirt
-   `<loader>` to the non-secure `OVMF_CODE_4M.qcow2` and give the domain a
-   *fresh* non-secure `OVMF_VARS_4M.qcow2`. Keeping the secure-boot VARS with
-   the non-secure CODE dumped Windows into recovery (`minint-*`); a fresh VARS
-   boots normally through the `\EFI\Boot\bootx64.efi` fallback. The
-   original domain XML is the revert point.
+1. Secure Boot **must be disabled at the firmware level**: boot QEMU with the
+   non-secure `OVMF_CODE_4M.qcow2` and a *fresh* non-secure
+   `OVMF_VARS_4M.qcow2` (the `sigmacatch-dev_VARS_nosecure.qcow2` nvram the
+   launcher uses). Keeping the secure-boot VARS with the non-secure CODE dumped
+   Windows into recovery (`minint-*`); a fresh VARS boots normally through the
+   `\EFI\Boot\bootx64.efi` fallback. The original nvram file is the revert
+   point.
 2. `bcdedit /set testsigning on` + reboot.
 3. Self-signed code-signing cert (`New-SelfSignedCertificate`) +
    `Set-AuthenticodeSignature` on the `.sys`.
@@ -157,7 +158,7 @@ one cycle against the SigmaHQ clone: its EID 7 events matched real
 regression set was written and validated:
 
 ```yaml
-regression_tests_info:
+test_cases:
     - name: Positive Detection Test
       type: evtx
       provider: sigmacatch
@@ -165,17 +166,19 @@ regression_tests_info:
 ```
 
 The synthetic events deliberately carry **no `EventRecordID`**: that is the
-signal `regression::evtx::write_evtx` uses to write the `.evtx` from the event
-XML with the pure-Rust writer, instead of `EvtExportLog` on
-`sigmacatch/Operational` (a channel that does not exist in the Event Log).
+signal `sigmacatch_output_evtx::write_evtx` (`persist/evtx`) uses to write the
+`.evtx` from the event XML with the pure-Rust writer, instead of `EvtExportLog`
+on `sigmacatch/Operational` (a channel that does not exist in the Event Log).
 
 **File create (EID 11).** The minifilter is a
 hand-written `fltmgr` FFI (wdk-sys does not bind it), transcribed from the WDK
 22621 `fltkernel.h`: `FLT_REGISTRATION` (2.03), the operation table, the
 `FLT_CALLBACK_DATA` and `FLT_IO_PARAMETER_BLOCK` prefixes, and
-`FLT_FILE_NAME_INFORMATION`. Only `FltRegisterFilter`, `FltStartFiltering`,
+`FLT_FILE_NAME_INFORMATION`. The imports actually called are
+`FltRegisterFilter`, `FltStartFiltering`, `FltUnregisterFilter`,
 `FltGetFileNameInformation`, `FltParseFileNameInformation`,
-`FltReleaseFileNameInformation` and `FltGetRequestorProcessId` are needed.
+`FltReleaseFileNameInformation`, `FltGetDestinationFileNameInformation`,
+`FltGetRequestorProcessId`, `FltGetVolumeName` and `FltQueryInformationFile`.
 
 Two ordering/signature rules avoid a bugcheck:
 

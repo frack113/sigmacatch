@@ -25,15 +25,14 @@ runs the detection engine and the regression generation off it.
 
 Behaviour the diagram cannot show: `--dry-run` stops after building the engine
 (no repo, no logs); an empty resolved channel list warns and returns; the stop
-file is polled every 500 ms; `--evtx` has no 30-second interval and no
-stop-file poller.
+file is polled every 500 ms.
 
 ## The 30-second cycle
 
 <!-- markdownlint-disable MD033 -->
 <iframe src="../media/interactive/process-and-generate.html?embed=1" loading="lazy"
         title="process_and_generate: from alerts to one commit per rule, interactive (Flow + Live)"
-        style="display:block;width:100%;aspect-ratio:903/652;border:0;margin:0 auto"></iframe>
+        style="display:block;width:100%;aspect-ratio:925/652;border:0;margin:0 auto"></iframe>
 <!-- markdownlint-enable MD033 -->
 
 *Alerts → write (or skip) → batches → one commit per rule; a failed commit or
@@ -45,10 +44,13 @@ All generation runs in `spawn_blocking` (the `Pipeline` state is moved out and r
 ## One-shot variant: `--evtx`
 
 The `evtx` input (`live_capture() = false`) reuses the shared `run()`
-pipeline in one-shot mode: the enumeration of `.evtx` files exhausts
-itself (mpsc sender dropped → `rx.recv()` yields `None`), with no
-`channels()`, no `generate_interval`, no stop-file poller, and
-`--max-runs` ignored. Ctrl+C still aborts the pass: any in-flight cycle is
-dropped and the push of what was not yet committed is skipped. The
-complete user-facing documentation (usage, flags, semantics) lives in
+pipeline in one-shot mode: the enumeration of `.evtx` files exhausts itself
+(mpsc sender dropped → `rx.recv()` yields `None`), with no `channels()` and no
+stop-file poller. It still generates every 30 s and still honours
+`--max-runs`; when the loop stops, a final flush drains the enumeration for up
+to 10 s and generates once more. Ctrl+C during an in-flight generation is not
+observed until the blocking cycle returns: that batch is written and committed
+anyway (the one-shot upload passes `should_abort = || false`), then the pass
+ends. The complete user-facing documentation (usage,
+flags, semantics) lives in
 [cli.md](../user/cli.md#-evtx-one-shot-evtx-input-single-run).

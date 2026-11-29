@@ -1,9 +1,16 @@
 # macOS dev VM
 
-The QEMU/KVM macOS VM used to validate the macOS collector: a Tahoe guest
-under OpenCore on the Linux host, launched directly by a boot script (not a
-libvirt domain). It is the test box for the `macos` feature, the macOS
-analogue of the [Windows dev VM](../windows/vm.md).
+Two macOS guests share this job, and neither is a gate — CI's `macos-latest`
+(arm64) and `macos-15-intel` runners stay the authority:
+
+| Guest | Machine | Job | SSH |
+|---|---|---|---|
+| Tahoe on QEMU/KVM, this page | x86_64, host virtualisation | **builds, lints, tests** the `macos` feature and cross-builds arm64 | `127.0.0.1:2222` |
+| `mac-arm64` on `reims-ctl` | arm64, TCG-emulated, `reims-vgpu` | **runs** arm64 binaries and the Endpoint Security runtime | `127.0.0.1:2223` |
+
+One guest at a time: both take 8 vCPU, and the TCG guest competes with the
+host's KVM guest for the same cores. The x86_64 guest is the macOS analogue of
+the [Windows dev VM](../windows/vm.md).
 
 ## What is on it
 
@@ -23,13 +30,18 @@ analogue of the [Windows dev VM](../windows/vm.md).
   --locked --target x86_64-apple-darwin -p sigmacatch --no-default-features
   --features macos --all-targets`, `cargo clippy --all-targets
   --no-default-features --features macos -- -W warnings`, `cargo test --locked
-  -p sigmacatch --no-default-features --features macos`. The guest is x86_64
-  and keeps the explicit `--target`; the GitHub `macos-latest` runner is arm64
-  and builds natively. `clippy` and `rustfmt` are separate components:
-  `rustup component add clippy rustfmt`. A macOS binary cannot be produced from
-  a Linux host — no Apple SDK, no linker — so this guest is the local x86_64
-  alternative to the macOS CI jobs; both the x86_64 and arm64 releases are
-  covered by CI. The Endpoint Security *runtime* still needs root and an
+  -p sigmacatch --no-default-features --features macos`. `clippy` and `rustfmt`
+  are separate components: `rustup component add clippy rustfmt`.
+- **arm64 compiles here too**: `rustup target add aarch64-apple-darwin`, then
+  `cargo build --locked --target aarch64-apple-darwin -p sigmacatch
+  --no-default-features --features macos`. The macOS SDK is universal, so the
+  guest's own Apple clang links the arm64 binary; `cargo test --target
+  aarch64-apple-darwin --no-run` compiles the test binaries without trying to
+  execute them (an Intel guest cannot run arm64). This is the local arm64
+  *compile* check; the binary itself runs on the `mac-arm64` guest or in CI.
+- A macOS binary cannot be produced from a Linux host — no Apple SDK, no linker
+  — so this guest is the local alternative to the macOS CI jobs, for both
+  architectures. The Endpoint Security *runtime* still needs root and an
   interactive TCC approval (see [Build](../build.md)).
 - Auto-updates fully locked (system and user plists: check/download/install/
   critical all false). Re-verify the locks after any update attempt — a
@@ -50,8 +62,32 @@ TCG makes CPU-heavy builds slow; it also downloads a ~25 GB IPSW. UTM, Tart,
 VirtualBuddy and Anka need Apple Silicon for macOS guests; OSX-KVM and
 Docker-OSX are x86_64-only.
 
-The `macos-latest` CI job remains the arm64 test gate; this x86_64 guest remains
-the local x86_64 test box.
+The local `mac-arm64` VM, created with `reims-ctl` on this host, is that
+exception in practice: 8 vCPU, 12 GiB, one `reims-vgpu` display, its own
+`disk.img`/`aux.img` under `~/.local/share/reims-ctl/vms/mac-arm64`. It was
+created without an SSH forward; `reims-ctl set mac-arm64 --ssh-port 2223` adds
+one (2222 belongs to the x86_64 guest), and Remote Login still has to be
+enabled inside the guest (`System Settings > General > Sharing`, or `sudo
+systemsetup -setremotelogin on` from a Terminal).
+
+It has its own toolchain since 2026-11-29 — Command Line Tools (Apple clang
+21.0.0, installed with `softwareupdate -i "Command Line Tools for Xcode 27.2"`)
+and Rust 1.100.1 installed natively with rustup — so it builds, lints and tests
+the way the `macos-latest` runner does, and TCG only makes it slow. Measured on
+this host, 8 vCPU, `-p sigmacatch --no-default-features --features macos`,
+`--locked`, after the dependency download:
+
+| Step | arm64 guest (TCG) | x86_64 guest (KVM) |
+|---|---|---|
+| `cargo build --all-targets` | 25 min 04 | ~1 min 20 |
+| `cargo test` | 12 min 12 | ~1 min |
+| `cargo clippy -- -W warnings` | 7 min 45 | ~2 min |
+
+`cargo test` there is the arm64 run: 19 suites, 54 tests, all passing; `clippy`
+reports zero warnings. That makes the guest an arm64 **build and test** box, not
+just a binary runner — and its binary is the one to try with root and a TCC
+approval for the Endpoint Security runtime, which `macos-latest` cannot do
+either. `macos-latest` remains the release gate.
 
 ## The settings that are load-bearing
 

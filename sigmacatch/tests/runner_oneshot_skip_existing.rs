@@ -86,15 +86,15 @@ async fn all_rules_have_existing_regression_data_bails_without_collecting() {
     std::fs::write(rules_dir.join("sshd.yml"), SSHD_RULE).expect("write rule");
 
     // Pre-existing regression data for the only rule: a parseable info.yml
-    // (rule_metadata[0].id = the rule id) plus a non-empty data file. The
-    // directory mirrors the rule's relative path (rules/sshd), matching the
-    // layout the runner itself writes.
+    // (rules[0].id = the rule id) plus a non-empty data file. The directory
+    // mirrors the rule's relative path (rules/sshd), matching the layout the
+    // runner itself writes.
     let data_dir = sigma.join("regression_data").join("rules").join("sshd");
     std::fs::create_dir_all(&data_dir).expect("mkdir regression_data/rules/sshd");
     std::fs::write(
         data_dir.join("info.yml"),
         format!(
-            "id: 00000000-1111-4222-8333-444455556666\ndescription: pre-existing fixture\ndate: \"2026-09-19\"\nauthor: runner-test\nrule_metadata:\n  - id: {RULE_ID}\n    title: Suspicious OpenSSH Daemon Error\n"
+            "id: 00000000-1111-4222-8333-444455556666\ndescription: pre-existing fixture\ndate: \"2026-09-19\"\nauthor: runner-test\nrules:\n    - id: {RULE_ID}\n"
         ),
     )
     .expect("write info.yml");

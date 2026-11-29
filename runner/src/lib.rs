@@ -61,9 +61,10 @@ pub trait CollectorKind {
     /// Whether this collector emits live (streaming) events.
     ///
     /// When `true` (the default), the drive loop uses a 30-second generation
-    /// interval and a stop-file poller.  When `false` (one-shot mode, e.g.
-    /// EVTX file input), the loop runs until the channel closes and produces
-    /// a single generation cycle — no interval, no stop-file.
+    /// interval and a stop-file poller. When `false` (one-shot mode, e.g. EVTX
+    /// file input), the loop runs until the channel closes: it keeps the same
+    /// 30-second generation cycle (and `--max-runs` still bounds it) but has no
+    /// stop-file poller.
     fn live_capture(&self) -> bool {
         true
     }

@@ -1,9 +1,12 @@
 # User-mode ETW collector
 
-Feature `etw`, Windows only. Two realtime trace sessions feed
-`etw_event::decode`, and the decoded records are rendered as Sysmon-schema
-events (`etw_sysmon`) and injected into the normal Windows pipeline. No Sysmon,
-no driver.
+Feature `etw`, Windows only. Two realtime trace sessions run side by side, and
+each has its own job: the **main** session's records go through
+`etw_event::decode` and are rendered as Sysmon-schema events (`etw_sysmon`); the
+**Kernel-Process** session ignores the record body and only reads
+`EventHeader.ProcessId`, which triggers a live-process read for EID 1 (the
+command line and user of a process ETW cannot deliver). Both feed the normal
+Windows pipeline. No Sysmon, no driver.
 
 ```text
 collector/etw/src/         # sigmacatch-input-etw
@@ -47,9 +50,12 @@ our mission:
   the same race costs us *complete* command lines, not just real-time alerts.
 - **No per-processor buffering**: event order is load-bearing (path pairing).
 
-## Inherited invariants (encode as tests)
+## Inherited invariants
 
-Each is a bug Rustinel fixed the hard way; our `etw.rs` encodes it as a test:
+Each is a bug Rustinel fixed the hard way. None of them is encoded as a test in
+this crate: `collector/etw` is a single `lib.rs` with no test module (the unit
+tests live in `etw-common`), so the invariants below are held by the code and
+review, not by an assertion:
 
 1. **Buffer sizing** (#312): `ferrisetw`'s defaults lost 12-60 % of process
    starts under a fork tree. We set buffer size/count explicitly.

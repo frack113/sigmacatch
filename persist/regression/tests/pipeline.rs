@@ -87,7 +87,11 @@ fn process_and_generate_writes_batch_for_matching_event() {
 
     assert_eq!(batches.len(), 1, "one matching rule -> one batch");
     let (rule_id, files) = &batches[0];
-    assert_eq!(files.len(), 3, "data file + info.yml + rule yaml");
+    assert_eq!(
+        files.len(),
+        2,
+        "data file + info.yml; the rule file is untouched since SigmaHQ/sigma#6471"
+    );
     for f in files {
         assert!(sigma.join(f).exists(), "generated file {f} must exist");
     }

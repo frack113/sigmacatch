@@ -96,10 +96,13 @@ one on `dns_query` for `www.github.com` — each matched (`match_count: 1`) and
 wrote its EVTX under `sigma/regression_data`. The `Details` predicate is what
 makes the registry case meaningful: a name-only field would not have matched.
 
-**Known gap:** `Image` is resolved from the live process, so a writer that has
-already exited when the record is delivered (a one-shot `reg.exe`) leaves it
-absent. The fix is the pid → image cache shared with the driver, which learns
-the path at process start; until then the field is missing rather than wrong.
+**Image resolution:** `MainRouter::image_of` consults the pid → image cache
+shared with the driver first — the kernel sensor learns the path at process
+start, so it still answers for a process that has already exited — and only
+then falls back to a live-process read, publishing what it learns back into the
+cache. A writer that exited before the driver cached its path *and* before the main
+session read it live still leaves `Image` absent; the field is then missing
+rather than wrong.
 
 ## WMI subscriptions (EID 19/20/21)
 

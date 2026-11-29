@@ -47,6 +47,19 @@ pub fn canonical_indent(canonical: &str, template: &(String, bool)) -> Option<us
         .map(|(_, i)| i)
 }
 
+/// Whether every significant line of `raw` has a canonical counterpart.
+///
+/// A line whose structural template is absent from the canonical document — an
+/// unknown key, a pre-6471 field — cannot be judged: its target column is not
+/// defined. Such a document is not fixable, and the caller must leave it
+/// untouched rather than move its content somewhere plausible.
+pub fn is_fixable(raw: &str, canonical: &str) -> bool {
+    let canonical_lines = yaml_lines(canonical);
+    yaml_lines(raw)
+        .into_iter()
+        .all(|(template, _)| canonical_lines.iter().any(|(t, _)| *t == template))
+}
+
 /// Whether any significant line's indent differs from canonical, requiring a fix.
 pub fn needs_reindent(raw: &str, canonical: &str) -> bool {
     let canonical_lines = yaml_lines(canonical);
@@ -74,11 +87,17 @@ pub fn reindent_yaml(raw: &str, canonical: &str) -> String {
             out.push(line.to_string());
             continue;
         };
-        let indent = canonical_lines
+        // An unknown key has no canonical column. Leave the line exactly as it
+        // is: guessing a column is how a rewrite corrupts a document it did not
+        // understand (`write_canonical_indent` refuses such files anyway).
+        let Some(indent) = canonical_lines
             .iter()
             .find(|(t2, _)| *t2 == (key.clone(), is_list))
             .map(|(_, i)| *i)
-            .unwrap_or(0);
+        else {
+            out.push(line.to_string());
+            continue;
+        };
         if is_list {
             // Dash at the canonical indent, content aligned two columns after.
             out.push(format!(
@@ -99,8 +118,8 @@ mod tests {
 
     #[test]
     fn reindent_yaml_preserves_comments() {
-        let raw = "# top comment\nid: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\nrule_metadata:\n- id: bbbbbbbb-bbbb-4bbb-9bbb-bbbbbbbbbbbb\n  title: R\n";
-        let canonical = "id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\nrule_metadata:\n    - id: bbbbbbbb-bbbb-4bbb-9bbb-bbbbbbbbbbbb\n      title: R\n";
+        let raw = "# top comment\nid: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\nrules:\n- id: bbbbbbbb-bbbb-4bbb-9bbb-bbbbbbbbbbbb\ntest_cases:\n- type: json\n  path: a.json\n";
+        let canonical = "id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\nrules:\n    - id: bbbbbbbb-bbbb-4bbb-9bbb-bbbbbbbbbbbb\ntest_cases:\n    - type: json\n      path: a.json\n";
         let out = reindent_yaml(raw, canonical);
         assert!(
             out.starts_with("# top comment\n"),
@@ -111,15 +130,15 @@ mod tests {
             "list re-indented, got: {out}"
         );
         assert!(
-            out.contains("      title: R"),
+            out.contains("      path: a.json"),
             "content re-indented, got: {out}"
         );
     }
 
     #[test]
     fn needs_reindent_detects_a_shifted_list_item() {
-        let raw = "rule_metadata:\n- id: x\n";
-        let canonical = "rule_metadata:\n    - id: x\n";
+        let raw = "rules:\n- id: x\n";
+        let canonical = "rules:\n    - id: x\n";
         assert!(needs_reindent(raw, canonical));
         assert!(!needs_reindent(canonical, canonical));
     }
@@ -132,6 +151,34 @@ mod tests {
         assert_eq!(
             yaml_template("  path: a.json"),
             Some(("path".to_string(), false))
+        );
+    }
+
+    /// A document with a key the canonical form does not know (a pre-6471
+    /// `rule_metadata:`, a future field) is never "fixed": its lines stay where
+    /// they are, and the caller refuses the write.
+    #[test]
+    fn unknown_keys_make_a_document_unfixable() {
+        let legacy = "rule_metadata:\n- id: x\n  title: T\n";
+        let canonical = "rules:\n    - id: x\n";
+        assert!(!is_fixable(legacy, canonical));
+
+        // The line the canonical form cannot place keeps its own column, and the
+        // rewrite path refuses the file outright, so nothing is written.
+        let out = reindent_yaml(legacy, canonical);
+        assert!(out.contains("\n  title: T"), "got: {out}");
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("info.yml");
+        std::fs::write(&path, legacy).unwrap();
+        assert!(!super::super::info::write_canonical_indent(&path, legacy, canonical).unwrap());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), legacy);
+
+        let current = "rules:\n- id: x\n";
+        assert!(is_fixable(current, canonical));
+        assert!(super::super::info::write_canonical_indent(&path, current, canonical).unwrap());
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "rules:\n    - id: x\n"
         );
     }
 }

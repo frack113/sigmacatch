@@ -13,8 +13,8 @@
 //! # Validate all regression data in a SigmaHQ clone
 //! regressiondata-check --path ./sigma --json
 //!
-//! # Fix trailing newlines and YAML indentation
-//! regressiondata-check --path ./sigma --fix
+//! # Normalize trailing newlines and YAML indentation
+//! regressiondata-check --path ./sigma --lint
 //!
 //! # Skip invalid entries (e.g., experimental rules with no test data)
 //! regressiondata-check --path ./sigma --ignore
@@ -28,15 +28,16 @@ use serde::Serialize;
 use serde_json::Value as JsonValue;
 use sigma_regression::indent::{canonical_indent, yaml_lines};
 use sigma_regression::info::write_canonical_indent;
+use sigmacatch::regression::DataFormat;
 use sigmacatch::regression::SigmahqRegression;
 use sigmacatch::regression::info::InfoYml;
-use sigmacatch::regression::logtype::{SIGMA_SPEC_TYPES, is_sigma_spec_type};
-use sigmacatch::rule::SigmahqRules;
-use sigmacatch::types::Event;
+use sigmacatch::regression::logtype::{LogType, SIGMA_SPEC_TYPES, is_sigma_spec_type};
+use sigmacatch::rule::{SigmahqRules, Status};
+use sigmacatch::types::{Alert, Event};
 use sigmacatch_detection::DetectionEngine;
 use uuid::Uuid;
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 struct CheckFail {
     rule_name: String,
     error: String,
@@ -49,7 +50,8 @@ const HELP: &str = "regressiondata-check — validate regression data against lo
     Options:\n\
       --json        Output results as JSON\n\
       --ignore      Skip invalid entries without counting them\n\
-      --fix         Normalize JSON trailing newlines and info.yml indentation\n\
+      --lint        Normalize JSON trailing newlines and info.yml indentation; exits 0\n\
+      --ignore-validation  Report an uncovered test/stable rule as a warning instead of a failure\n\
       --path <DIR>  Root of the sigma repository (default: ./sigma)\n\
       --help, -h    Print this help and exit\n\
     \n\
@@ -65,7 +67,7 @@ struct EntryResult {
     skipped: usize,
     ignored: usize,
     dropped_audit_lines: usize,
-    failed: Option<CheckFail>,
+    failed: Vec<CheckFail>,
     /// Console lines for this entry (text mode only).
     lines: Vec<String>,
 }
@@ -83,7 +85,7 @@ fn check_entry(
     idx: usize,
     regression: &SigmahqRegression,
     engine: &DetectionEngine,
-    sigma_root: &Path,
+    loaded: &HashSet<Uuid>,
     json_output: bool,
     ignore_invalid: bool,
 ) -> EntryResult {
@@ -109,23 +111,17 @@ fn check_entry(
     // Validate auxiliary JSON files for every declared rule: must exist
     // (if any), be valid JSON, and end with exactly one \n.
     let mut json_err = None;
-    match regression.get_info(idx) {
-        Some(info) if info.rule_metadata.is_empty() => {
-            json_err = Some("rule_metadata is empty".to_string());
-        }
-        Some(info) => {
-            for m in &info.rule_metadata {
-                if let Some(err) = validate_json_auxiliary(idx, &m.id, regression) {
-                    json_err = Some(err);
-                    break;
-                }
+    if let Some(info) = regression.get_info(idx) {
+        for m in &info.rules {
+            if let Some(err) = validate_json_auxiliary(idx, &m.id, regression) {
+                json_err = Some(err);
+                break;
             }
         }
-        None => {}
     }
     if let Some(json_err) = json_err {
         r.total += 1;
-        r.failed = Some(CheckFail {
+        r.failed.push(CheckFail {
             rule_name: entry.rule_name.clone(),
             error: json_err,
         });
@@ -138,7 +134,7 @@ fn check_entry(
     // Validate info.yml indentation matches SigmaHQ 4-space style.
     if let Some(indent_err) = validate_yaml_indentation(idx, regression) {
         r.total += 1;
-        r.failed = Some(CheckFail {
+        r.failed.push(CheckFail {
             rule_name: entry.rule_name.clone(),
             error: indent_err,
         });
@@ -148,12 +144,12 @@ fn check_entry(
         return r;
     }
 
-    // Detect info.yml with empty/commented regression_tests_info section.
+    // Detect info.yml with empty/commented test_cases section.
     if regression
         .get_info(idx)
-        .is_some_and(|i| i.regression_tests_info.is_empty())
+        .is_some_and(|i| i.test_cases.is_empty())
     {
-        let msg = "invalid info.yml — empty or missing regression_tests_info";
+        let msg = "invalid info.yml — empty or missing test_cases";
         if ignore_invalid {
             r.ignored += 1;
             if !json_output {
@@ -161,7 +157,7 @@ fn check_entry(
             }
         } else {
             r.total += 1;
-            r.failed = Some(CheckFail {
+            r.failed.push(CheckFail {
                 rule_name: entry.rule_name.clone(),
                 error: msg.to_string(),
             });
@@ -172,182 +168,273 @@ fn check_entry(
         return r;
     }
 
-    // Every declared test entry must resolve — not only the first one, which
-    // is the only entry `RegressionEntry` carries.
-    if let Some(info) = regression.get_info(idx) {
-        let errs = validate_declared_tests(info, sigma_root);
-        if !errs.is_empty() {
-            let msg = errs.join("; ");
+    let Some(info) = regression.get_info(idx) else {
+        r.total += 1;
+        r.failed.push(CheckFail {
+            rule_name: entry.rule_name.clone(),
+            error: "no parsed info.yml".to_string(),
+        });
+        if !json_output {
+            out!(r, "[FAIL] no parsed info.yml — {}", entry.rule_name);
+        }
+        return r;
+    };
+    let Some(info_dir) = regression.get_info_path(idx).and_then(Path::parent) else {
+        r.total += 1;
+        r.failed.push(CheckFail {
+            rule_name: entry.rule_name.clone(),
+            error: "info.yml has no parent directory".to_string(),
+        });
+        if !json_output {
+            out!(r, "[FAIL] info.yml has no parent directory");
+        }
+        return r;
+    };
+
+    // Every declared sample must resolve — not only the first one, which is
+    // the only entry `RegressionEntry` carries.
+    let errs = validate_declared_tests(info, info_dir);
+    if !errs.is_empty() {
+        let msg = errs.join("; ");
+        if ignore_invalid {
+            r.ignored += 1;
+            if !json_output {
+                out!(r, "[IGNORE] {msg} — {}", entry.rule_name);
+            }
+        } else {
             r.total += 1;
-            r.failed = Some(CheckFail {
+            r.failed.push(CheckFail {
                 rule_name: entry.rule_name.clone(),
                 error: msg.clone(),
             });
             if !json_output {
                 out!(r, "[FAIL] {msg} — {}", entry.rule_name);
             }
-            return r;
         }
+        return r;
     }
 
-    let raw = match regression.get_raw_data(idx) {
-        Some(r) => r,
-        None => {
+    // Replay every test case against every rule the document names: upstream
+    // runs the cross-product, and one sample may be shared by several rules.
+    for (case_idx, case) in info.test_cases.iter().enumerate() {
+        let label = if case.name.is_empty() {
+            format!("test[{case_idx}]")
+        } else {
+            format!("test[{case_idx}] {}", case.name)
+        };
+
+        // `validate_declared_tests` resolved every path above, so a failure
+        // here can only be a race with the filesystem.
+        let Some(data_path) = sigmacatch::regression::resolve_declared_path(info_dir, &case.path)
+        else {
+            r.total += 1;
+            r.failed.push(CheckFail {
+                rule_name: entry.rule_name.clone(),
+                error: format!("{label}: path not found: {}", case.path),
+            });
+            if !json_output {
+                out!(r, "[FAIL] {label}: path not found: {}", case.path);
+            }
+            continue;
+        };
+
+        let logtype = resolve_case_logtype(&case.test_type, &data_path, entry.logtype);
+
+        // Cheap structural check before the file is read whole: EVTX header,
+        // UTF-8 text, JSON prefix, and the 64 MiB bound. A broken or oversized
+        // sample is rejected here instead of after `std::fs::read`.
+        if let Some(problem) = structural_problem(&data_path, logtype) {
+            r.total += 1;
+            r.failed.push(CheckFail {
+                rule_name: entry.rule_name.clone(),
+                error: format!("{label}: {problem}"),
+            });
+            if !json_output {
+                out!(r, "[FAIL] {label}: {problem}");
+            }
+            continue;
+        }
+
+        // A JSON sample is held to the same layout as the auxiliary export.
+        if matches!(logtype, LogType::Json)
+            && let Some(err) = validate_json_file(&data_path)
+        {
+            r.total += 1;
+            r.failed.push(CheckFail {
+                rule_name: entry.rule_name.clone(),
+                error: format!("{label}: {err}"),
+            });
+            if !json_output {
+                out!(r, "[FAIL] {label}: {err}");
+            }
+            continue;
+        }
+
+        let raw = match std::fs::read(&data_path) {
+            Ok(raw) => raw,
+            Err(e) => {
+                r.total += 1;
+                r.failed.push(CheckFail {
+                    rule_name: entry.rule_name.clone(),
+                    error: format!("{label}: cannot read {}: {e}", data_path.display()),
+                });
+                if !json_output {
+                    out!(r, "[FAIL] {label}: cannot read {}", data_path.display());
+                }
+                continue;
+            }
+        };
+
+        let (events, dropped) = match logtype {
+            LogType::Evtx => match sigmacatch::evtx_reader::parse_evtx_bytes(&raw) {
+                Ok(events) => (events, 0),
+                Err(e) => {
+                    r.total += 1;
+                    r.failed.push(CheckFail {
+                        rule_name: entry.rule_name.clone(),
+                        error: format!("{label}: EVTX parse error: {e}"),
+                    });
+                    if !json_output {
+                        out!(r, "[FAIL] {label}: EVTX parse error: {e}");
+                    }
+                    continue;
+                }
+            },
+            LogType::Log => parse_auditd_lines(&raw),
+            LogType::Json => (parse_json_events(&raw, &case.provider), 0),
+            LogType::Raw => {
+                r.skipped += 1;
+                r.total += 1;
+                if !json_output {
+                    out!(r, "[SKIP] {label}: raw logtype — skipped");
+                }
+                continue;
+            }
+        };
+        r.dropped_audit_lines += dropped;
+
+        if events.is_empty() {
+            let msg = format!("{label}: EMPTY — no events produced from {}", case.path);
             if ignore_invalid {
                 r.ignored += 1;
                 if !json_output {
-                    out!(r, "[IGNORE] No raw data");
+                    out!(r, "[IGNORE] {msg}");
                 }
             } else {
                 r.total += 1;
-                r.failed = Some(CheckFail {
+                r.failed.push(CheckFail {
                     rule_name: entry.rule_name.clone(),
-                    error: "No raw data".to_string(),
+                    error: msg.clone(),
                 });
                 if !json_output {
-                    out!(r, "[FAIL] No raw data");
+                    out!(r, "[FAIL] {msg}");
                 }
             }
-            return r;
+            continue;
         }
-    };
 
-    let provider = regression
-        .get_info(idx)
-        .and_then(|info| info.regression_tests_info.first())
-        .map(|test| test.provider.as_str())
-        .unwrap_or("");
-
-    let events: Vec<Event> = match entry.logtype {
-        sigmacatch::regression::logtype::LogType::Evtx => {
-            match sigmacatch::evtx_reader::parse_evtx_bytes(&raw) {
-                Ok(evts) => evts,
-                Err(e) => {
-                    r.total += 1;
-                    r.failed = Some(CheckFail {
-                        rule_name: entry.rule_name.clone(),
-                        error: format!("EVTX parse error: {e}"),
-                    });
-                    if !json_output {
-                        out!(r, "[FAIL] EVTX parse error: {e}");
-                    }
-                    return r;
+        let alerts = engine.evaluate(&events);
+        for rule in &info.rules {
+            if !loaded.contains(&rule.id) {
+                // `validate_references` already failed this id; replaying it
+                // would report one defect twice.
+                continue;
+            }
+            r.total += 1;
+            let hits = alerts.iter().filter(|a| a.rule_id == rule.id).count();
+            // An omitted `match_count` means "at least one match"; a declared
+            // one must be exact — any divergence fails, as upstream does.
+            let expected = case.match_count;
+            if expected.map_or(hits > 0, |n| hits == n) {
+                r.passed += 1;
+                if !json_output {
+                    out!(
+                        r,
+                        "[PASS] {hits} alert(s), rule {} matched — {label}",
+                        rule.id
+                    );
                 }
+                continue;
             }
-        }
-        sigmacatch::regression::logtype::LogType::Log => {
-            let (events, dropped) = parse_auditd_lines(&raw);
-            r.dropped_audit_lines += dropped;
-            events
-        }
-        sigmacatch::regression::logtype::LogType::Json => parse_json_events(&raw, provider),
-        sigmacatch::regression::logtype::LogType::Raw => {
-            r.skipped += 1;
+            let error = if hits == 0 {
+                let others = matched_ids(&alerts);
+                let others = if others.is_empty() {
+                    String::new()
+                } else {
+                    format!(" (matched: {others})")
+                };
+                format!(
+                    "{label}: RULE NOT MATCHED — expected '{}', {} alert(s) produced{others}",
+                    rule.id,
+                    alerts.len()
+                )
+            } else {
+                format!(
+                    "{label}: MATCH COUNT MISMATCH — expected {} hit(s), got {hits}",
+                    expected.unwrap_or(1)
+                )
+            };
             if !json_output {
-                out!(r, "[SKIP] Raw logtype — skipped");
+                out!(r, "[FAIL] {error} — {}", entry.rule_name);
             }
-            r.total += 1;
-            return r;
-        }
-    };
-
-    if events.is_empty() {
-        if ignore_invalid {
-            r.ignored += 1;
-            if !json_output {
-                out!(r, "[IGNORE] No events produced from raw data");
-            }
-        } else {
-            r.total += 1;
-            r.failed = Some(CheckFail {
+            r.failed.push(CheckFail {
                 rule_name: entry.rule_name.clone(),
-                error: "EMPTY — no events produced from raw data".to_string(),
+                error,
             });
-            if !json_output {
-                out!(r, "[FAIL] EMPTY — no events produced from raw data");
-            }
         }
-        return r;
     }
 
-    let alerts = engine.evaluate(&events);
-    let matched_ids: HashSet<Uuid> = alerts.iter().map(|a| a.rule_id).collect();
-
-    if !matched_ids.contains(&entry.rule_id) {
-        let matched: Vec<String> = matched_ids.iter().map(|s| s.to_string()).collect();
-        r.total += 1;
-        r.failed = Some(CheckFail {
-            rule_name: entry.rule_name.clone(),
-            error: format!(
-                "RULE NOT MATCHED — expected '{}' ({} alert(s), matched: {})",
-                entry.rule_id,
-                alerts.len(),
-                matched.join(", ")
-            ),
-        });
-        if !json_output {
-            out!(
-                r,
-                "[FAIL] RULE NOT MATCHED — expected '{}' ({} alert(s), matched: {})",
-                entry.rule_id,
-                alerts.len(),
-                matched.join(", ")
-            );
-        }
-        return r;
-    }
-
-    let rule_alert_count = alerts.iter().filter(|a| a.rule_id == entry.rule_id).count();
-    if rule_alert_count < 1 {
-        r.total += 1;
-        r.failed = Some(CheckFail {
-            rule_name: entry.rule_name.clone(),
-            error: "MATCH COUNT MISMATCH — expected >= 1 (got 0)".to_string(),
-        });
-        if !json_output {
-            out!(r, "[FAIL] MATCH COUNT MISMATCH — expected >= 1 (got 0)");
-        }
-        return r;
-    }
-
-    // Validate the declared match_count against the actual hit count when a
-    // JSON auxiliary file is present alongside the data. The JSON mirrors
-    // the raw event, so its hit count must equal info.yml's match_count.
-    // Presence is decided by a successful parse of either export layout
-    // (one document or ndjson) — a whole-file `from_str` would report a
-    // multi-record export as absent and silently skip this cross-check.
-    let expected = regression
-        .get_info(idx)
-        .and_then(|info| info.regression_tests_info.first())
-        .map(|t| t.match_count)
-        .unwrap_or(0);
-    let json_present = regression.get_json_records(idx).is_some();
-    if json_present && expected > 0 && rule_alert_count != expected {
-        r.total += 1;
-        let msg = format!(
-            "MATCH COUNT MISMATCH — expected {} hit(s), got {}",
-            expected, rule_alert_count
-        );
-        r.failed = Some(CheckFail {
-            rule_name: entry.rule_name.clone(),
-            error: msg,
-        });
-        if !json_output {
-            out!(
-                r,
-                "[FAIL] {}",
-                r.failed.as_ref().expect("failed entry just set").error
-            );
-        }
-        return r;
-    }
-
-    r.total += 1;
-    r.passed += 1;
-    if !json_output {
-        out!(r, "[PASS] {} alert(s), rule matched", rule_alert_count);
-    }
     r
+}
+
+/// Why a sample cannot be replayed, judged without reading it whole.
+///
+/// `DataFormat::cheap_validate` is the writer's own bound (EVTX header, UTF-8
+/// text, JSON prefix, 64 MiB) and is reused here so the validator and the writer
+/// agree on what a usable sample is; an unrecognised format has no check.
+fn structural_problem(path: &Path, logtype: LogType) -> Option<String> {
+    let format = match logtype {
+        LogType::Evtx => DataFormat::Evtx,
+        LogType::Log => DataFormat::Log,
+        LogType::Json => DataFormat::Json,
+        LogType::Raw => return None,
+    };
+    (!format.cheap_validate(path)).then(|| {
+        format!(
+            "sample failed the {format:?} structural check (EVTX header / UTF-8 text / JSON \
+             prefix, at most {} MiB): {}",
+            format.max_blob_size() / 1024 / 1024,
+            path.display()
+        )
+    })
+}
+
+/// Format of one test case: its `type` when the spelling is known, else what the
+/// sample's own extension implies, else the format the entry was loaded with.
+///
+/// `ndjson`/`jsonl` are spec spellings for JSON, but older sigmacatch wrote
+/// `ndjson` over an `.evtx` path: there the file decides. A misspelled `type`
+/// on a second case must likewise be read from *its* sample, not from the first
+/// case's.
+fn resolve_case_logtype(declared: &str, path: &Path, fallback: LogType) -> LogType {
+    let from_file = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .and_then(LogType::from_declared);
+    match declared {
+        "ndjson" | "jsonl" => from_file.unwrap_or(LogType::Json),
+        other => LogType::from_declared(other)
+            .or(from_file)
+            .unwrap_or(fallback),
+    }
+}
+
+/// Comma-separated ids of the rules the batch matched, for failure reports.
+fn matched_ids(alerts: &[Alert]) -> String {
+    let ids: HashSet<Uuid> = alerts.iter().map(|a| a.rule_id).collect();
+    let mut ids: Vec<String> = ids.iter().map(|id| id.to_string()).collect();
+    ids.sort();
+    ids.join(", ")
 }
 
 fn main() -> anyhow::Result<()> {
@@ -364,14 +451,18 @@ fn main() -> anyhow::Result<()> {
 
     let mut json_output = false;
     let mut ignore_invalid = false;
-    let mut fix = false;
+    let mut ignore_validation = false;
+    let mut lint = false;
     let mut sigma_path = PathBuf::from("./sigma");
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
             "--json" => json_output = true,
             "--ignore" => ignore_invalid = true,
-            "--fix" => fix = true,
+            // Same flag, same meaning as the upstream runner's: its own CI
+            // passes it, because a real checkout has uncovered test/stable rules.
+            "--ignore-validation" => ignore_validation = true,
+            "--lint" => lint = true,
             "--path" => {
                 if i + 1 >= args.len() {
                     eprintln!("Missing value for --path\n\n{HELP}");
@@ -389,17 +480,23 @@ fn main() -> anyhow::Result<()> {
                 println!("{HELP}");
                 return Ok(());
             }
+            "--fix" => {
+                // The old name. Succeeding silently would leave a CI step that
+                // normalizes nothing; the rename is a hard error.
+                eprintln!("--fix was renamed --lint — nothing was written\n\n{HELP}");
+                std::process::exit(2);
+            }
             other => {
-                eprintln!("Unknown argument: {other}");
-                return Ok(());
+                eprintln!("Unknown argument: {other}\n\n{HELP}");
+                std::process::exit(2);
             }
         }
         i += 1;
     }
 
-    if fix {
+    if lint {
         let regression = SigmahqRegression::new_from_path(&sigma_path.join("regression_data"))?;
-        fix_json_newlines(&regression)?;
+        lint_and_normalize(&regression)?;
         return Ok(());
     }
 
@@ -422,26 +519,15 @@ fn main() -> anyhow::Result<()> {
         std::process::exit(1);
     }
 
-    // `regression.path()` is `<sigma root>/regression_data`, but declared test
-    // paths and pipeline files are relative to the sigma root itself.
-    let sigma_root = regression.path().parent().unwrap_or(Path::new("./sigma"));
-
-    // Bidirectional regression_tests_path validation.
-    // Direction 1: each entry → rule must exist and declare a matching path.
-    // Direction 2: each rule with regression_tests_path → entry must exist.
-    let path_validation = validate_regression_paths(&rules, &regression, sigma_root, json_output);
-    let missing_path = path_validation.missing_path;
-    let mismatched_path = path_validation.mismatched_path;
-
-    if missing_path > 0 && !json_output {
-        eprintln!("[FAIL] {} missing regression_tests_path(s)", missing_path);
-    }
-    if mismatched_path > 0 && !json_output {
-        eprintln!(
-            "[FAIL] {} mismatched regression_tests_path(s)",
-            mismatched_path
-        );
-    }
+    // SigmaHQ/sigma#6471 replaced the rule-side `regression_tests_path` with
+    // id references. Two consequences are enforced here, replacing the old
+    // bidirectional path validation:
+    //   direction 1 — every `rules[].id` must resolve to a loaded rule;
+    //   direction 2 — every rule with status `test`/`stable` must be named by
+    //                 some `info.yml`.
+    let references = validate_references(&rules, &regression, json_output, ignore_validation);
+    let missing_rule = references.missing_rule.len();
+    let untested_rule = references.untested_rule.len();
 
     // Upstream SigmaHQ ships rules with non-v4 ids; we generate v4, so this
     // only warns and never fails.
@@ -492,9 +578,34 @@ fn main() -> anyhow::Result<()> {
     let mut total = 0usize;
     let mut passed = 0usize;
     let mut skipped = 0usize;
+    // Reference failures count as failures: a rule named by no test entry, or
+    // an entry naming no rule, is exactly what upstream CI rejects.
     let mut failed: Vec<CheckFail> = Vec::new();
+    let missing_rule_failures = references.missing_rule.len();
+    let reference_failures = if ignore_validation {
+        // Coverage is policy: a real checkout is expected to have uncovered
+        // `test`/`stable` rules, which is why upstream's CI passes the same flag.
+        // They are reported as warnings, not counted as checks.
+        for untested in &references.untested_rule {
+            warnings.push(untested.error.clone());
+        }
+        missing_rule_failures
+    } else {
+        missing_rule_failures + references.untested_rule.len()
+    };
+    failed.extend(references.missing_rule);
+    if !ignore_validation {
+        failed.extend(references.untested_rule);
+    }
     let mut dropped_audit_lines = 0usize;
     let mut ignored = 0usize;
+
+    // Ids the replay can attribute a hit to. A rule named by an entry but
+    // absent from the set is reported once, by `validate_references`.
+    let loaded: HashSet<Uuid> = rules
+        .iter()
+        .filter_map(|rule| rule.id.as_deref().and_then(|id| Uuid::parse_str(id).ok()))
+        .collect();
 
     let results: Vec<EntryResult> = (0..regression.len())
         .into_par_iter()
@@ -503,7 +614,7 @@ fn main() -> anyhow::Result<()> {
                 idx,
                 &regression,
                 &engine,
-                sigma_root,
+                &loaded,
                 json_output,
                 ignore_invalid,
             )
@@ -521,21 +632,24 @@ fn main() -> anyhow::Result<()> {
         failed.extend(r.failed);
     }
 
+    // Reference failures are checks too: they belong in `total`, so that
+    // `total == passed + failed_count + skipped` holds for one payload.
+    total += reference_failures;
+
     let pass_rate = if total > 0 {
         (passed as f64 / (total + skipped) as f64) * 100.0
     } else {
         0.0
     };
 
-    let path_failures = missing_path + mismatched_path;
     if json_output {
         let output = serde_json::json!({
             "total": total,
             "passed": passed,
             "skipped": skipped,
             "ignored": ignored,
-            "missing_path": missing_path,
-            "mismatched_path": mismatched_path,
+            "missing_rule": missing_rule,
+            "untested_rule": untested_rule,
             "failed_count": failed.len(),
             "pass_rate": pass_rate,
             "failed": failed,
@@ -551,14 +665,14 @@ fn main() -> anyhow::Result<()> {
         println!("\n{}", "=".repeat(60));
         println!("  VALIDATION SUMMARY");
         println!("{}", "=".repeat(60));
-        println!("  Total entries:   {}", total);
+        println!("  Total checks:    {}", total);
         println!("  Passed:          {}", passed);
         println!("  Failed:          {}", failed.len());
-        if missing_path > 0 {
-            println!("  Missing paths:   {}", missing_path);
+        if missing_rule > 0 {
+            println!("  Missing rules:   {}", missing_rule);
         }
-        if mismatched_path > 0 {
-            println!("  Mismatched:      {}", mismatched_path);
+        if untested_rule > 0 {
+            println!("  Untested rules:  {}", untested_rule);
         }
         if ignored > 0 {
             println!("  Ignored:         {}", ignored);
@@ -574,11 +688,6 @@ fn main() -> anyhow::Result<()> {
         }
         println!("  Pass rate:       {:.1}%", pass_rate);
         println!("{}", "=".repeat(60));
-        if missing_path > 0 || mismatched_path > 0 {
-            println!("\nRegression path issues:");
-            println!("  Missing paths:   {}", missing_path);
-            println!("  Mismatched:      {}", mismatched_path);
-        }
         if !failed.is_empty() {
             println!("\nFailed rules:");
             for f in &failed {
@@ -587,101 +696,99 @@ fn main() -> anyhow::Result<()> {
         }
     }
 
-    if path_failures > 0 || !failed.is_empty() {
+    if !failed.is_empty() {
         std::process::exit(1);
     }
 
     Ok(())
 }
 
-struct PathValidation {
-    missing_path: usize,
-    mismatched_path: usize,
+/// Reference failures between rules and regression entries.
+struct ReferenceValidation {
+    /// `rules[].id` values no loaded rule answers to.
+    missing_rule: Vec<CheckFail>,
+    /// `test`/`stable` rules no `info.yml` names.
+    untested_rule: Vec<CheckFail>,
 }
 
-/// Bidirectional validation of `regression_tests_path` between rules and
-/// regression entries. Returns counts of missing and mismatched paths.
-fn validate_regression_paths(
+/// Validate the id references that replaced the rule-side
+/// `regression_tests_path` in SigmaHQ/sigma#6471.
+///
+/// An `info.yml` names the rule(s) it tests by `id`; the reverse direction is
+/// the coverage requirement — a rule with status `test` or `stable` must be
+/// named by some `info.yml`, which is what upstream CI enforces. Both failures
+/// are hard: a broken reference is a broken guarantee, not a data-quality
+/// warning.
+fn validate_references(
     rules: &SigmahqRules,
     regression: &SigmahqRegression,
-    sigma_root: &Path,
     json_output: bool,
-) -> PathValidation {
-    let mut missing_path = 0usize;
-    let mut mismatched_path = 0usize;
+    ignore_validation: bool,
+) -> ReferenceValidation {
+    let mut missing_rule = Vec::new();
+    let mut referenced: HashSet<Uuid> = HashSet::new();
 
-    for (info_path, _info, entry) in regression.iter_entries() {
-        let Some(rule) = rules.get(&entry.rule_id) else {
-            missing_path += 1;
-            if !json_output {
-                eprintln!("[FAIL] Rule {} not found in loaded rules", entry.rule_id);
+    for (info_path, info, _entry) in regression.iter_entries() {
+        for rule_ref in &info.rules {
+            referenced.insert(rule_ref.id);
+            if rules.get(&rule_ref.id).is_some() {
+                continue;
             }
-            continue;
-        };
-        let Some(rtp) = rule
-            .custom_attributes
-            .get("regression_tests_path")
-            .and_then(|v| v.as_str())
-        else {
-            missing_path += 1;
+            let error = format!(
+                "rule {} referenced by {} is not in the loaded rule set",
+                rule_ref.id,
+                info_path.display()
+            );
             if !json_output {
-                eprintln!(
-                    "[FAIL] Rule {} missing or non-string regression_tests_path",
-                    entry.rule_id
-                );
+                eprintln!("[FAIL] {error}");
             }
-            continue;
-        };
-        let expected = sigma_root.join(rtp);
-        if *info_path != expected {
-            mismatched_path += 1;
-            if !json_output {
-                eprintln!(
-                    "[FAIL] Rule {} regression_tests_path mismatch: '{}' ≠ '{}'",
-                    entry.rule_id,
-                    rtp,
-                    info_path.display()
-                );
-            }
+            missing_rule.push(CheckFail {
+                rule_name: rule_ref.id.to_string(),
+                error,
+            });
         }
     }
 
-    let entry_paths: HashSet<&Path> = regression
-        .iter_entries()
-        .map(|(p, _, _)| p.as_path())
-        .collect();
+    let mut untested_rule = Vec::new();
     for rule in rules.iter() {
-        let Some(v) = rule.custom_attributes.get("regression_tests_path") else {
+        let status = match rule.status {
+            Some(Status::Test) => "test",
+            Some(Status::Stable) => "stable",
+            _ => continue,
+        };
+        let Some(id) = rule.id.as_deref().and_then(|id| Uuid::parse_str(id).ok()) else {
+            // A rule without a usable id cannot be referenced by id at all;
+            // report it once instead of silently treating it as covered.
+            let error = format!(
+                "rule '{}' has status {status} but no id a test entry could reference",
+                rule.title
+            );
+            if !json_output {
+                eprintln!("[FAIL] {error}");
+            }
+            untested_rule.push(CheckFail {
+                rule_name: rule.title.clone(),
+                error,
+            });
             continue;
         };
-        let Some(rtp) = v.as_str() else {
+        if referenced.contains(&id) {
             continue;
-        };
-        let full = sigma_root.join(rtp);
-        if !full.exists() {
-            mismatched_path += 1;
-            if !json_output {
-                eprintln!(
-                    "[FAIL] Rule {} regression_tests_path points to missing file: {}",
-                    rule.id.as_deref().unwrap_or("unknown"),
-                    rtp
-                );
-            }
-        } else if !entry_paths.contains(full.as_path()) {
-            missing_path += 1;
-            if !json_output {
-                eprintln!(
-                    "[FAIL] Rule {} regression_tests_path exists but no matching entry: {}",
-                    rule.id.as_deref().unwrap_or("unknown"),
-                    rtp
-                );
-            }
         }
+        let error = format!("rule {id} (status {status}) has no test entry naming it");
+        if !json_output {
+            let tag = if ignore_validation { "WARN" } else { "FAIL" };
+            eprintln!("[{tag}] {error}");
+        }
+        untested_rule.push(CheckFail {
+            rule_name: rule.title.clone(),
+            error,
+        });
     }
 
-    PathValidation {
-        missing_path,
-        mismatched_path,
+    ReferenceValidation {
+        missing_rule,
+        untested_rule,
     }
 }
 
@@ -696,36 +803,13 @@ fn validate_regression_paths(
 fn out_of_spec_types(regression: &SigmahqRegression) -> BTreeMap<&str, usize> {
     let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
     for (_info_path, info, _entry) in regression.iter_entries() {
-        for t in &info.regression_tests_info {
+        for t in &info.test_cases {
             if !is_sigma_spec_type(&t.test_type) {
                 *counts.entry(t.test_type.as_str()).or_default() += 1;
             }
         }
     }
     counts
-}
-
-/// Resolve a `pipelines`/`filters` entry the way the upstream runner's
-/// `get_absolute_path` does: an absolute path is taken as-is, a relative one
-/// is looked up from the sigma root upwards. Mirroring that walk-up keeps a
-/// partial clone that skipped `regression_data/pipelines/` from producing a
-/// false positive.
-fn resolve_upstream_relative(sigma_root: &Path, rel: &str) -> Option<PathBuf> {
-    let candidate = Path::new(rel);
-    if candidate.is_absolute() {
-        return candidate.exists().then(|| candidate.to_path_buf());
-    }
-    let mut dir = sigma_root;
-    loop {
-        let joined = dir.join(candidate);
-        if joined.exists() {
-            return Some(joined);
-        }
-        match dir.parent() {
-            Some(parent) if parent != dir => dir = parent,
-            _ => return None,
-        }
-    }
 }
 
 /// Validate every declared test entry, not just the first one.
@@ -736,18 +820,34 @@ fn resolve_upstream_relative(sigma_root: &Path, rel: &str) -> Option<PathBuf> {
 /// pipeline that is missing all passed unnoticed here, while the upstream
 /// runner fails the test. Report them with an explicit message instead of
 /// letting `sigma convert` fail later with an unrelated error.
-fn validate_declared_tests(info: &InfoYml, sigma_root: &Path) -> Vec<String> {
+///
+/// Paths resolve relative to the `info.yml` directory, then to each of its
+/// ancestors — the upstream runner's `get_absolute_path` walk, which is what
+/// makes a sigma-root-relative `regression_data/pipelines/x.yml` work from a
+/// rule directory.
+fn validate_declared_tests(info: &InfoYml, info_dir: &Path) -> Vec<String> {
     let mut errors = Vec::new();
-    for (i, test) in info.regression_tests_info.iter().enumerate() {
-        let data = sigma_root.join(&test.path);
-        if !data.exists() {
-            errors.push(format!("test[{i}] path not found: {}", test.path));
-        } else if std::fs::metadata(&data).is_ok_and(|m| m.len() == 0) {
-            errors.push(format!("test[{i}] data file is empty: {}", test.path));
+    for (i, test) in info.test_cases.iter().enumerate() {
+        let data = sigmacatch::regression::resolve_declared_path(info_dir, &test.path);
+        match data {
+            None => errors.push(format!("test[{i}] path not found: {}", test.path)),
+            Some(ref data) if std::fs::metadata(data).is_ok_and(|m| m.len() == 0) => {
+                errors.push(format!("test[{i}] data file is empty: {}", test.path));
+            }
+            Some(_) => {}
         }
-        for (kind, files) in [("pipelines", &test.pipelines), ("filters", &test.filters)] {
-            for (j, file) in files.iter().flatten().enumerate() {
-                if resolve_upstream_relative(sigma_root, file).is_none() {
+        // A test case's `pipelines` override the document-level fallback.
+        let fallback = test
+            .pipelines
+            .is_none()
+            .then_some(&info.pipelines)
+            .filter(|p| !p.is_empty());
+        for (kind, files) in [
+            ("pipelines", test.pipelines.as_ref().or(fallback)),
+            ("filters", test.filters.as_ref()),
+        ] {
+            for (j, file) in files.into_iter().flatten().enumerate() {
+                if sigmacatch::regression::resolve_declared_path(info_dir, file).is_none() {
                     errors.push(format!("test[{i}] {kind}[{j}] not found: {file}"));
                 }
             }
@@ -799,7 +899,17 @@ fn validate_json_auxiliary(
     if !json_path.exists() {
         return None;
     }
-    let bytes = match std::fs::read(&json_path) {
+    validate_json_file(&json_path)
+}
+
+/// A JSON document on disk, checked the way the writer emits it: valid JSON
+/// (one document or one object per line) and exactly one trailing newline.
+///
+/// Shared by the optional `<rule_id>.json` export and by a sample whose own
+/// `type` is JSON, so a JSON data file named anything is held to the same layout
+/// as the auxiliary export.
+fn validate_json_file(json_path: &Path) -> Option<String> {
+    let bytes = match std::fs::read(json_path) {
         Ok(b) => b,
         Err(e) => return Some(format!("cannot read {}: {e}", json_path.display())),
     };
@@ -878,15 +988,26 @@ fn validate_yaml_indentation(idx: usize, regression: &SigmahqRegression) -> Opti
     None
 }
 
-fn fix_json_newlines(regression: &SigmahqRegression) -> anyhow::Result<()> {
+/// `--lint`: normalize the formatting the validator rejects — a JSON file's
+/// trailing newline and an `info.yml`'s indentation — and report every change.
+///
+/// It repairs what it reports (the CI round-trip gate diffs the tree against
+/// the committed fixture) and exits 0; it is not a substitute for the
+/// validation pass, which is what a bare run does.
+///
+/// A file it cannot fully place — unparsable YAML, a key the canonical document
+/// does not know — is left byte-identical and reported on stderr. Rewriting a
+/// document it did not understand would move content somewhere plausible and
+/// call it normalization.
+fn lint_and_normalize(regression: &SigmahqRegression) -> anyhow::Result<()> {
     let root = regression.path().to_path_buf();
     if !root.exists() {
         anyhow::bail!("Regression data directory not found: {}", root.display());
     }
 
-    let mut fixed = 0usize;
+    let mut newlines = 0usize;
     let mut total = 0usize;
-    let mut yml_fixed = 0usize;
+    let mut yml_indents = 0usize;
 
     // Only touch files that belong to known regression entries; unrelated
     // .json artifacts are left alone.
@@ -932,18 +1053,18 @@ fn fix_json_newlines(regression: &SigmahqRegression) -> anyhow::Result<()> {
                 if bytes.is_empty() {
                     continue;
                 }
-                let needs_fix = if bytes.last() != Some(&b'\n') {
+                let finding = if bytes.last() != Some(&b'\n') {
                     Some("missing trailing newline")
                 } else if bytes.len() >= 2 && bytes[bytes.len() - 2] == b'\n' {
                     Some("multiple trailing newlines")
                 } else {
                     None
                 };
-                if let Some(reason) = needs_fix {
+                if let Some(reason) = finding {
                     match sigma_regression::normalize_trailing_newline(&path, &bytes) {
                         Ok(true) => {
-                            fixed += 1;
-                            println!("[FIX] {} ({reason})", path.display());
+                            newlines += 1;
+                            println!("[LINT] {} ({reason}) — normalized", path.display());
                         }
                         Ok(false) => {}
                         Err(e) => {
@@ -964,8 +1085,11 @@ fn fix_json_newlines(regression: &SigmahqRegression) -> anyhow::Result<()> {
                         Ok(canonical) => {
                             match write_canonical_indent(&path, &original, &canonical) {
                                 Ok(true) => {
-                                    yml_fixed += 1;
-                                    println!("[FIX] {} (indentation)", path.display());
+                                    yml_indents += 1;
+                                    println!(
+                                        "[LINT] {} (indentation) — normalized",
+                                        path.display()
+                                    );
                                 }
                                 Ok(false) => {}
                                 Err(e) => {
@@ -986,7 +1110,7 @@ fn fix_json_newlines(regression: &SigmahqRegression) -> anyhow::Result<()> {
     }
 
     println!(
-        "\nScanned {total} JSON file(s), fixed {fixed} newline(s), {yml_fixed} YAML indentation(s)."
+        "\nScanned {total} JSON file(s), normalized {newlines} newline(s) and {yml_indents} info.yml indentation(s)."
     );
     Ok(())
 }
@@ -1011,105 +1135,100 @@ mod tests {
     }
 
     const RULE_YML: &str = "title: Test Rule\nid: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\nstatus: test\nlevel: low\nlogsource:\n  product: windows\n  service: sysmon\ndetection:\n  selection:\n    EventID: 1\n  condition: selection\n";
-    const RULE_WITH_PATH_YML: &str = "title: Test Rule\nid: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\nstatus: test\nlevel: low\nlogsource:\n  product: windows\n  service: sysmon\nregression_tests_path: regression_data/rules/wrong_location/info.yml\ndetection:\n  selection:\n    EventID: 1\n  condition: selection\n";
-    const RULE_WITH_CORRECT_PATH_YML: &str = "title: Test Rule\nid: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\nstatus: test\nlevel: low\nlogsource:\n  product: windows\n  service: sysmon\nregression_tests_path: regression_data/rules/test/info.yml\ndetection:\n  selection:\n    EventID: 1\n  condition: selection\n";
-    const INFO_YML_DIFF_ID: &str = "id: bbbbbbbb-bbbb-4bbb-9bbb-bbbbbbbbbbbb\ndescription: test\ndate: 2026-01-01\nauthor: test\nrule_metadata:\n  - id: cccccccc-cccc-4ccc-9ccc-cccccccccccc\n    title: Other Rule\nregression_tests_info:\n  - name: test\n    type: evtx\n    path: dummy.evtx\n";
-    const INFO_YML_SAME_ID: &str = "id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\ndescription: test\ndate: 2026-01-01\nauthor: test\nrule_metadata:\n  - id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\n    title: Test Rule\nregression_tests_info:\n  - name: test\n    type: evtx\n    path: dummy.evtx\n";
-    const INFO_YML_DIFF_RULE: &str = "id: bbbbbbbb-bbbb-4bbb-9bbb-bbbbbbbbbbbb\ndescription: test\ndate: 2026-01-01\nauthor: test\nrule_metadata:\n  - id: bbbbbbbb-bbbb-4bbb-9bbb-bbbbbbbbbbbb\n    title: Different Rule\nregression_tests_info:\n  - name: test\n    type: evtx\n    path: dummy.evtx\n";
-
+    /// #6471 dropped the rule-side `regression_tests_path` for id references.
+    /// An `info.yml` naming an id no loaded rule answers to is a hard failure:
+    /// the test can never be attributed to a rule.
     #[test]
-    fn validates_missing_regression_tests_path() {
-        let tmp = std::env::temp_dir().join("regressiondata-check-test-missing-path");
+    fn validate_references_flags_an_id_no_rule_answers_to() {
+        let tmp = std::env::temp_dir().join("regressiondata-check-test-missing-rule");
         let _ = fs::remove_dir_all(&tmp);
 
         let rules_dir = tmp.join("sigma").join("rules");
         let reg_dir = tmp.join("sigma").join("regression_data");
-
         write_file(&rules_dir.join("test_rule.yml"), RULE_YML);
 
         let info_dir = reg_dir.join("rules").join("test");
-        write_file(&info_dir.join("info.yml"), INFO_YML_DIFF_ID);
+        write_file(
+            &info_dir.join("info.yml"),
+            "id: bbbbbbbb-bbbb-4bbb-9bbb-bbbbbbbbbbbb\ndescription: test\ndate: 2026-01-01\n\
+             author: test\nrules:\n    - id: cccccccc-cccc-4ccc-9ccc-cccccccccccc\n\
+             test_cases:\n    - name: test\n      type: evtx\n      path: dummy.evtx\n",
+        );
         write_evtx(&info_dir, "cccccccc-cccc-4ccc-9ccc-cccccccccccc");
 
         let rules = SigmahqRules::new_from_path(&tmp.join("sigma")).unwrap();
         let regression = SigmahqRegression::new_from_path(&reg_dir).unwrap();
 
-        let pv = validate_regression_paths(&rules, &regression, &tmp.join("sigma"), false);
-        // Entry's rule_id (cccc...) has no matching rule in SigmahqRules → missing_path=1.
-        assert_eq!(pv.missing_path, 1, "expected 1 missing path");
-        assert_eq!(pv.mismatched_path, 0, "expected 0 mismatched paths");
-
-        fs::remove_dir_all(&tmp).unwrap();
-    }
-
-    #[test]
-    fn validates_mismatched_regression_tests_path() {
-        let tmp = std::env::temp_dir().join("regressiondata-check-test-mismatch");
-        let _ = fs::remove_dir_all(&tmp);
-
-        let rules_dir = tmp.join("sigma").join("rules");
-        let reg_dir = tmp.join("sigma").join("regression_data");
-
-        // Rule points to wrong location
-        write_file(&rules_dir.join("test_rule.yml"), RULE_WITH_PATH_YML);
-
-        let info_dir = reg_dir.join("rules").join("test");
-        write_file(&info_dir.join("info.yml"), INFO_YML_SAME_ID);
-        write_evtx(&info_dir, "aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa");
-
-        let rules = SigmahqRules::new_from_path(&tmp.join("sigma")).unwrap();
-        let regression = SigmahqRegression::new_from_path(&reg_dir).unwrap();
-
-        let pv = validate_regression_paths(&rules, &regression, &tmp.join("sigma"), false);
-        // Direction 1: rule matches entry, but rtp (wrong_location) ≠ info_path (test) → mismatch.
-        // Direction 2: rule rtp (wrong_location) file doesn't exist → mismatch.
-        // Both directions legitimately flag the issue: mismatched_path=2.
-        assert_eq!(pv.missing_path, 0, "expected 0 missing paths");
-        assert_eq!(
-            pv.mismatched_path, 2,
-            "expected 2 mismatched paths (rule points to wrong location)"
+        let rv = validate_references(&rules, &regression, true, false);
+        assert_eq!(rv.missing_rule.len(), 1, "dangling id must be reported");
+        assert!(
+            rv.missing_rule[0]
+                .error
+                .contains("cccccccc-cccc-4ccc-9ccc-cccccccccccc")
+        );
+        // The one rule in the set is status `test` and is named by no entry.
+        assert_eq!(rv.untested_rule.len(), 1, "uncovered rule must be reported");
+        assert!(
+            rv.untested_rule[0]
+                .error
+                .contains("no test entry naming it")
         );
 
         fs::remove_dir_all(&tmp).unwrap();
     }
 
+    /// A `test`/`stable` rule that no `info.yml` names is the coverage failure
+    /// upstream CI rejects; an `experimental` one is not required to be covered.
     #[test]
-    fn validates_orphaned_rule_regression_tests_path() {
-        let tmp = std::env::temp_dir().join("regressiondata-check-test-orphan");
+    fn validate_references_requires_coverage_for_test_and_stable_only() {
+        let tmp = std::env::temp_dir().join("regressiondata-check-test-coverage");
         let _ = fs::remove_dir_all(&tmp);
 
         let rules_dir = tmp.join("sigma").join("rules");
         let reg_dir = tmp.join("sigma").join("regression_data");
-
-        write_file(&rules_dir.join("test_rule.yml"), RULE_WITH_CORRECT_PATH_YML);
+        write_file(&rules_dir.join("test_rule.yml"), RULE_YML);
+        write_file(
+            &rules_dir.join("experimental_rule.yml"),
+            &RULE_YML
+                .replace(
+                    "aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa",
+                    "dddddddd-dddd-4ddd-9ddd-dddddddddddd",
+                )
+                .replace("status: test", "status: experimental"),
+        );
 
         let info_dir = reg_dir.join("rules").join("test");
-        write_file(&info_dir.join("info.yml"), INFO_YML_DIFF_RULE);
-        write_evtx(&info_dir, "bbbbbbbb-bbbb-4bbb-9bbb-bbbbbbbbbbbb");
+        write_file(
+            &info_dir.join("info.yml"),
+            "id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\ndescription: test\ndate: 2026-01-01\n\
+             author: test\nrules:\n    - id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\n\
+             test_cases:\n    - name: test\n      type: evtx\n      path: dummy.evtx\n",
+        );
+        write_evtx(&info_dir, "aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa");
 
         let rules = SigmahqRules::new_from_path(&tmp.join("sigma")).unwrap();
         let regression = SigmahqRegression::new_from_path(&reg_dir).unwrap();
 
-        let pv = validate_regression_paths(&rules, &regression, &tmp.join("sigma"), false);
-        // Direction 1: entry rule_id (bbbb...) doesn't match any loaded rule → missing_path=1.
-        // Direction 2: rule points to info.yml, file exists, but entry_paths has bbb's path
-        //              while the rule expects the same path → entry_paths.contains=true, so no
-        //              additional missing_path. But the entry's rule_id is bbbb, not aaaa, so
-        //              direction 1 already counted it. Direction 2 checks if the file exists
-        //              (yes) and if entry_paths contains it (yes, bbb's path is there) → 0.
-        // Total: missing_path=1.
-        assert_eq!(pv.missing_path, 1, "expected 1 missing path");
-        assert_eq!(pv.mismatched_path, 0, "expected 0 mismatched paths");
+        let rv = validate_references(&rules, &regression, true, false);
+        assert!(rv.missing_rule.is_empty(), "{:?}", rv.missing_rule);
+        assert!(
+            rv.untested_rule.is_empty(),
+            "the covered `test` rule passes and the experimental rule is not required: {:?}",
+            rv.untested_rule
+        );
 
         fs::remove_dir_all(&tmp).unwrap();
     }
 
-    const RULE_MATCH_YML: &str = "title: Test Rule\nid: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\nstatus: test\nlevel: low\nlogsource:\n  product: windows\nregression_tests_path: regression_data/rules/test/info.yml\ndetection:\n  selection:\n    event_id: 1\n  condition: selection\n";
+    const RULE_MATCH_YML: &str = "title: Test Rule\nid: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\nstatus: test\nlevel: low\nlogsource:\n  product: windows\ndetection:\n  selection:\n    event_id: 1\n  condition: selection\n";
 
-    /// Build a one-rule / one-entry scenario where the JSON data (and its
-    /// auxiliary `.json`) holds a single event that matches the rule. `match_count`
-    /// in `info.yml` controls whether the validation should pass or fail.
-    fn setup_match_count(tmp: &Path, match_count: usize) -> (SigmahqRules, SigmahqRegression) {
+    /// Build a one-rule / one-entry scenario where the JSON data file holds a
+    /// single event that matches the rule. `match_count` in `info.yml` controls
+    /// whether the validation passes or fails; `None` omits the key entirely.
+    fn setup_match_count(
+        tmp: &Path,
+        match_count: Option<usize>,
+    ) -> (SigmahqRules, SigmahqRegression) {
         let rules_dir = tmp.join("sigma").join("rules");
         let reg_dir = tmp.join("sigma").join("regression_data");
         let info_dir = reg_dir.join("rules").join("test");
@@ -1118,15 +1237,18 @@ mod tests {
 
         write_file(&rules_dir.join("test_rule.yml"), RULE_MATCH_YML);
 
+        let count = match match_count {
+            Some(n) => format!("      match_count: {n}\n"),
+            None => String::new(),
+        };
         let info = format!(
             "id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\n\
              description: test\ndate: 2026-01-01\nauthor: test\n\
-             rule_metadata:\n  - id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\n    title: Test Rule\n\
-             regression_tests_info:\n  - name: test\n    type: json\n    match_count: {}\n    path: dummy.json\n",
-            match_count
+             rules:\n    - id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\n\
+             test_cases:\n    - name: test\n      type: json\n{count}\
+             \x20     path: regression_data/rules/test/aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa.json\n"
         );
         write_file(&info_dir.join("info.yml"), &info);
-        // The data file doubles as the JSON auxiliary read by get_json_data.
         write_file(
             &info_dir.join("aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa.json"),
             "{\"event_id\": 1}\n",
@@ -1143,7 +1265,7 @@ mod tests {
         let raw = regression.get_raw_data(idx).expect("raw data present");
         let provider = regression
             .get_info(idx)
-            .and_then(|info| info.regression_tests_info.first())
+            .and_then(|info| info.test_cases.first())
             .map(|test| test.provider.as_str())
             .unwrap_or("");
         let events = parse_json_events(&raw, provider);
@@ -1155,147 +1277,124 @@ mod tests {
         alerts.iter().filter(|a| a.rule_id == entry.rule_id).count()
     }
 
+    /// Run the whole entry check the way `main` does, with JSON output enabled
+    /// so no console lines are queued.
+    fn check_entry_quiet(rules: &SigmahqRules, regression: &SigmahqRegression) -> EntryResult {
+        let engine = DetectionEngine::new(rules).expect("engine builds");
+        let loaded: HashSet<Uuid> = rules
+            .iter()
+            .filter_map(|rule| rule.id.as_deref().and_then(|id| Uuid::parse_str(id).ok()))
+            .collect();
+        check_entry(0, regression, &engine, &loaded, true, false)
+    }
+
+    /// The sample decides when the spelling is ambiguous: `ndjson` over an
+    /// `.evtx` file is EVTX (older sigmacatch wrote it that way), a misspelled
+    /// `type` is read from its own sample, and only a file without a known
+    /// extension falls back to the entry's format.
     #[test]
-    fn parses_pretty_json_and_ndjson_with_linux_logsource() {
-        let record = serde_json::json!({
-            "Event": {
-                "System": {
-                    "Provider": { "#attributes": { "Name": "Linux-Sysmon" } },
-                    "EventID": 1,
-                    "Channel": "Linux-Sysmon/Operational"
-                },
-                "EventData": { "Image": "/bin/true" }
-            }
-        });
-        let pretty = serde_json::to_string_pretty(&record).unwrap() + "\n";
-        let events = parse_json_events(pretty.as_bytes(), "Linux-Sysmon");
-        assert_eq!(events.len(), 1);
-        assert_eq!(events[0].event_json["product"], "linux");
-        assert_eq!(events[0].event_json["service"], "sysmon");
-        assert_eq!(events[0].event_json["category"], "process_creation");
-
-        let ndjson = format!("{}\n{}\n", record, record);
+    fn case_logtype_follows_its_own_sample() {
+        let evtx = Path::new("x.evtx");
+        let log = Path::new("x.log");
         assert_eq!(
-            parse_json_events(ndjson.as_bytes(), "Linux-Sysmon").len(),
-            2
+            resolve_case_logtype("ndjson", evtx, LogType::Json),
+            LogType::Evtx,
+            "legacy ndjson over .evtx"
         );
-
-        let auditd =
-            br#"{"stamp":{"timestamp":1,"sequence":2},"type":"SYSCALL","fields":{"syscall":"59"}}"#;
-        let events = parse_json_events(auditd, "sigmacatch-ebpf");
-        assert_eq!(events.len(), 1);
-        assert_eq!(events[0].event_json["product"], "linux");
-        assert_eq!(events[0].event_json["service"], "auditd");
+        assert_eq!(
+            resolve_case_logtype("jsonl", log, LogType::Json),
+            LogType::Log
+        );
+        assert_eq!(
+            resolve_case_logtype("evtx", log, LogType::Json),
+            LogType::Evtx,
+            "a known spelling stays authoritative"
+        );
+        assert_eq!(
+            resolve_case_logtype("bogus", log, LogType::Json),
+            LogType::Log,
+            "an unknown spelling is read from this case's sample"
+        );
+        assert_eq!(
+            resolve_case_logtype("bogus", Path::new("x"), LogType::Evtx),
+            LogType::Evtx,
+            "no extension: the entry's format is the last resort"
+        );
     }
 
     #[test]
-    fn validates_match_count_ok_when_json_present() {
+    fn match_count_equal_to_the_hit_count_passes() {
         let tmp = std::env::temp_dir().join("regressiondata-check-test-mc-ok");
         let _ = fs::remove_dir_all(&tmp);
 
-        let (rules, regression) = setup_match_count(&tmp, 1);
-        let hits = detect_hits(&rules, &regression);
-        assert_eq!(hits, 1, "rule should produce exactly 1 hit");
+        let (rules, regression) = setup_match_count(&tmp, Some(1));
+        assert_eq!(detect_hits(&rules, &regression), 1, "one matching event");
 
-        // Inline the match_count check logic (mirrors main()).
-        let expected = regression
-            .get_info(0)
-            .and_then(|info| info.regression_tests_info.first())
-            .map(|t| t.match_count)
-            .unwrap_or(0);
-        let json_present = regression.get_json_data(0).is_some();
-        let verdict = if json_present && expected > 0 && hits != expected {
-            Some(format!(
-                "MATCH COUNT MISMATCH — expected {} hit(s), got {}",
-                expected, hits
-            ))
-        } else {
-            None
-        };
-        assert!(
-            verdict.is_none(),
-            "match_count 1 vs 1 hit should pass, got: {:?}",
-            verdict
-        );
+        let r = check_entry_quiet(&rules, &regression);
+        assert_eq!((r.total, r.passed), (1, 1), "1 hit == match_count 1");
+        assert!(r.failed.is_empty(), "{:?}", r.failed);
 
         fs::remove_dir_all(&tmp).unwrap();
     }
 
+    /// Upstream now fails on *any* divergence, so too many hits is a failure
+    /// too — the old "warns if more" rule let a stale `match_count` hide a
+    /// widened rule.
     #[test]
-    fn validates_match_count_mismatch_detected() {
-        let tmp = std::env::temp_dir().join("regressiondata-check-test-mc-mismatch");
+    fn match_count_divergence_fails() {
+        for declared in [2, 0] {
+            let tmp = std::env::temp_dir().join(format!("regressiondata-check-test-mc-{declared}"));
+            let _ = fs::remove_dir_all(&tmp);
+
+            let (rules, regression) = setup_match_count(&tmp, Some(declared));
+            assert_eq!(detect_hits(&rules, &regression), 1, "one matching event");
+
+            let r = check_entry_quiet(&rules, &regression);
+            assert_eq!(r.total, 1);
+            assert_eq!(r.passed, 0, "match_count {declared} vs 1 hit must fail");
+            assert_eq!(r.failed.len(), 1, "{:?}", r.failed);
+            assert!(
+                r.failed[0].error.contains("MATCH COUNT MISMATCH"),
+                "{:?}",
+                r.failed[0].error
+            );
+
+            fs::remove_dir_all(&tmp).unwrap();
+        }
+    }
+
+    /// Omitting `match_count` means "at least one match", so one hit passes and
+    /// a sample that matches nothing still fails.
+    #[test]
+    fn an_omitted_match_count_requires_at_least_one_hit() {
+        let tmp = std::env::temp_dir().join("regressiondata-check-test-mc-none");
         let _ = fs::remove_dir_all(&tmp);
 
-        let (rules, regression) = setup_match_count(&tmp, 2);
-        let hits = detect_hits(&rules, &regression);
-        assert_eq!(hits, 1, "rule should produce exactly 1 hit");
+        let (rules, regression) = setup_match_count(&tmp, None);
+        let r = check_entry_quiet(&rules, &regression);
+        assert_eq!((r.total, r.passed), (1, 1), "one hit is enough");
+        assert!(r.failed.is_empty(), "{:?}", r.failed);
 
-        let expected = regression
-            .get_info(0)
-            .and_then(|info| info.regression_tests_info.first())
-            .map(|t| t.match_count)
-            .unwrap_or(0);
-        let json_present = regression.get_json_data(0).is_some();
-        let verdict = if json_present && expected > 0 && hits != expected {
-            Some(format!(
-                "MATCH COUNT MISMATCH — expected {} hit(s), got {}",
-                expected, hits
-            ))
-        } else {
-            None
-        };
-        assert!(verdict.is_some(), "match_count 2 vs 1 hit should fail");
-        assert!(
-            verdict.unwrap().contains("MATCH COUNT MISMATCH"),
-            "error should report match count mismatch"
+        // A sample that matches nothing fails even without a declared count.
+        write_file(
+            &tmp.join("sigma")
+                .join("regression_data")
+                .join("rules")
+                .join("test")
+                .join("aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa.json"),
+            "{\"event_id\": 2}\n",
         );
+        let regression =
+            SigmahqRegression::new_from_path(&tmp.join("sigma").join("regression_data")).unwrap();
+        let r = check_entry_quiet(&rules, &regression);
+        assert_eq!(r.passed, 0, "no hit must fail without a declared count");
+        assert_eq!(r.failed.len(), 1, "{:?}", r.failed);
 
         fs::remove_dir_all(&tmp).unwrap();
     }
 
     #[test]
-    fn validates_match_count_skipped_when_json_absent() {
-        let tmp = std::env::temp_dir().join("regressiondata-check-test-mc-nojson");
-        let _ = fs::remove_dir_all(&tmp);
-
-        let (rules, regression) = setup_match_count(&tmp, 2);
-        let hits = detect_hits(&rules, &regression);
-        assert_eq!(hits, 1, "rule should produce exactly 1 hit");
-
-        // Remove the auxiliary .json so get_json_data returns None.
-        let json_path = tmp
-            .join("sigma")
-            .join("regression_data")
-            .join("rules")
-            .join("test")
-            .join("aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa.json");
-        fs::remove_file(&json_path).unwrap();
-
-        let expected = regression
-            .get_info(0)
-            .and_then(|info| info.regression_tests_info.first())
-            .map(|t| t.match_count)
-            .unwrap_or(0);
-        let json_present = regression.get_json_data(0).is_some();
-        let verdict = if json_present && expected > 0 && hits != expected {
-            Some(format!(
-                "MATCH COUNT MISMATCH — expected {} hit(s), got {}",
-                expected, hits
-            ))
-        } else {
-            None
-        };
-        assert!(
-            verdict.is_none(),
-            "without a .json auxiliary the match_count check must be skipped, got: {:?}",
-            verdict
-        );
-
-        fs::remove_dir_all(&tmp).unwrap();
-    }
-
-    #[test]
-    fn fix_json_adds_missing_newline_and_leaves_valid_files_untouched() {
+    fn lint_adds_missing_newline_and_leaves_valid_files_untouched() {
         let tmp = std::env::temp_dir().join("regressiondata-check-test-fix-json");
         let _ = fs::remove_dir_all(&tmp);
 
@@ -1306,7 +1405,7 @@ mod tests {
         // One info.yml so the dir is a known regression entry dir.
         write_file(
             &json_dir.join("info.yml"),
-            "id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\ndescription: test\ndate: 2026-01-01\nauthor: test\nrule_metadata:\n  - id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\n    title: Test Rule\nregression_tests_info:\n  - name: test\n    type: json\n    path: dummy.json\n",
+            "id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\ndescription: test\ndate: 2026-01-01\nauthor: test\nrules:\n    - id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\ntest_cases:\n  - name: test\n    type: json\n    path: dummy.json\n",
         );
         write_evtx(&json_dir, "aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa");
 
@@ -1320,7 +1419,7 @@ mod tests {
         fs::write(&unrelated_path, b"{\"k\":\"v\"}").unwrap();
 
         let regression = SigmahqRegression::new_from_path(&reg_dir).unwrap();
-        fix_json_newlines(&regression).unwrap();
+        lint_and_normalize(&regression).unwrap();
 
         let expected = b"{\"k\":\"v\"}\n".to_vec();
         assert_eq!(fs::read(&no_nl_path).unwrap(), expected);
@@ -1357,8 +1456,8 @@ mod tests {
                 &d.join("info.yml"),
                 &format!(
                     "id: {id}\ndescription: test\ndate: 2026-01-01\nauthor: test\n\
-                     rule_metadata:\n  - id: {id}\n    title: Test Rule\n\
-                     regression_tests_info:\n  - name: test\n    type: {ty}\n    path: dummy\n"
+                     rules:\n    - id: {id}\n\
+                     test_cases:\n  - name: test\n    type: {ty}\n    path: dummy\n"
                 ),
             );
             write_evtx(&d, id);
@@ -1383,7 +1482,7 @@ mod tests {
     const ROOT_ID: &str = "242d26e0-1ce5-4a34-960d-144f34f60e37";
     const ENTRY_ID: &str = "aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa";
     /// Entry directory, relative to the sigma root — the shape a real
-    /// `regression_tests_info[].path` has.
+    /// `test_cases[].path` has.
     const ENTRY_REL: &str = "regression_data/rules/test/entry";
     /// `pipelines`/`filters` items sit at 6 in the +0 form and 10 in the README form.
     const DASH_ZERO: usize = 6;
@@ -1427,8 +1526,8 @@ mod tests {
         let pad = " ".repeat(item_indent);
         format!(
             "id: {ROOT_ID}\ndescription: N/A\ndate: 2025-12-25\nauthor: t\n\
-             rule_metadata:\n    - id: {ENTRY_ID}\n      title: T\n\
-             regression_tests_info:\n    - name: Positive Detection Test\n      type: json\n\
+             rules:\n    - id: {ENTRY_ID}\n\
+             test_cases:\n    - name: Positive Detection Test\n      type: json\n\
              \x20     match_count: 1\n      pipelines:\n{pad}- {pipeline}\n\
              \x20     filters:\n{pad}- {filter}\n      path: {ENTRY_REL}/{ENTRY_ID}.json\n"
         )
@@ -1443,7 +1542,7 @@ mod tests {
             &pipeline_dir.join("fieldmapping.yml"),
             "name: fieldmapping\n",
         );
-        let (regression, sigma_root, _) = setup_entry(
+        let (regression, _sigma_root, dir) = setup_entry(
             &tmp,
             &info_with_pipelines(
                 DASH_README,
@@ -1453,9 +1552,29 @@ mod tests {
             &[&format!("{ENTRY_ID}.json")],
         );
         let info = regression.get_info(0).unwrap();
-        assert_eq!(
-            validate_declared_tests(info, &sigma_root),
-            Vec::<String>::new()
+        assert_eq!(validate_declared_tests(info, &dir), Vec::<String>::new());
+        fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    /// A document-level `pipelines:` list is the fallback for a case that
+    /// declares none: a missing file there must be reported like a per-case one.
+    #[test]
+    fn validate_declared_tests_uses_the_document_level_pipelines() {
+        let tmp = fresh_tmp("regressiondata-check-test-root-pipelines");
+        let info_yaml = format!(
+            "id: {ROOT_ID}\ndescription: N/A\ndate: 2025-12-25\nauthor: t\n\
+             pipelines:\n    - regression_data/pipelines/absent.yml\n\
+             rules:\n    - id: {ENTRY_ID}\n\
+             test_cases:\n    - name: Positive Detection Test\n      type: json\n\
+             \x20     match_count: 1\n      path: {ENTRY_REL}/{ENTRY_ID}.json\n"
+        );
+        let (regression, _sigma_root, dir) =
+            setup_entry(&tmp, &info_yaml, &[&format!("{ENTRY_ID}.json")]);
+        let errs = validate_declared_tests(regression.get_info(0).unwrap(), &dir);
+        assert_eq!(errs.len(), 1, "{errs:?}");
+        assert!(
+            errs[0].contains("test[0] pipelines[0] not found"),
+            "{errs:?}"
         );
         fs::remove_dir_all(&tmp).unwrap();
     }
@@ -1465,18 +1584,18 @@ mod tests {
     #[test]
     fn validate_declared_tests_checks_the_second_entry_too() {
         let tmp = fresh_tmp("regressiondata-check-test-declared-second");
-        let (regression, sigma_root, _) = setup_entry(
+        let (regression, _sigma_root, dir) = setup_entry(
             &tmp,
             &format!(
                 "id: {ROOT_ID}\ndescription: N/A\ndate: 2025-12-25\nauthor: t\n\
-                 rule_metadata:\n    - id: {ENTRY_ID}\n      title: T\n\
-                 regression_tests_info:\n    - name: Positive Detection Test\n      type: evtx\n\
+                 rules:\n    - id: {ENTRY_ID}\n\
+                 test_cases:\n    - name: Positive Detection Test\n      type: evtx\n\
                  \x20     path: {ENTRY_REL}/{ENTRY_ID}.evtx\n    - name: Positive Detection Test\n      type: json\n\
                  \x20     match_count: 1\n      path: {ENTRY_REL}/{ENTRY_ID}.absent.json\n"
             ),
             &[&format!("{ENTRY_ID}.evtx")],
         );
-        let errs = validate_declared_tests(regression.get_info(0).unwrap(), &sigma_root);
+        let errs = validate_declared_tests(regression.get_info(0).unwrap(), &dir);
         assert_eq!(errs.len(), 1, "{errs:?}");
         assert!(
             errs[0].contains("test[1] path not found") && errs[0].contains("absent.json"),
@@ -1488,7 +1607,7 @@ mod tests {
     #[test]
     fn validate_declared_tests_reports_a_missing_pipeline() {
         let tmp = fresh_tmp("regressiondata-check-test-declared-pipeline");
-        let (regression, sigma_root, _) = setup_entry(
+        let (regression, _sigma_root, dir) = setup_entry(
             &tmp,
             &info_with_pipelines(
                 DASH_README,
@@ -1497,7 +1616,7 @@ mod tests {
             ),
             &[&format!("{ENTRY_ID}.json")],
         );
-        let errs = validate_declared_tests(regression.get_info(0).unwrap(), &sigma_root);
+        let errs = validate_declared_tests(regression.get_info(0).unwrap(), &dir);
         assert_eq!(errs.len(), 2, "{errs:?}");
         assert!(
             errs[0].contains("test[0] pipelines[0] not found"),
@@ -1514,8 +1633,8 @@ mod tests {
             &tmp,
             &format!(
                 "id: {ROOT_ID}\ndescription: N/A\ndate: 2025-12-25\nauthor: t\n\
-                 rule_metadata:\n    - id: {ENTRY_ID}\n      title: T\n\
-                 regression_tests_info:\n    - name: Positive Detection Test\n      type: evtx\n\
+                 rules:\n    - id: {ENTRY_ID}\n\
+                 test_cases:\n    - name: Positive Detection Test\n      type: evtx\n\
                  \x20     path: {ENTRY_REL}/{ENTRY_ID}.evtx\n"
             ),
             &[&format!("{ENTRY_ID}.evtx")],
@@ -1524,7 +1643,7 @@ mod tests {
         fs::write(dir.join(format!("{ENTRY_ID}.evtx")), b"").unwrap();
         let reg_dir = sigma_root.join("regression_data");
         let regression = SigmahqRegression::new_from_path(&reg_dir).unwrap();
-        let errs = validate_declared_tests(regression.get_info(0).unwrap(), &sigma_root);
+        let errs = validate_declared_tests(regression.get_info(0).unwrap(), &dir);
         assert_eq!(errs.len(), 1, "{errs:?}");
         assert!(errs[0].contains("data file is empty"), "{errs:?}");
         fs::remove_dir_all(&tmp).unwrap();
@@ -1533,7 +1652,7 @@ mod tests {
     /// `get_absolute_path` upstream walks up from the entry directory, so a
     /// pipeline reachable from an ancestor must not be reported missing.
     #[test]
-    fn resolve_upstream_relative_walks_up_from_the_sigma_root() {
+    fn resolve_declared_path_walks_up_from_the_entry_directory() {
         let tmp = fresh_tmp("regressiondata-check-test-declared-walkup");
         let nested = tmp.join("a").join("b");
         fs::create_dir_all(nested.join("regression_data").join("pipelines")).unwrap();
@@ -1545,7 +1664,7 @@ mod tests {
             "name: p\n",
         );
         assert_eq!(
-            resolve_upstream_relative(
+            sigmacatch::regression::resolve_declared_path(
                 &nested.join("regression_data"),
                 "regression_data/pipelines/p.yml"
             ),
@@ -1557,7 +1676,7 @@ mod tests {
             )
         );
         assert!(
-            resolve_upstream_relative(
+            sigmacatch::regression::resolve_declared_path(
                 &nested.join("regression_data"),
                 "regression_data/pipelines/no.yml"
             )
@@ -1602,7 +1721,7 @@ mod tests {
     }
 
     #[test]
-    fn fix_moves_a_pipelines_sequence_to_four_columns_under_its_key() {
+    fn lint_moves_a_pipelines_sequence_to_four_columns_under_its_key() {
         let tmp = fresh_tmp("regressiondata-check-test-fix-pipelines");
         let (_, _, dir) = setup_entry(
             &tmp,
@@ -1617,7 +1736,7 @@ mod tests {
         let info_path = dir.join("info.yml");
 
         let regression = SigmahqRegression::new_from_path(&reg_dir).unwrap();
-        fix_json_newlines(&regression).unwrap();
+        lint_and_normalize(&regression).unwrap();
         let fixed = fs::read_to_string(&info_path).unwrap();
         assert!(
             fixed.contains("\n          - regression_data/pipelines/x.yml\n"),
@@ -1630,12 +1749,86 @@ mod tests {
 
         // Idempotent: a second pass is a no-op.
         let regression = SigmahqRegression::new_from_path(&reg_dir).unwrap();
-        fix_json_newlines(&regression).unwrap();
+        lint_and_normalize(&regression).unwrap();
         assert_eq!(fs::read_to_string(&info_path).unwrap(), fixed);
 
         // And the fixed form now passes the blocking indentation check.
         let regression = SigmahqRegression::new_from_path(&reg_dir).unwrap();
         assert_eq!(validate_yaml_indentation(0, &regression), None);
+        fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    /// The structural check the writer and the validator share: an EVTX sample
+    /// without its header, or a sample over the 64 MiB bound, is rejected before
+    /// it is read; text and JSON samples are checked for their prefix.
+    #[test]
+    fn structural_problem_rejects_broken_and_oversized_samples() {
+        let tmp = fresh_tmp("regressiondata-check-test-structural");
+        fs::create_dir_all(&tmp).unwrap();
+
+        let bad_evtx = tmp.join("bad.evtx");
+        fs::write(&bad_evtx, b"not-an-evtx").unwrap();
+        assert!(structural_problem(&bad_evtx, LogType::Evtx).is_some());
+
+        let good_evtx = tmp.join("good.evtx");
+        fs::write(&good_evtx, b"ElfFile\0rest").unwrap();
+        assert!(structural_problem(&good_evtx, LogType::Evtx).is_none());
+
+        let text = tmp.join("good.log");
+        fs::write(&text, b"type=EXECVE msg=audit(1.2:3)\n").unwrap();
+        assert!(structural_problem(&text, LogType::Log).is_none());
+
+        let json = tmp.join("good.json");
+        fs::write(&json, b"{\"a\":1}\n").unwrap();
+        assert!(structural_problem(&json, LogType::Json).is_none());
+
+        // `raw` has no structural contract, so nothing is claimed about it.
+        assert!(structural_problem(&bad_evtx, LogType::Raw).is_none());
+
+        let oversized = tmp.join("oversized.evtx");
+        let file = fs::File::create(&oversized).unwrap();
+        file.set_len(sigmacatch::regression::MAX_DATA_BLOB_SIZE as u64 + 1)
+            .unwrap();
+        drop(file);
+        assert!(
+            structural_problem(&oversized, LogType::Evtx).is_some(),
+            "the 64 MiB bound is enforced before the read"
+        );
+        fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    /// A JSON sample named anything follows the same layout rules as the
+    /// auxiliary export.
+    #[test]
+    fn validate_json_file_checks_the_layout() {
+        let tmp = fresh_tmp("regressiondata-check-test-json-file");
+        fs::create_dir_all(&tmp).unwrap();
+        let path = tmp.join("sample.json");
+
+        fs::write(&path, b"{\"a\":1}\n{\"a\":2}\n").unwrap();
+        assert_eq!(
+            validate_json_file(&path),
+            None,
+            "ndjson with one newline each"
+        );
+
+        fs::write(&path, b"{\"a\":1}").unwrap();
+        assert!(
+            validate_json_file(&path)
+                .unwrap()
+                .contains("missing trailing newline")
+        );
+
+        fs::write(&path, b"{\"a\":1}\n\n").unwrap();
+        assert!(
+            validate_json_file(&path)
+                .unwrap()
+                .contains("multiple trailing newlines")
+        );
+
+        fs::write(&path, b"{\"a\":1\n").unwrap();
+        assert!(validate_json_file(&path).unwrap().contains("invalid JSON"));
+
         fs::remove_dir_all(&tmp).unwrap();
     }
 
@@ -1649,7 +1842,7 @@ mod tests {
         fs::create_dir_all(&json_dir).unwrap();
         write_file(
             &json_dir.join("info.yml"),
-            "id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\ndescription: test\ndate: 2026-01-01\nauthor: test\nrule_metadata:\n  - id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\n    title: Test Rule\nregression_tests_info:\n  - name: test\n    type: json\n    path: x.json\n",
+            "id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\ndescription: test\ndate: 2026-01-01\nauthor: test\nrules:\n    - id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\ntest_cases:\n  - name: test\n    type: json\n    path: x.json\n",
         );
         let rule_id = &"aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa"
             .parse::<Uuid>()
@@ -1689,7 +1882,7 @@ mod tests {
         let path = json_dir.join("info.yml");
 
         // Proper 4-space SigmaHQ style plus comment lines: must pass.
-        let commented = "id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa  # info id\ndescription: test\ndate: 2026-01-01\nauthor: test\nrule_metadata:\n    - id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa  # must match rule\n      title: Test Rule\nregression_tests_info:\n    - name: test\n      type: json\n      path: x.json\n";
+        let commented = "id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa  # info id\ndescription: test\ndate: 2026-01-01\nauthor: test\nrules:\n    - id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa  # must match rule\ntest_cases:\n    - name: test\n      type: json\n      path: x.json\n";
         fs::write(&path, commented).unwrap();
         let regression = SigmahqRegression::new_from_path(&reg_dir).unwrap();
         assert_eq!(
@@ -1699,7 +1892,7 @@ mod tests {
         );
 
         // 2-space / 0-indent style (serde default): must fail.
-        let bad = "id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\ndescription: test\ndate: 2026-01-01\nauthor: test\nrule_metadata:\n- id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\n  title: Test Rule\nregression_tests_info:\n- name: test\n  type: json\n  path: x.json\n";
+        let bad = "id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\ndescription: test\ndate: 2026-01-01\nauthor: test\nrules:\n- id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\ntest_cases:\n- name: test\n  type: json\n  path: x.json\n";
         fs::write(&path, bad).unwrap();
         let regression = SigmahqRegression::new_from_path(&reg_dir).unwrap();
         let err = validate_yaml_indentation(0, &regression)
@@ -1711,8 +1904,8 @@ mod tests {
 
     #[test]
     fn reindent_yaml_preserves_comments() {
-        let raw = "# top comment\nid: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\nrule_metadata:\n- id: bbbbbbbb-bbbb-4bbb-9bbb-bbbbbbbbbbbb\n  title: R\n";
-        let canonical = "id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\nrule_metadata:\n    - id: bbbbbbbb-bbbb-4bbb-9bbb-bbbbbbbbbbbb\n      title: R\n";
+        let raw = "# top comment\nid: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\nrules:\n- id: bbbbbbbb-bbbb-4bbb-9bbb-bbbbbbbbbbbb\n";
+        let canonical = "id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\nrules:\n    - id: bbbbbbbb-bbbb-4bbb-9bbb-bbbbbbbbbbbb\n";
         let out = sigma_regression::indent::reindent_yaml(raw, canonical);
         assert!(
             out.starts_with("# top comment\n"),
@@ -1721,10 +1914,6 @@ mod tests {
         assert!(
             out.contains("    - id: bbbbbbbb-"),
             "list re-indented, got: {out}"
-        );
-        assert!(
-            out.contains("      title: R"),
-            "content re-indented, got: {out}"
         );
     }
 
@@ -1740,7 +1929,7 @@ mod tests {
         fs::create_dir_all(&info_dir).unwrap();
         write_file(
             &info_dir.join("info.yml"),
-            "id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\ndescription: test\ndate: 2026-01-01\nauthor: test\nrule_metadata:\n  - id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\n    title: Test Rule\nregression_tests_info:\n  - name: test\n    type: evtx\n    path: dummy.evtx\n",
+            "id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\ndescription: test\ndate: 2026-01-01\nauthor: test\nrules:\n    - id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\ntest_cases:\n    - name: test\n      type: evtx\n      path: dummy.evtx\n",
         );
 
         let regression = SigmahqRegression::new_from_path(&reg_dir).unwrap();
@@ -1751,7 +1940,7 @@ mod tests {
         assert_eq!(
             parent,
             sigma.as_path(),
-            "path().parent() must be the sigma root for validate_regression_paths auto-adaptation"
+            "path().parent() must stay the sigma root: declared test paths resolve against it"
         );
 
         fs::remove_dir_all(&tmp).unwrap();

@@ -2,6 +2,15 @@
 // SPDX-FileCopyrightText: 2026 sigmacatch contributors
 
 //! Parsed representation of a SigmaHQ `info.yml` file.
+//!
+//! The schema follows SigmaHQ/sigma#6471: an `info.yml` names the rule(s) it
+//! tests by `id` under `rules`, and describes its samples under `test_cases`.
+//!
+//! The pre-6471 shape (`rule_metadata`, `regression_tests_info`, a per-rule
+//! `title`) is **rejected**, not converted: unknown keys are refused by serde,
+//! so an old entry is reported invalid and has to be rewritten. Silently
+//! reading one shape and writing another is how a validator ends up rewriting
+//! a document it never understood.
 
 use serde::{Deserialize, Serialize};
 use std::io::Write;
@@ -17,55 +26,58 @@ where
     D: serde::Deserializer<'de>,
 {
     let s = String::deserialize(d)?;
-    let u = Uuid::parse_str(&s).map_err(|e| {
-        serde::de::Error::custom(format!("rule_metadata[0].id is not a valid UUID: {e}"))
-    })?;
+    let u = Uuid::parse_str(&s)
+        .map_err(|e| serde::de::Error::custom(format!("rules[].id is not a valid UUID: {e}")))?;
     if u.get_version_num() != 4 {
         tracing::warn!(
-            "rule_metadata[0].id '{s}' is not a UUID v4 (got version {}), accepted",
+            "rules[].id '{s}' is not a UUID v4 (got version {}), accepted",
             u.get_version_num()
         );
     }
     if s != u.hyphenated().to_string() {
-        tracing::warn!(
-            "rule_metadata[0].id '{s}' is not in lowercase canonical 8-4-4-4-12 form, accepted"
-        );
+        tracing::warn!("rules[].id '{s}' is not in lowercase canonical 8-4-4-4-12 form, accepted");
     }
     Ok(u)
 }
 
-/// Reference to the Sigma rule under test.
+/// Reference to a Sigma rule under test, resolved by `id` against the loaded
+/// rule set. A pre-6471 `title:` key is an unknown field, so the entry is
+/// rejected: a stored title drifts from the rule, and the runner never reads it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RuleMetadata {
+#[serde(deny_unknown_fields)]
+pub struct RuleRef {
     /// Rule UUID (v4 lowercase canonical expected; other forms warn).
     #[serde(deserialize_with = "deserialize_rule_id")]
     pub id: Uuid,
-    /// Human-readable rule title.
-    pub title: String,
 }
 
 /// A single regression test entry declared in `info.yml`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RegressionTestInfo {
+#[serde(deny_unknown_fields)]
+pub struct TestCase {
     /// Test display name.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
-    /// Data format (`evtx`, `log`, `json`, `ndjson`).
+    /// Data format (`evtx`, `json`, `ndjson`, `jsonl`; sigmacatch also writes
+    /// `log` and `raw`).
     #[serde(rename = "type")]
     pub test_type: String,
     /// Event provider (e.g. `Microsoft-Windows-Sysmon`).
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub provider: String,
-    /// Expected number of matching detections.
-    #[serde(default)]
-    pub match_count: usize,
-    /// Optional pipeline field-mapping files (JSON entries only).
+    /// Expected number of matching events. `None` means "at least one"; when
+    /// declared, any divergence — fewer or more — fails the test.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub match_count: Option<usize>,
+    /// Optional pipeline field-mapping files (JSON entries only). Overrides
+    /// the root-level `pipelines` when present.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pipelines: Option<Vec<String>>,
     /// Optional Sigma filter files applied during conversion (JSON entries
     /// only). Modelled so a `filters:` key is not silently dropped on load.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filters: Option<Vec<String>>,
-    /// Relative path to the data file.
+    /// Relative path to the data file; the file name itself is arbitrary.
     pub path: String,
 }
 
@@ -80,6 +92,7 @@ pub struct TestConfig {
 
 /// Top-level `info.yml` document.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct InfoYml {
     /// Unique ID of this test-info file.
     pub id: Uuid,
@@ -89,18 +102,21 @@ pub struct InfoYml {
     pub date: String,
     /// Author name.
     pub author: String,
+    /// Pipelines applied to every test case that declares none (JSON tests).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pipelines: Vec<String>,
     /// The Sigma rule(s) under test.
-    pub rule_metadata: Vec<RuleMetadata>,
+    #[serde(default)]
+    pub rules: Vec<RuleRef>,
     /// Declared regression test entries.
     #[serde(default)]
-    pub regression_tests_info: Vec<RegressionTestInfo>,
+    pub test_cases: Vec<TestCase>,
 }
 
 impl InfoYml {
     /// Create a new `InfoYml` with a single rule and test entry.
     pub fn new(
         rule_id: &Uuid,
-        rule_title: &str,
         event_count: usize,
         sigma_data_path: &str,
         author: &str,
@@ -112,15 +128,13 @@ impl InfoYml {
             description: description.to_string(),
             date: chrono::Utc::now().format("%Y-%m-%d").to_string(),
             author: author.to_string(),
-            rule_metadata: vec![RuleMetadata {
-                id: *rule_id,
-                title: rule_title.to_string(),
-            }],
-            regression_tests_info: vec![RegressionTestInfo {
+            pipelines: Vec::new(),
+            rules: vec![RuleRef { id: *rule_id }],
+            test_cases: vec![TestCase {
                 name: "Positive Detection Test".to_string(),
                 test_type: test_config.test_type.clone(),
                 provider: test_config.provider.clone(),
-                match_count: event_count,
+                match_count: Some(event_count),
                 pipelines: None,
                 filters: None,
                 path: sigma_data_path.to_string(),
@@ -230,10 +244,26 @@ impl InfoYml {
         }
         let info: Self =
             serde_yaml::from_str(&content).map_err(|e| crate::Error::Yaml(e.to_string()))?;
-        if info.rule_metadata.is_empty() {
+        if info.rules.is_empty() {
             return Err(crate::Error::Invalid(
-                "info.yml: 'rule_metadata' must be a non-empty sequence".to_string(),
+                "info.yml: 'rules' must be a non-empty sequence".to_string(),
             ));
+        }
+        // A committed sample lives in the repository: a path that is absolute or
+        // climbs out with `..` names a file the checkout cannot vouch for, and
+        // the resolver's walk-up would happily follow it.
+        for (i, case) in info.test_cases.iter().enumerate() {
+            let path = Path::new(&case.path);
+            let escapes = path.is_absolute()
+                || path
+                    .components()
+                    .any(|c| c == std::path::Component::ParentDir);
+            if escapes {
+                return Err(crate::Error::Invalid(format!(
+                    "info.yml: test_cases[{i}].path must be repository-relative, got {:?}",
+                    case.path
+                )));
+            }
         }
         Ok(info)
     }
@@ -243,7 +273,14 @@ impl InfoYml {
 /// `canonical`. Returns `true` when the file was written. Values and comments
 /// come from `original`; only leading indentation changes.
 pub fn write_canonical_indent(path: &Path, original: &str, canonical: &str) -> crate::Result<bool> {
-    if !crate::indent::needs_reindent(original.trim_end_matches('\n'), canonical) {
+    let original = original.trim_end_matches('\n');
+    // A document holding a line the canonical form cannot place (an unknown or
+    // pre-6471 key) is left byte-identical: normalizing it would move content
+    // somewhere plausible and report success.
+    if !crate::indent::is_fixable(original, canonical) {
+        return Ok(false);
+    }
+    if !crate::indent::needs_reindent(original, canonical) {
         return Ok(false);
     }
     let mut content = crate::indent::reindent_yaml(original, canonical);
@@ -258,13 +295,13 @@ mod tests {
 
     /// serde_yaml never indents block sequences: a key and its `- item` lines
     /// share a column. This is the exact shape `to_sigma_indent` receives.
-    const SERDE_YAML_PIPELINES: &str = "regression_tests_info:\n- name: Positive Detection Test\n  type: json\n  match_count: 1\n  pipelines:\n  - regression_data/pipelines/process_creation_fieldmapping.yml\n  - regression_data/pipelines/other.yml\n  path: a.json\n";
+    const SERDE_YAML_PIPELINES: &str = "test_cases:\n- name: Positive Detection Test\n  type: json\n  match_count: 1\n  pipelines:\n  - regression_data/pipelines/process_creation_fieldmapping.yml\n  - regression_data/pipelines/other.yml\n  path: a.json\n";
 
     #[test]
     fn to_sigma_indent_nests_a_sequence_four_columns_under_its_key() {
         let out = InfoYml::to_sigma_indent(SERDE_YAML_PIPELINES);
         let lines: Vec<&str> = out.lines().collect();
-        assert_eq!(lines[0], "regression_tests_info:");
+        assert_eq!(lines[0], "test_cases:");
         assert_eq!(lines[1], "    - name: Positive Detection Test");
         assert_eq!(lines[2], "      type: json");
         assert_eq!(lines[3], "      match_count: 1");
@@ -282,11 +319,11 @@ mod tests {
 
     #[test]
     fn to_sigma_indent_keeps_the_plain_four_six_layout() {
-        let serde = "rule_metadata:\n- id: 7595ba94-cf3b-4471-aa03-4f6baa9e5fad\n  title: T\nregression_tests_info:\n- name: T\n  type: evtx\n  path: a.evtx\n";
+        let serde = "rules:\n- id: 7595ba94-cf3b-4471-aa03-4f6baa9e5fad\ntest_cases:\n- name: T\n  type: evtx\n  path: a.evtx\n";
         let out = InfoYml::to_sigma_indent(serde);
         assert_eq!(
             out,
-            "rule_metadata:\n    - id: 7595ba94-cf3b-4471-aa03-4f6baa9e5fad\n      title: T\nregression_tests_info:\n    - name: T\n      type: evtx\n      path: a.evtx"
+            "rules:\n    - id: 7595ba94-cf3b-4471-aa03-4f6baa9e5fad\ntest_cases:\n    - name: T\n      type: evtx\n      path: a.evtx"
         );
     }
 
@@ -324,7 +361,6 @@ mod tests {
         let rule_id = Uuid::parse_str("7595ba94-cf3b-4471-aa03-4f6baa9e5fad").unwrap();
         let info = InfoYml::new(
             &rule_id,
-            "Important Scheduled Task Deleted/Disabled",
             1,
             "regression_data/rules/windows/builtin/security/win_security_susp_scheduled_task_delete_or_disable/7595ba94-cf3b-4471-aa03-4f6baa9e5fad.evtx",
             "Swachchhanda Shrawan Poudel (Nextron Systems)",
@@ -345,39 +381,86 @@ mod tests {
             parsed.author,
             "Swachchhanda Shrawan Poudel (Nextron Systems)"
         );
-        assert_eq!(parsed.rule_metadata.len(), 1);
-        assert_eq!(parsed.rule_metadata[0].id, rule_id);
+        assert!(parsed.pipelines.is_empty());
+        assert_eq!(parsed.rules.len(), 1);
+        assert_eq!(parsed.rules[0].id, rule_id);
+        assert_eq!(parsed.test_cases.len(), 1);
+        assert_eq!(parsed.test_cases[0].name, "Positive Detection Test");
+        assert_eq!(parsed.test_cases[0].test_type, "evtx");
+        assert_eq!(parsed.test_cases[0].provider, "Microsoft-Windows-Sysmon");
+        assert_eq!(parsed.test_cases[0].match_count, Some(1));
         assert_eq!(
-            parsed.rule_metadata[0].title,
-            "Important Scheduled Task Deleted/Disabled"
-        );
-        assert_eq!(parsed.regression_tests_info.len(), 1);
-        assert_eq!(
-            parsed.regression_tests_info[0].name,
-            "Positive Detection Test"
-        );
-        assert_eq!(parsed.regression_tests_info[0].test_type, "evtx");
-        assert_eq!(
-            parsed.regression_tests_info[0].provider,
-            "Microsoft-Windows-Sysmon"
-        );
-        assert_eq!(parsed.regression_tests_info[0].match_count, 1);
-        assert_eq!(
-            parsed.regression_tests_info[0].path,
+            parsed.test_cases[0].path,
             "regression_data/rules/windows/builtin/security/win_security_susp_scheduled_task_delete_or_disable/7595ba94-cf3b-4471-aa03-4f6baa9e5fad.evtx"
         );
     }
 
+    /// The 6471 key names are what sigmacatch writes — no `title`, no
+    /// `rule_metadata`, no `regression_tests_info`, no `regression_tests_path`.
     #[test]
-    fn load_accepts_missing_provider_and_tests() {
-        // Upstream-style entries (ex. cisco) may omit provider and the whole
-        // regression_tests_info section.
+    fn saved_document_uses_the_6471_key_names() {
+        let info = InfoYml::new(
+            &Uuid::new_v4(),
+            1,
+            "regression_data/rules/x/data.evtx",
+            "tester",
+            "N/A",
+            &TestConfig {
+                test_type: "evtx".to_string(),
+                provider: "Microsoft-Windows-Sysmon".to_string(),
+            },
+        );
+        let yaml = info.canonical_yaml().unwrap();
+        assert!(yaml.contains("\nrules:\n    - id: "), "got: {yaml}");
+        assert!(yaml.contains("\ntest_cases:\n"), "got: {yaml}");
+        assert!(yaml.contains("      match_count: 1\n"), "got: {yaml}");
+        for legacy in ["rule_metadata", "regression_tests_info", "title:"] {
+            assert!(
+                !yaml.contains(legacy),
+                "{legacy} must not be written: {yaml}"
+            );
+        }
+    }
+
+    /// A pre-6471 document is **rejected**, not converted: the old keys are
+    /// unknown fields and the error names them.
+    #[test]
+    fn load_rejects_the_legacy_key_names() {
+        for (legacy, key) in [
+            (
+                "rule_metadata:\n  - id: d059842b-6b9d-4ed1-b5c3-5b89143c6ede\n",
+                "rule_metadata",
+            ),
+            (
+                "rules:\n  - id: d059842b-6b9d-4ed1-b5c3-5b89143c6ede\nregression_tests_info:\n  - path: x.json\n",
+                "regression_tests_info",
+            ),
+        ] {
+            let content = format!(
+                "id: a1b2c3d4-e5f6-7890-abcd-ef1234567890\ndescription: N/A\ndate: 2024-01-15\nauthor: sigmacatch\n{legacy}"
+            );
+            let tmp = tempfile::tempdir().unwrap();
+            let path = tmp.path().join("info.yml");
+            std::fs::write(&path, content).unwrap();
+
+            let err = InfoYml::load(&path).unwrap_err().to_string();
+            assert!(
+                err.contains("unknown field") && err.contains(key),
+                "{key} must be reported as unknown, got: {err}"
+            );
+        }
+    }
+
+    /// The per-rule `title` the 6471 schema dropped is an unknown field too, so
+    /// an entry that still carries it cannot be mistaken for a current one.
+    #[test]
+    fn load_rejects_a_rule_title() {
         let content = r#"
 id: a1b2c3d4-e5f6-7890-abcd-ef1234567890
 description: N/A
 date: 2024-01-15
 author: sigmacatch
-rule_metadata:
+rules:
   - id: d059842b-6b9d-4ed1-b5c3-5b89143c6ede
     title: Some Cisco Rule
 "#;
@@ -385,8 +468,57 @@ rule_metadata:
         let path = tmp.path().join("info.yml");
         std::fs::write(&path, content).unwrap();
 
+        let err = InfoYml::load(&path).unwrap_err().to_string();
+        assert!(
+            err.contains("unknown field") && err.contains("title"),
+            "got: {err}"
+        );
+    }
+
+    #[test]
+    fn load_accepts_missing_provider_and_tests() {
+        // Upstream-style entries (ex. cisco) may omit provider and the whole
+        // test_cases section.
+        let content = r#"
+id: a1b2c3d4-e5f6-7890-abcd-ef1234567890
+description: N/A
+date: 2024-01-15
+author: sigmacatch
+rules:
+  - id: d059842b-6b9d-4ed1-b5c3-5b89143c6ede
+"#;
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("info.yml");
+        std::fs::write(&path, content).unwrap();
+
         let info = InfoYml::load(&path).unwrap();
-        assert!(info.regression_tests_info.is_empty());
+        assert!(info.test_cases.is_empty());
+    }
+
+    /// `match_count` and `name` are optional upstream; omitting the count means
+    /// "at least one match", which the checker resolves — the model keeps the
+    /// distinction instead of defaulting it to 0.
+    #[test]
+    fn load_keeps_an_absent_match_count_absent() {
+        let content = r#"
+id: a1b2c3d4-e5f6-7890-abcd-ef1234567890
+description: N/A
+date: 2024-01-15
+author: sigmacatch
+rules:
+  - id: d059842b-6b9d-4ed1-b5c3-5b89143c6ede
+test_cases:
+  - type: json
+    path: regression_data/rules/cisco/x/data.json
+"#;
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("info.yml");
+        std::fs::write(&path, content).unwrap();
+
+        let info = InfoYml::load(&path).unwrap();
+        assert_eq!(info.test_cases[0].match_count, None);
+        assert_eq!(info.test_cases[0].name, "");
+        assert!(info.test_cases[0].provider.is_empty());
     }
 
     #[test]
@@ -396,9 +528,8 @@ id: a1b2c3d4-e5f6-7890-abcd-ef1234567890
 description: N/A
 date: 2024-01-15
 author: sigmacatch
-rule_metadata:
+rules:
   - id: D059842B-6B9D-4ED1-B5C3-5B89143C6EDE
-    title: Uppercase Rule Id
 "#;
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("info.yml");
@@ -406,7 +537,7 @@ rule_metadata:
 
         let info = InfoYml::load(&path).unwrap();
         assert_eq!(
-            info.rule_metadata[0].id.hyphenated().to_string(),
+            info.rules[0].id.hyphenated().to_string(),
             "d059842b-6b9d-4ed1-b5c3-5b89143c6ede"
         );
     }
@@ -418,16 +549,15 @@ id: a1b2c3d4-e5f6-7890-abcd-ef1234567890
 description: N/A
 date: 2024-01-15
 author: sigmacatch
-rule_metadata:
+rules:
   - id: 00000000-0000-0000-0000-000000000000
-    title: Nil UUID Is Not V4
 "#;
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("info.yml");
         std::fs::write(&path, content).unwrap();
 
         let info = InfoYml::load(&path).unwrap();
-        assert!(info.rule_metadata[0].id.is_nil());
+        assert!(info.rules[0].id.is_nil());
     }
 
     #[test]
@@ -437,9 +567,8 @@ id: a1b2c3d4-e5f6-7890-abcd-ef1234567890
 description: N/A
 date: 2024-01-15
 author: sigmacatch
-rule_metadata:
+rules:
   - id: not-a-uuid
-    title: Broken Id
 "#;
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("info.yml");
@@ -449,14 +578,40 @@ rule_metadata:
         assert!(err.contains("not a valid UUID"), "got: {err}");
     }
 
+    /// A sample is a repository file: an absolute path, or one that climbs out
+    /// with `..`, is refused at load rather than resolved by the walk-up.
     #[test]
-    fn load_rejects_empty_rule_metadata() {
+    fn load_rejects_a_sample_path_outside_the_repository() {
+        for path in ["/etc/passwd", "../../secrets/x.evtx", "rules/../../x.evtx"] {
+            let content = format!(
+                "id: a1b2c3d4-e5f6-7890-abcd-ef1234567890\ndescription: N/A\ndate: 2024-01-15\nauthor: sigmacatch\nrules:\n  - id: d059842b-6b9d-4ed1-b5c3-5b89143c6ede\ntest_cases:\n  - type: evtx\n    path: {path}\n"
+            );
+            let tmp = tempfile::tempdir().unwrap();
+            let file = tmp.path().join("info.yml");
+            std::fs::write(&file, content).unwrap();
+
+            let err = InfoYml::load(&file).unwrap_err().to_string();
+            assert!(
+                err.contains("repository-relative"),
+                "{path} must be rejected, got: {err}"
+            );
+        }
+
+        let ok = "id: a1b2c3d4-e5f6-7890-abcd-ef1234567890\ndescription: N/A\ndate: 2024-01-15\nauthor: sigmacatch\nrules:\n  - id: d059842b-6b9d-4ed1-b5c3-5b89143c6ede\ntest_cases:\n  - type: evtx\n    path: regression_data/rules/x/sample.evtx\n";
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("info.yml");
+        std::fs::write(&file, ok).unwrap();
+        assert!(InfoYml::load(&file).is_ok());
+    }
+
+    #[test]
+    fn load_rejects_empty_rules() {
         let content = r#"
 id: a1b2c3d4-e5f6-7890-abcd-ef1234567890
 description: N/A
 date: 2024-01-15
 author: sigmacatch
-rule_metadata: []
+rules: []
 "#;
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("info.yml");

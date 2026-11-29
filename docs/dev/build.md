@@ -165,4 +165,4 @@ Applied profile:
 - `strip = true`
 - `lto = true`
 - `codegen-units = 1`
-- tokio features: `rt`, `rt-multi-thread`, `macros`, `sync`, `time`, `signal`
+- tokio features: `rt`, `rt-multi-thread`, `macros`, `sync`, `time`, `signal`, `fs`, `io-util`, `process`

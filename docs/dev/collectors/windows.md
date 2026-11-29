@@ -13,10 +13,11 @@ exactly one *process source*, so an activity is never reported twice:
   creation-time command lines and race-free file paths.
 - **Native ETW (`etw`)** — the fallback with no driver: two realtime sessions
   (`Kernel-Process` with small buffers for process latency, the burst-tolerant
-  main session for network, registry, file and DNS). Process creation is rebuilt
-  from the live process (Toolhelp snapshot + per-pid facts) because
-  `ProcessStart` is not delivered in realtime; EID 5 is not produced on this
-  path.
+  main session for network, registry, file and DNS). `ProcessStart` is delivered
+  and is the creation trigger, but `Kernel-Process` never carries the command
+  line or the user, so both are read from the live process (8 KiB
+  `NtQueryInformationProcess`, token) and a 50 ms Toolhelp poller covers the
+  processes whose records never arrived. EID 5 is not produced on this path.
 - **Channels only (`winevt` alone)** — the default build: no Sysmon-schema
   process telemetry, only what the Event Log already contains.
 
@@ -25,15 +26,19 @@ When the driver is loaded, the ETW main session still runs
 create/set and image/driver unload are only observable in user mode; it no
 longer starts the process session.
 
-The rendered events are Sysmon-**schema** — same EventIDs and field names — but
+The rendered events are Sysmon-**schema** — Sysmon EventIDs and field names,
+plus the sigmacatch extension ids Sysmon does not define (503-506 for
+rename/ACL/owner/truncate, 507 module unload, 509-511 for the kernel sensor and
+driver unload) — but
 published under the `sigmacatch` provider and the `sigmacatch/Operational`
 channel, which `common/core/src/exchange.rs` maps to `service: sysmon`, so
 the stock Sysmon rules match unchanged. They carry no `EventRecordID`, which is
 what makes the EVTX format take the pure-Rust writer instead of `EvtExportLog`
 (the channel does not exist in the Event Log). Each input crate owns its gates;
 `sigmacatch/src/orchestrators/mod.rs` only aliases them, and the orchestrator is
-`sigmacatch/src/orchestrators/windows.rs` (`mode` is `windows winevt+etw` or
-`windows winevt+driver+etw`).
+`sigmacatch/src/orchestrators/windows.rs` (`mode` is `windows winevt`,
+`windows winevt+etw`, or `windows winevt+driver` / `windows winevt+driver+etw`
+when the sensor is loaded).
 
 The ETW path needs an **elevated token** (`SeSystemProfilePrivilege`); without
 it the source fails with a warning and the channels keep running. The driver
@@ -54,5 +59,6 @@ their EventIDs — `ps_module` (4103), `ps_script` (4104) → `service: powershe
 Classic PowerShell events (400/600/800 …) emit `<Data>` elements **without** a `Name`
 attribute: the parser exposes them under positional keys (`Data0`, `Data1`, …), and
 `inject_logsource_fields_for` surfaces the `EventData` content under the generic Sigma
-`Data` field so `Data|contains` matching works (rsigma has no dedicated `powershell_classic`
-field mapping).
+`Data` field (rsigma has no dedicated `powershell_classic` mapping) for the two categories that
+use it — `ps_classic_start` (400) and `ps_classic_script` (800). `ps_classic_provider_start`
+(600) gets no `Data` field.

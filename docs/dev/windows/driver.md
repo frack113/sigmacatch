@@ -64,9 +64,11 @@ collector/etw-driver/src/lib.rs  # client: open device, check version,
 ```
 
 The ring record is kind-tagged: one fixed layout carries every event, and the
-mapping to a Sysmon id happens in user mode. A version mismatch is refused on
-both sides, so a driver and a collector from different builds cannot silently
-misread each other; the collector logs it and runs on ETW alone.
+mapping to a Sysmon id happens in user mode. The version check is one-sided:
+the collector compares the version `IOCTL_GET_VERSION` returns with its own protocol version
+(`is_available`, then again in the producer), logs a warning and disables the
+driver path so the run continues on ETW alone. The driver does not validate the
+client; it only stamps every record with the version it was built for.
 
 ## Build and load
 

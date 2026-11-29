@@ -50,8 +50,9 @@ fails open instead of pruning rules that might match them.
 | `Eslogger` | Apple's `/usr/bin/eslogger` (itself entitled, runs as root) | any stock machine, SIP on |
 | `Auto` (default) | native first, `eslogger` fallback | a locally signed binary: AMFI kills the native client, the fallback takes over with a warning |
 
-A native failure for any reason other than the missing entitlement is fatal
-(`NativeOutcome::Fatal`) — no fallback.
+A native client that reports `NotEntitled`, `NotPermitted` or `NotPrivileged` falls back to
+`eslogger` (the binary is not entitled, not approved, or not root). Any other `NewClientError`
+is fatal (`NativeOutcome::Fatal`) — no fallback.
 
 ## Event model
 
