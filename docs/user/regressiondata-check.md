@@ -28,6 +28,9 @@ regressiondata-check [--json] [--ignore] [--lint] [--path <DIR>]
   without counting them as failures.
 - `--lint` — report and normalize JSON trailing newlines and `info.yml` indentation
   (it repairs what it reports, then exits 0; a bare run does the actual validation).
+  A file it cannot fully place — unparsable YAML, an unknown key — is left
+  byte-identical and reported as an error: it never rewrites a document it did not
+  understand.
 - `--path <DIR>` — root of the sigma repository (default: `./sigma`).
 - `--help`, `-h` — print usage and exit.
 
@@ -55,8 +58,9 @@ logtype is skipped.
    warned, never failed) and rules that failed to compile (lenient mode)
 6. For each `info.yml` entry, for every test case in it, against every rule it names:
    - Validates the `info.yml`: non-empty `rules` (always a failure), SigmaHQ
-     4-space indentation (a pre-6471 key name is named in the message), non-empty
-     `test_cases` (empty → failure, or ignored with `--ignore`)
+     4-space indentation, non-empty `test_cases` (empty → failure, or ignored with
+     `--ignore`). A pre-6471 document never reaches this step: it is rejected at
+     load with `unparsable info.yml`, the error naming the unknown key
    - Validates the auxiliary `<rule_id>.json` if present: valid **JSON or NDJSON**
      (one object per line), exactly one trailing newline
    - Resolves `test_cases[].path` from the entry directory upwards, and rejects a

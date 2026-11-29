@@ -172,7 +172,7 @@ pub fn load_all(dir: &Path) -> Vec<(PathBuf, InfoYml)> {
                 None
             }
             Err(e) => {
-                warn!("{}: unparsable info.yml — ignored ({e})", path.display());
+                warn!("{}: invalid info.yml — ignored ({e})", path.display());
                 None
             }
         })

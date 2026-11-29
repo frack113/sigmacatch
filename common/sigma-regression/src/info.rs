@@ -5,9 +5,12 @@
 //!
 //! The schema follows SigmaHQ/sigma#6471: an `info.yml` names the rule(s) it
 //! tests by `id` under `rules`, and describes its samples under `test_cases`.
-//! The pre-6471 keys (`rule_metadata`, `regression_tests_info`, and a per-rule
-//! `title`) are still *read* through serde aliases so an older clone keeps
-//! validating, but they are never written back.
+//!
+//! The pre-6471 shape (`rule_metadata`, `regression_tests_info`, a per-rule
+//! `title`) is **rejected**, not converted: unknown keys are refused by serde,
+//! so an old entry is reported invalid and has to be rewritten. Silently
+//! reading one shape and writing another is how a validator ends up rewriting
+//! a document it never understood.
 
 use serde::{Deserialize, Serialize};
 use std::io::Write;
@@ -38,9 +41,10 @@ where
 }
 
 /// Reference to a Sigma rule under test, resolved by `id` against the loaded
-/// rule set. A pre-6471 `title:` key is ignored if present: the runner treats
-/// a stored title as drift.
+/// rule set. A pre-6471 `title:` key is an unknown field, so the entry is
+/// rejected: a stored title drifts from the rule, and the runner never reads it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RuleRef {
     /// Rule UUID (v4 lowercase canonical expected; other forms warn).
     #[serde(deserialize_with = "deserialize_rule_id")]
@@ -49,6 +53,7 @@ pub struct RuleRef {
 
 /// A single regression test entry declared in `info.yml`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TestCase {
     /// Test display name.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -87,6 +92,7 @@ pub struct TestConfig {
 
 /// Top-level `info.yml` document.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct InfoYml {
     /// Unique ID of this test-info file.
     pub id: Uuid,
@@ -100,10 +106,10 @@ pub struct InfoYml {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pipelines: Vec<String>,
     /// The Sigma rule(s) under test.
-    #[serde(default, alias = "rule_metadata")]
+    #[serde(default)]
     pub rules: Vec<RuleRef>,
     /// Declared regression test entries.
-    #[serde(default, alias = "regression_tests_info")]
+    #[serde(default)]
     pub test_cases: Vec<TestCase>,
 }
 
@@ -251,7 +257,14 @@ impl InfoYml {
 /// `canonical`. Returns `true` when the file was written. Values and comments
 /// come from `original`; only leading indentation changes.
 pub fn write_canonical_indent(path: &Path, original: &str, canonical: &str) -> crate::Result<bool> {
-    if !crate::indent::needs_reindent(original.trim_end_matches('\n'), canonical) {
+    let original = original.trim_end_matches('\n');
+    // A document holding a line the canonical form cannot place (an unknown or
+    // pre-6471 key) is left byte-identical: normalizing it would move content
+    // somewhere plausible and report success.
+    if !crate::indent::is_fixable(original, canonical) {
+        return Ok(false);
+    }
+    if !crate::indent::needs_reindent(original, canonical) {
         return Ok(false);
     }
     let mut content = crate::indent::reindent_yaml(original, canonical);
@@ -393,35 +406,57 @@ mod tests {
         }
     }
 
-    /// A pre-6471 document still loads: the old key names are aliases and the
-    /// per-rule `title` is ignored.
+    /// A pre-6471 document is **rejected**, not converted: the old keys are
+    /// unknown fields and the error names them.
     #[test]
-    fn load_accepts_the_legacy_key_names() {
+    fn load_rejects_the_legacy_key_names() {
+        for (legacy, key) in [
+            (
+                "rule_metadata:\n  - id: d059842b-6b9d-4ed1-b5c3-5b89143c6ede\n",
+                "rule_metadata",
+            ),
+            (
+                "rules:\n  - id: d059842b-6b9d-4ed1-b5c3-5b89143c6ede\nregression_tests_info:\n  - path: x.json\n",
+                "regression_tests_info",
+            ),
+        ] {
+            let content = format!(
+                "id: a1b2c3d4-e5f6-7890-abcd-ef1234567890\ndescription: N/A\ndate: 2024-01-15\nauthor: sigmacatch\n{legacy}"
+            );
+            let tmp = tempfile::tempdir().unwrap();
+            let path = tmp.path().join("info.yml");
+            std::fs::write(&path, content).unwrap();
+
+            let err = InfoYml::load(&path).unwrap_err().to_string();
+            assert!(
+                err.contains("unknown field") && err.contains(key),
+                "{key} must be reported as unknown, got: {err}"
+            );
+        }
+    }
+
+    /// The per-rule `title` the 6471 schema dropped is an unknown field too, so
+    /// an entry that still carries it cannot be mistaken for a current one.
+    #[test]
+    fn load_rejects_a_rule_title() {
         let content = r#"
 id: a1b2c3d4-e5f6-7890-abcd-ef1234567890
 description: N/A
 date: 2024-01-15
 author: sigmacatch
-rule_metadata:
+rules:
   - id: d059842b-6b9d-4ed1-b5c3-5b89143c6ede
     title: Some Cisco Rule
-regression_tests_info:
-  - name: Positive Detection Test
-    type: json
-    match_count: 1
-    path: regression_data/rules/cisco/x/data.json
 "#;
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("info.yml");
         std::fs::write(&path, content).unwrap();
 
-        let info = InfoYml::load(&path).unwrap();
-        assert_eq!(
-            info.rules[0].id.hyphenated().to_string(),
-            "d059842b-6b9d-4ed1-b5c3-5b89143c6ede"
+        let err = InfoYml::load(&path).unwrap_err().to_string();
+        assert!(
+            err.contains("unknown field") && err.contains("title"),
+            "got: {err}"
         );
-        assert_eq!(info.test_cases.len(), 1);
-        assert_eq!(info.test_cases[0].match_count, Some(1));
     }
 
     #[test]

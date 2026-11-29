@@ -845,17 +845,8 @@ fn validate_yaml_indentation(idx: usize, regression: &SigmahqRegression) -> Opti
                 ));
             }
             None => {
-                // A pre-6471 key is the one "unknown key" worth naming: the
-                // document parses (serde aliases), but `--lint` cannot rename it,
-                // so say precisely what to change.
-                let hint = match template.0.as_str() {
-                    "rule_metadata" => " — legacy pre-6471 key, rename to 'rules'",
-                    "regression_tests_info" => " — legacy pre-6471 key, rename to 'test_cases'",
-                    "title" => " — legacy pre-6471 key, drop it (a stored title drifts)",
-                    _ => "",
-                };
                 return Some(format!(
-                    "info.yml key not expected: {} ({:?}){hint}",
+                    "info.yml key not expected: {} ({:?})",
                     info_path.display(),
                     template
                 ));
@@ -872,6 +863,11 @@ fn validate_yaml_indentation(idx: usize, regression: &SigmahqRegression) -> Opti
 /// It repairs what it reports (the CI round-trip gate diffs the tree against
 /// the committed fixture) and exits 0; it is not a substitute for the
 /// validation pass, which is what a bare run does.
+///
+/// A file it cannot fully place — unparsable YAML, a key the canonical document
+/// does not know — is left byte-identical and reported on stderr. Rewriting a
+/// document it did not understand would move content somewhere plausible and
+/// call it normalization.
 fn lint_and_normalize(regression: &SigmahqRegression) -> anyhow::Result<()> {
     let root = regression.path().to_path_buf();
     if !root.exists() {

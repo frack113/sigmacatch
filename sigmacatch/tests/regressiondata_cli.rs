@@ -96,3 +96,49 @@ fn lint_with_path_normalizes_files_in_given_root() {
     assert_eq!(bytes, b"{\"k\":\"v\"}\n", "expected trailing newline added");
     let _ = fs::remove_dir_all(&tmp);
 }
+
+/// A pre-6471 entry is invalid, not converted: the run names the unknown key and
+/// `--lint` leaves the file byte-identical instead of "normalizing" a structure
+/// it cannot place.
+#[test]
+fn legacy_info_yml_is_invalid_and_never_rewritten() {
+    let tmp = std::env::temp_dir().join("regressiondata-check-cli-legacy");
+    let _ = fs::remove_dir_all(&tmp);
+    let sigma = tmp.join("sigma");
+    let info_dir = sigma.join("regression_data").join("rules").join("fixture");
+    fs::create_dir_all(&info_dir).unwrap();
+    fs::create_dir_all(sigma.join("rules")).unwrap();
+    fs::write(
+        sigma.join("rules").join("fixture_rule.yml"),
+        "title: Fixture Rule\nid: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\nstatus: test\nlevel: low\nlogsource:\n  product: windows\ndetection:\n  selection:\n    EventID: 1\n  condition: selection\n",
+    )
+    .unwrap();
+    let legacy = "id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\ndescription: test\ndate: 2026-01-01\nauthor: test\nrule_metadata:\n    - id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\n      title: Test Rule\nregression_tests_info:\n    - name: test\n      type: json\n      path: a.json\n";
+    let info = info_dir.join("info.yml");
+    fs::write(&info, legacy).unwrap();
+
+    let out = run(&["--lint", "--path", sigma.to_str().unwrap()]);
+    assert_eq!(
+        fs::read_to_string(&info).unwrap(),
+        legacy,
+        "--lint must not touch an entry it cannot parse"
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("invalid info.yml") && stderr.contains("unknown field `rule_metadata`"),
+        "expected the parse error to name the unknown field, got: {stderr}"
+    );
+
+    // The validation run reports the rule as without tests rather than silently
+    // skipping the entry.
+    let out = run(&["--path", sigma.to_str().unwrap()]);
+    assert!(!out.status.success(), "an invalid entry must fail the run");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("invalid info.yml")
+            && stderr.contains("unknown field `rule_metadata`")
+            && stderr.contains("No regression entries found"),
+        "got: {stderr}"
+    );
+    let _ = fs::remove_dir_all(&tmp);
+}

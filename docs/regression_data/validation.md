@@ -70,7 +70,7 @@ For an `info.yml` to be valid:
 2. The `rules` field must be a non-empty sequence
 3. `rules[].id` must be a parseable UUID; a hard error is raised only on unparsable values. Non-v4 or non-lowercase-canonical (`8-4-4-4-12`) ids are accepted with a warning — upstream SigmaHQ ships such ids and their regression entries must not be dropped
 4. The root `id` in the YAML (instance ID) is ignored for rule_id validation
-5. Pre-6471 key names (`rule_metadata`, `regression_tests_info`, a per-rule `title`) still parse but are reported as legacy: the canonical document is written with `rules` / `test_cases` only
+5. Pre-6471 key names (`rule_metadata`, `regression_tests_info`, a per-rule `title`) are unknown fields: the document is rejected with an error naming the key, never converted. The entry has to be rewritten
 
 Unparsable `info.yml` files are skipped with a warning (never silently) so
 they cannot fall out of the skip set unnoticed.

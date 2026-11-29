@@ -117,9 +117,13 @@ test_cases:
       path: regression_data/rules/linux/builtin/lnx_sudo_privilege_escalation_cve_2019_14287/f74107df-b6c6-4e80-bf00-4170b658162b.log
 ```
 
-## Reading a pre-6471 entry
+## A pre-6471 entry is invalid
 
-The old key names are still *read* (`rule_metadata:` as an alias of `rules:`,
-`regression_tests_info:` of `test_cases:`, and a per-rule `title:` is ignored),
-so an older clone keeps validating. `regressiondata-check` reports them as
-legacy keys, and sigmacatch never writes them back.
+There is no compatibility mode: `rule_metadata`, `regression_tests_info` and a
+per-rule `title` are **unknown fields**, so an old entry is rejected with an
+error naming the key rather than read as if it were current. The reader refuses
+the document, `regressiondata-check` reports it as invalid, and the rule it was
+supposed to cover is reported without tests. Rewrite the entry with `rules` and
+`test_cases`; sigmacatch never converts one shape into the other, because a
+rewrite it cannot justify is how a validator corrupts the data it was asked to
+check.

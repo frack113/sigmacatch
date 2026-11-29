@@ -1650,7 +1650,7 @@ mod tests {
         let valid = |id: &str| {
             format!(
                 "id: a1b2c3d4-e5f6-7890-abcd-ef1234567890\ndescription: N/A\ndate: 2024-01-15\n\
-                 author: sigmacatch\nrules:\n  - id: {id}\n    title: T\n"
+                 author: sigmacatch\nrules:\n  - id: {id}\n"
             )
         };
         let write = |dir: &str, content: &str| {
