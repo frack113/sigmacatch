@@ -469,26 +469,15 @@ impl RegressionData {
             .sum()
     }
 
-    /// Number of events the primary data file will hold — the value
-    /// `match_count` must carry now that any divergence fails the test. Only
-    /// the first alert reaches an EVTX file, a `.log` file is one event per
-    /// line, and JSON data holds one record per alert or every grouped record.
-    fn data_event_count(&self) -> usize {
-        match self.format {
-            DataFormat::Evtx => 1,
-            DataFormat::Log => self
-                .alerts
-                .iter()
-                .map(|alert| {
-                    alert
-                        .event_raw
-                        .split(|b| *b == b'\n')
-                        .filter(|line| !line.is_empty())
-                        .count()
-                })
-                .sum(),
-            DataFormat::Json => self.record_count(),
-        }
+    /// Expected number of matches, i.e. of events the rule fires on.
+    ///
+    /// One alert is one match (`Pipeline::engine` emits an alert per matching
+    /// event), even when the alert carries a grouped sample: an auditd record
+    /// group is one event with several lines, and the checker counts the hits
+    /// that replay produces, not the lines it had to read. Writing the record
+    /// count here declared 6 for a group the rule hits once.
+    fn match_count(&self) -> usize {
+        self.alerts.len()
     }
 
     fn rule_dir(&self) -> Result<PathBuf> {
@@ -586,7 +575,7 @@ impl RegressionData {
         };
         let info = InfoYml::new(
             rule_id,
-            self.data_event_count(),
+            self.match_count(),
             &sigma_data_path,
             author,
             description,
@@ -1402,6 +1391,11 @@ mod tests {
             alert.event_raw.as_ref().clone(),
             ".log carries the complete original audit lines"
         );
+        assert_eq!(
+            info.test_cases[0].match_count,
+            Some(1),
+            "one alert is one match, whatever the sample spans"
+        );
 
         // The generated rule is now skippable without any json file.
         let mut fresh = SigmahqRegression::new_from_path(&base).unwrap();
@@ -1523,6 +1517,42 @@ mod tests {
         assert!(
             !rule_dir.join(format!("{rule_id}.evtx")).exists(),
             "no data file is written before the conflict is detected"
+        );
+    }
+
+    /// An auditd alert carries the whole record group in `event_raw`; the rule
+    /// still fires once, so `match_count` is 1 and not the line count. The
+    /// checker replays the `.log` line by line, so the two numbers must agree.
+    #[test]
+    fn test_grouped_log_alert_declares_one_match() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().join("regression_data");
+        let mut reg = SigmahqRegression::new_from_path(&base).unwrap();
+        reg.set_format(DataFormat::Log);
+        let rule_id = Uuid::new_v4();
+        let mut alert = synthetic_log_alert(rule_id);
+        let group = concat!(
+            "type=SYSCALL msg=audit(1717056137.482:90412): arch=c000003e syscall=59 success=yes\n",
+            "type=EXECVE msg=audit(1717056137.482:90412): argc=2 a0=\"passwd\" a1=\"-S\"\n",
+            "type=PATH msg=audit(1717056137.482:90412): item=0 name=\"/usr/bin/passwd\"\n",
+        );
+        alert.event_raw = Arc::new(group.as_bytes().to_vec());
+
+        reg.add(&alert).expect("data generated");
+        let rule_dir = base.join("rules").join(rule_id.to_string());
+        let info = InfoYml::load(&rule_dir.join("info.yml")).unwrap();
+        assert_eq!(
+            info.test_cases[0].match_count,
+            Some(1),
+            "one alert = one match"
+        );
+        assert_eq!(
+            std::fs::read_to_string(rule_dir.join(format!("{rule_id}.log")))
+                .unwrap()
+                .lines()
+                .count(),
+            3,
+            "the sample keeps every line of the group"
         );
     }
 
