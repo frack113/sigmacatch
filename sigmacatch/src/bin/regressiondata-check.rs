@@ -256,13 +256,7 @@ fn check_entry(
             }
         };
 
-        // `ndjson`/`jsonl` are spec spellings for JSON data; any other unknown
-        // spelling falls back to the type the data file itself implies (older
-        // sigmacatch wrote `ndjson` over an `.evtx` path).
-        let logtype = match case.test_type.as_str() {
-            "ndjson" | "jsonl" => LogType::Json,
-            other => LogType::from_declared(other).unwrap_or(entry.logtype),
-        };
+        let logtype = resolve_case_logtype(&case.test_type, &data_path, entry.logtype);
 
         let (events, dropped) = match logtype {
             LogType::Evtx => match sigmacatch::evtx_reader::parse_evtx_bytes(&raw) {
@@ -359,6 +353,26 @@ fn check_entry(
     }
 
     r
+}
+
+/// Format of one test case: its `type` when the spelling is known, else what the
+/// sample's own extension implies, else the format the entry was loaded with.
+///
+/// `ndjson`/`jsonl` are spec spellings for JSON, but older sigmacatch wrote
+/// `ndjson` over an `.evtx` path: there the file decides. A misspelled `type`
+/// on a second case must likewise be read from *its* sample, not from the first
+/// case's.
+fn resolve_case_logtype(declared: &str, path: &Path, fallback: LogType) -> LogType {
+    let from_file = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .and_then(LogType::from_declared);
+    match declared {
+        "ndjson" | "jsonl" => from_file.unwrap_or(LogType::Json),
+        other => LogType::from_declared(other)
+            .or(from_file)
+            .unwrap_or(fallback),
+    }
 }
 
 /// Comma-separated ids of the rules the batch matched, for failure reports.
@@ -1164,6 +1178,40 @@ mod tests {
     fn check_entry_quiet(rules: &SigmahqRules, regression: &SigmahqRegression) -> EntryResult {
         let engine = DetectionEngine::new(rules).expect("engine builds");
         check_entry(0, regression, &engine, true, false)
+    }
+
+    /// The sample decides when the spelling is ambiguous: `ndjson` over an
+    /// `.evtx` file is EVTX (older sigmacatch wrote it that way), a misspelled
+    /// `type` is read from its own sample, and only a file without a known
+    /// extension falls back to the entry's format.
+    #[test]
+    fn case_logtype_follows_its_own_sample() {
+        let evtx = Path::new("x.evtx");
+        let log = Path::new("x.log");
+        assert_eq!(
+            resolve_case_logtype("ndjson", evtx, LogType::Json),
+            LogType::Evtx,
+            "legacy ndjson over .evtx"
+        );
+        assert_eq!(
+            resolve_case_logtype("jsonl", log, LogType::Json),
+            LogType::Log
+        );
+        assert_eq!(
+            resolve_case_logtype("evtx", log, LogType::Json),
+            LogType::Evtx,
+            "a known spelling stays authoritative"
+        );
+        assert_eq!(
+            resolve_case_logtype("bogus", log, LogType::Json),
+            LogType::Log,
+            "an unknown spelling is read from this case's sample"
+        );
+        assert_eq!(
+            resolve_case_logtype("bogus", Path::new("x"), LogType::Evtx),
+            LogType::Evtx,
+            "no extension: the entry's format is the last resort"
+        );
     }
 
     #[test]
