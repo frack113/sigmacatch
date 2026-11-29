@@ -20,7 +20,7 @@ use sigma_regression::info::{InfoYml, TestConfig};
 use sigma_regression::logtype::LogType;
 use sigmacatch_core::regression::{
     RegressionError, RegressionSink, RegressionSinkFactory, Result, clean_path, data_file_exists,
-    load_all, parse_json_stream, resolve_data_file, update_regression_tests_path,
+    data_file_present, load_all, parse_json_stream, resolve_entry_data_file,
 };
 use sigmacatch_core::types::{Alert, RegressionHeader};
 use std::collections::{HashMap, HashSet};
@@ -53,28 +53,24 @@ pub struct RegressionEntry {
 
 impl RegressionEntry {
     fn from_info(info: &InfoYml, info_path: &Path) -> Self {
-        let rule_id = info
-            .rule_metadata
-            .first()
-            .map(|m| m.id)
-            .unwrap_or(Uuid::nil());
+        let rule_id = info.rules.first().map(|m| m.id).unwrap_or(Uuid::nil());
         let rule_name = info_path
             .parent()
             .and_then(|p| p.file_name())
             .and_then(|n| n.to_str())
             .unwrap_or("unknown")
             .to_string();
-        let logtype = match info.regression_tests_info.first() {
+        let logtype = match info.test_cases.first() {
             None => LogType::Json,
             // `ndjson`/`jsonl` are spec spellings for JSON data. The data
             // file on disk decides how to parse it, so an old `type: ndjson`
             // over an `.evtx` path still resolves to EVTX.
             Some(t) if matches!(t.test_type.as_str(), "ndjson" | "jsonl") => {
-                Self::logtype_of_data_file(info_path, rule_id).unwrap_or(LogType::Json)
+                Self::logtype_of_data_file(info_path, info).unwrap_or(LogType::Json)
             }
             Some(t) => match LogType::from_declared(t.test_type.as_str()) {
                 Some(known) => {
-                    if let Some(actual) = Self::logtype_of_data_file(info_path, rule_id)
+                    if let Some(actual) = Self::logtype_of_data_file(info_path, info)
                         && actual != known
                     {
                         warn!(
@@ -92,7 +88,7 @@ impl RegressionEntry {
                 // events, and the entry fails with a misleading "EMPTY".
                 // The file on disk is the ground truth.
                 None => {
-                    let actual = Self::logtype_of_data_file(info_path, rule_id);
+                    let actual = Self::logtype_of_data_file(info_path, info);
                     warn!(
                         "{}: unknown type '{}'{} — using '{}' from the data file",
                         info_path.display(),
@@ -115,10 +111,11 @@ impl RegressionEntry {
         }
     }
 
-    /// Log type implied by the data file actually present next to `info.yml`,
-    /// or `None` when no known data file exists.
-    fn logtype_of_data_file(info_path: &Path, rule_id: Uuid) -> Option<LogType> {
-        let ext = resolve_data_file(info_path.parent()?, &rule_id)?
+    /// Log type implied by the data file this entry points at — the `path` of
+    /// its first resolving test case, or the legacy `<rule_id>.<ext>` beside
+    /// `info.yml` — or `None` when no known data file exists.
+    fn logtype_of_data_file(info_path: &Path, info: &InfoYml) -> Option<LogType> {
+        let ext = resolve_entry_data_file(info_path, info)?
             .extension()?
             .to_str()?
             .to_string();
@@ -156,7 +153,7 @@ impl SigmahqRegression {
         let mut entries = Vec::new();
         if regression_path.exists() {
             // `load_all` has already dropped every unparsable `info.yml` (and
-            // those without `rule_metadata`), so each file is read once.
+            // those without `rules`), so each file is read once.
             for (path, info) in load_all(regression_path) {
                 let entry = RegressionEntry::from_info(&info, &path);
                 entries.push((path, info, entry));
@@ -253,7 +250,7 @@ impl SigmahqRegression {
     }
 
     /// Parsed `info.yml` for entry `index` — used by `regressiondata-check` to read
-    /// the expected `match_count` declared in `regression_tests_info`.
+    /// the expected `match_count` declared in `test_cases`.
     pub fn get_info(&self, index: usize) -> Option<&InfoYml> {
         self.entries.get(index).map(|(_, info, _)| info)
     }
@@ -270,9 +267,12 @@ impl SigmahqRegression {
         self.entries
             .iter()
             .filter_map(|(info_path, info, _)| {
-                let rule_id = info.rule_metadata.first().map(|m| m.id)?;
-                let dir = info_path.parent()?;
-                data_file_exists(dir, &rule_id, self.format).then_some(rule_id)
+                let rule_id = info.rules.first().map(|m| m.id)?;
+                let data = resolve_entry_data_file(info_path, info)?;
+                let matches_format = data
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case(self.format.ext()));
+                (matches_format && data_file_present(&data)).then_some(rule_id)
             })
             .collect()
     }
@@ -281,9 +281,7 @@ impl SigmahqRegression {
     /// diagnostics to re-validate stored events against their rules.
     pub fn get_raw_data(&self, index: usize) -> Option<Vec<u8>> {
         let (info_path, info, _) = self.entries.get(index)?;
-        let rule_id = info.rule_metadata.first()?.id;
-        let dir = info_path.parent()?;
-        let data_path = resolve_data_file(dir, &rule_id)?;
+        let data_path = resolve_entry_data_file(info_path, info)?;
         std::fs::read(&data_path).ok()
     }
 
@@ -332,7 +330,7 @@ impl SigmahqRegression {
     /// would make a multi-record export look absent.
     pub fn get_json_records(&self, index: usize) -> Option<Vec<serde_json::Value>> {
         let (info_path, info, _) = self.entries.get(index)?;
-        let rule_id = info.rule_metadata.first()?.id;
+        let rule_id = info.rules.first()?.id;
         let dir = info_path.parent()?;
         let json_path = sigma_regression::long_path(&dir.join(format!("{rule_id}.json")));
         let bytes = std::fs::read(json_path).ok()?;
@@ -401,26 +399,13 @@ impl SigmahqRegression {
             .sigma_rel_dir()
             .unwrap_or_else(|| format!("regression_data/rules/{rule_id}"));
 
-        let rule_yaml_rel = alert
-            .rule_path
-            .as_ref()
-            .and_then(|p| {
-                clean_path(p)
-                    .strip_prefix(clean_path(sigma_repo_path))
-                    .ok()
-                    .map(|p| p.to_path_buf())
-            })
-            .and_then(|p| p.to_str().map(|s| s.to_string()))
-            .map(|s| s.replace('\\', "/"));
-
-        let tests_path = format!("{}/info.yml", rel_dir.replace('\\', "/"));
-        if let Some(ref rule_yaml_path) = alert.rule_path {
-            update_regression_tests_path(rule_yaml_path, &tests_path);
-        }
-
         self.retired.insert(*rule_id);
         info!("Rule {rule_id} retired from detection engine");
 
+        // SigmaHQ/sigma#6471 dropped `regression_tests_path: the rule no longer
+        // declares where it is tested; the `info.yml` names the rule by id. The
+        // rule file is therefore left untouched, and the commit set is data +
+        // info.yml.
         let ext = reg.format.ext();
         let mut files = Vec::new();
         if self.add_json_output && reg.format != DataFormat::Json {
@@ -428,9 +413,6 @@ impl SigmahqRegression {
         }
         files.push(format!("{}/{}.{}", rel_dir, rule_id, ext));
         files.push(format!("{}/info.yml", rel_dir));
-        if let Some(ref yaml_rel) = rule_yaml_rel {
-            files.push(yaml_rel.clone());
-        }
 
         Some(files)
     }
@@ -487,6 +469,28 @@ impl RegressionData {
             .sum()
     }
 
+    /// Number of events the primary data file will hold — the value
+    /// `match_count` must carry now that any divergence fails the test. Only
+    /// the first alert reaches an EVTX file, a `.log` file is one event per
+    /// line, and JSON data holds one record per alert or every grouped record.
+    fn data_event_count(&self) -> usize {
+        match self.format {
+            DataFormat::Evtx => 1,
+            DataFormat::Log => self
+                .alerts
+                .iter()
+                .map(|alert| {
+                    alert
+                        .event_raw
+                        .split(|b| *b == b'\n')
+                        .filter(|line| !line.is_empty())
+                        .count()
+                })
+                .sum(),
+            DataFormat::Json => self.record_count(),
+        }
+    }
+
     fn rule_dir(&self) -> Result<PathBuf> {
         if let Some(rel_path) = &self.rule_rel_path {
             return Ok(self.output_path.join(rel_path));
@@ -525,6 +529,28 @@ impl RegressionData {
 
         let rule_dir = self.rule_dir()?;
         let rule_dir = sigma_regression::long_path(&rule_dir);
+
+        // An `info.yml` may name several rules, but sigmacatch mirrors one
+        // rule's path per directory and writes a single-rule document. Writing
+        // into a directory that an entry for another rule already owns would
+        // replace its `rules` list — silently dropping a committed test.
+        let existing_info = rule_dir.join("info.yml");
+        if existing_info.exists()
+            && let Ok(existing) = InfoYml::load(&existing_info)
+            && !existing.rules.iter().any(|r| r.id == self.header.rule_id)
+        {
+            return Err(RegressionError::Invalid(format!(
+                "{} already describes rule(s) {} — refusing to overwrite another rule's entry",
+                existing_info.display(),
+                existing
+                    .rules
+                    .iter()
+                    .map(|r| r.id.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )));
+        }
+
         std::fs::create_dir_all(&rule_dir).map_err(|e| {
             RegressionError::Invalid(format!(
                 "Failed to create rule directory {:?}: {e}",
@@ -560,8 +586,7 @@ impl RegressionData {
         };
         let info = InfoYml::new(
             rule_id,
-            &self.header.rule_title,
-            self.alerts.len(),
+            self.data_event_count(),
             &sigma_data_path,
             author,
             description,
@@ -899,7 +924,6 @@ mod tests {
         let write_info = |dir: &Path, rule_id: Uuid| {
             InfoYml::new(
                 &rule_id,
-                "Test Rule",
                 1,
                 "regression_data/rules/win/x/1.evtx",
                 "tester",
@@ -981,10 +1005,7 @@ mod tests {
                     "path should end with info.yml: {:?}",
                     path
                 );
-                assert!(
-                    !info.rule_metadata.is_empty(),
-                    "info should have rule_metadata"
-                );
+                assert!(!info.rules.is_empty(), "info should have rules");
             }
         }
     }
@@ -1010,14 +1031,14 @@ mod tests {
         assert!(!rule_dir.join(format!("{rule_id}.json")).exists());
 
         let info = InfoYml::load(&info_path).unwrap();
-        assert_eq!(info.rule_metadata[0].id, rule_id);
-        assert_eq!(info.regression_tests_info[0].test_type, "evtx");
+        assert_eq!(info.rules[0].id, rule_id);
+        assert_eq!(info.test_cases[0].test_type, "evtx");
         assert_eq!(
-            info.regression_tests_info[0].provider,
+            info.test_cases[0].provider,
             "Microsoft-Windows-Kernel-Process"
         );
         assert_eq!(
-            info.regression_tests_info[0].path,
+            info.test_cases[0].path,
             format!("regression_data/rules/{rule_id}/{rule_id}.evtx")
         );
 
@@ -1087,11 +1108,11 @@ mod tests {
             let rule_dir = base.join("rules").join(rule_id.to_string());
             let info = InfoYml::load(&rule_dir.join("info.yml")).unwrap();
             assert_eq!(
-                info.regression_tests_info[0].test_type, "evtx",
+                info.test_cases[0].test_type, "evtx",
                 "add_json_output={add_json}: type must match the .evtx data file"
             );
             assert!(
-                info.regression_tests_info[0].path.ends_with(".evtx"),
+                info.test_cases[0].path.ends_with(".evtx"),
                 "add_json_output={add_json}: path must point at the .evtx data file"
             );
         }
@@ -1180,7 +1201,7 @@ mod tests {
         );
         let dir = base.join("rules").join(rule_id.to_string());
         let info = InfoYml::load(&dir.join("info.yml")).unwrap();
-        assert_eq!(info.regression_tests_info[0].test_type, "json");
+        assert_eq!(info.test_cases[0].test_type, "json");
         let text = std::fs::read_to_string(dir.join(format!("{rule_id}.json"))).unwrap();
         assert!(text.lines().count() > 1);
         assert!(serde_json::from_str::<serde_json::Value>(&text).is_ok());
@@ -1200,7 +1221,7 @@ mod tests {
         batch.generate().expect("ndjson generated");
         let dir = base.join("rules").join(rule_id.to_string());
         let info = InfoYml::load(&dir.join("info.yml")).unwrap();
-        assert_eq!(info.regression_tests_info[0].test_type, "ndjson");
+        assert_eq!(info.test_cases[0].test_type, "ndjson");
         let text = std::fs::read_to_string(dir.join(format!("{rule_id}.json"))).unwrap();
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines.len(), 2);
@@ -1219,7 +1240,7 @@ mod tests {
             .expect("auditd log generated");
         let dir = base.join("rules").join(rule_id.to_string());
         let info = InfoYml::load(&dir.join("info.yml")).unwrap();
-        assert_eq!(info.regression_tests_info[0].test_type, "log");
+        assert_eq!(info.test_cases[0].test_type, "log");
         assert!(dir.join(format!("{rule_id}.log")).exists());
     }
 
@@ -1236,7 +1257,6 @@ mod tests {
         let rule_id = Uuid::new_v4();
         InfoYml::new(
             &rule_id,
-            "Both Layouts",
             1,
             "regression_data/rules/win/both_layouts/data.evtx",
             "tester",
@@ -1296,7 +1316,6 @@ mod tests {
         let rule_id = Uuid::new_v4();
         InfoYml::new(
             &rule_id,
-            "Legacy ndjson Type",
             1,
             "regression_data/rules/win/legacy_ndjson_type/data.evtx",
             "tester",
@@ -1329,7 +1348,6 @@ mod tests {
         let rule_id = Uuid::new_v4();
         InfoYml::new(
             &rule_id,
-            "Json Data",
             1,
             "regression_data/rules/win/json_data/data.json",
             "tester",
@@ -1372,10 +1390,10 @@ mod tests {
         assert!(!rule_dir.join(format!("{rule_id}.json")).exists());
 
         let info = InfoYml::load(&info_path).unwrap();
-        assert_eq!(info.regression_tests_info[0].test_type, "log");
-        assert_eq!(info.regression_tests_info[0].provider, "auditd");
+        assert_eq!(info.test_cases[0].test_type, "log");
+        assert_eq!(info.test_cases[0].provider, "auditd");
         assert_eq!(
-            info.regression_tests_info[0].path,
+            info.test_cases[0].path,
             format!("regression_data/rules/{rule_id}/{rule_id}.log")
         );
 
@@ -1404,10 +1422,10 @@ mod tests {
 
     /// Regression over an **absolute** sigma checkout (as resolved from the
     /// config on the Windows VM): the output must mirror the rule's repo path
-    /// (not the `rules/<rule_id>` fallback) and the rule yaml must be returned
-    /// in the commit file list with an updated `regression_tests_path`.
+    /// (not the `rules/<rule_id>` fallback), and since SigmaHQ/sigma#6471 the
+    /// rule file must be left untouched — the `info.yml` names the rule by id.
     #[test]
-    fn test_mirror_path_and_rule_update_with_absolute_sigma_repo() {
+    fn test_mirror_path_leaves_the_rule_yaml_untouched() {
         let tmp = tempfile::tempdir().unwrap();
         let repo = tmp.path();
         let base = repo.join("regression_data");
@@ -1418,12 +1436,8 @@ mod tests {
             Path::new("rules/windows/process_creation/proc_creation_win_token_obfuscation.yml");
         let rule_abs = repo.join(rel);
         std::fs::create_dir_all(rule_abs.parent().unwrap()).unwrap();
-        let stale = "regression_tests_path: regression_data/rules/windows/process_creation/token_obfuscation/info.yml";
-        std::fs::write(
-            &rule_abs,
-            format!("title: Token Obfuscation\nid: {rule_id}\nlevel: high\n{stale}\n"),
-        )
-        .unwrap();
+        let rule_yaml = format!("title: Token Obfuscation\nid: {rule_id}\nlevel: high\n");
+        std::fs::write(&rule_abs, &rule_yaml).unwrap();
 
         let mut alert = synthetic_noid_alert(rule_id);
         alert.rule_path = Some(rule_abs.clone());
@@ -1436,27 +1450,80 @@ mod tests {
             files.contains(&format!("{mirror_rel}/{rule_id}.evtx")),
             "data file at mirrored rule path: {files:?}"
         );
-        let rel_str = rel.to_str().unwrap().to_string();
         assert!(
-            files.contains(&rel_str),
-            "rule yaml update included in commit files: {files:?}"
+            !files.contains(&rel.to_str().unwrap().to_string()),
+            "the rule file is no longer part of the commit set: {files:?}"
         );
         assert!(
             !base.join(format!("rules/{rule_id}")).exists(),
             "no id-based fallback directory"
         );
 
-        let rewritten = std::fs::read_to_string(&rule_abs).unwrap();
-        let expected = format!("regression_tests_path: {mirror_rel}/info.yml");
         assert_eq!(
-            rewritten
-                .lines()
-                .filter(|l| l.starts_with("regression_tests_path:"))
-                .collect::<Vec<_>>(),
-            vec![expected.as_str()],
-            "stale regression_tests_path replaced with the mirrored one"
+            std::fs::read_to_string(&rule_abs).unwrap(),
+            rule_yaml,
+            "a generated entry must not annotate the rule"
         );
-        assert!(rewritten.ends_with('\n'), "yaml keeps trailing newline");
+
+        // The entry names the rule by id, so the rule needs no back-reference.
+        let info = InfoYml::load(&repo.join(mirror_rel).join("info.yml")).unwrap();
+        assert_eq!(info.rules.len(), 1);
+        assert_eq!(info.rules[0].id, rule_id);
+    }
+
+    /// An `info.yml` that names another rule is never overwritten: the new
+    /// format lets one entry list several rules, so a blind rewrite would drop
+    /// the committed reference — and the sample it describes.
+    #[test]
+    fn test_entry_of_another_rule_is_never_overwritten() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path();
+        let rule_dir = repo
+            .join("regression_data")
+            .join("rules")
+            .join("windows")
+            .join("process_creation")
+            .join("other_rule");
+        std::fs::create_dir_all(&rule_dir).unwrap();
+        let other_id = Uuid::new_v4();
+        InfoYml::new(
+            &other_id,
+            1,
+            "regression_data/rules/windows/process_creation/other_rule/other.evtx",
+            "tester",
+            "N/A",
+            &TestConfig {
+                test_type: "evtx".to_string(),
+                provider: "Microsoft-Windows-Sysmon".to_string(),
+            },
+        )
+        .save(&rule_dir.join("info.yml"))
+        .unwrap();
+        let before = std::fs::read_to_string(rule_dir.join("info.yml")).unwrap();
+
+        let mut reg = SigmahqRegression::new_from_path(&repo.join("regression_data")).unwrap();
+        let rule_id = Uuid::new_v4();
+        let mut alert = synthetic_noid_alert(rule_id);
+        alert.rule_path = Some(
+            repo.join("rules")
+                .join("windows")
+                .join("process_creation")
+                .join("other_rule.yml"),
+        );
+
+        assert!(
+            reg.add(&alert).is_none(),
+            "a directory owned by another rule must be refused"
+        );
+        assert_eq!(
+            std::fs::read_to_string(rule_dir.join("info.yml")).unwrap(),
+            before,
+            "the other rule's entry must stay byte-identical"
+        );
+        assert!(
+            !rule_dir.join(format!("{rule_id}.evtx")).exists(),
+            "no data file is written before the conflict is detected"
+        );
     }
 
     #[test]
@@ -1576,14 +1643,14 @@ mod tests {
     }
 
     /// `load_all` returns every parsable `info.yml` (sorted by path, each parsed
-    /// once) and drops unparsable files and files without `rule_metadata`.
+    /// once) and drops unparsable files and files without `rules`.
     #[test]
     fn test_load_all_sorted_and_skips_unusable_info() {
         let tmp = tempfile::tempdir().unwrap();
         let valid = |id: &str| {
             format!(
                 "id: a1b2c3d4-e5f6-7890-abcd-ef1234567890\ndescription: N/A\ndate: 2024-01-15\n\
-                 author: sigmacatch\nrule_metadata:\n  - id: {id}\n    title: T\n"
+                 author: sigmacatch\nrules:\n  - id: {id}\n    title: T\n"
             )
         };
         let write = |dir: &str, content: &str| {
@@ -1596,7 +1663,7 @@ mod tests {
         write("m/garbage", "::: not yaml :::\n\t- [");
         write(
             "m/empty",
-            "id: a1b2c3d4-e5f6-7890-abcd-ef1234567890\ndescription: N/A\ndate: 2024-01-15\nauthor: x\nrule_metadata: []\n",
+            "id: a1b2c3d4-e5f6-7890-abcd-ef1234567890\ndescription: N/A\ndate: 2024-01-15\nauthor: x\nrules: []\n",
         );
 
         let loaded = load_all(tmp.path());

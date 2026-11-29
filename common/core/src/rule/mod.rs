@@ -154,8 +154,9 @@ impl RuleProvider for SigmahqRules {
 }
 
 /// Digest of a rule file's bytes, ignoring the `regression_tests_path:` line
-/// sigmacatch itself writes into matched rules (it never affects detection,
-/// and would otherwise change the digest after every run).
+/// older sigmacatch versions wrote into matched rules (SigmaHQ/sigma#6471
+/// dropped that key; it never affects detection, and would otherwise change
+/// the digest of every rule annotated before the migration).
 fn source_digest(content: &str) -> String {
     let mut hasher = Sha1::new();
     for line in content.split_inclusive('\n') {
@@ -506,11 +507,11 @@ impl SigmahqRules {
     /// two identical-id sources wins the dedup, while changing with any rule
     /// content. Used to key the HIR persistence cache.
     ///
-    /// The collector annotates each matched rule's YAML on disk with a
-    /// `regression_tests_path:` key (see `update_regression_tests_path`). That
-    /// annotation is surfaced as a rule `custom_attribute` and serialized, but
-    /// it never affects detection — so it is stripped here to keep the
-    /// fingerprint stable across runs that only mutated that annotation.
+    /// Older sigmacatch versions annotated each matched rule's YAML on disk
+    /// with a `regression_tests_path:` key (removed by SigmaHQ/sigma#6471).
+    /// That annotation is surfaced as a rule `custom_attribute` and serialized,
+    /// but it never affects detection — so it is stripped here to keep the
+    /// fingerprint of an un-migrated clone stable across runs.
     ///
     /// Both `custom_attributes` and the rule's named `detection` selections are
     /// `HashMap`s, whose iteration order is randomized per process (and
@@ -942,9 +943,9 @@ detection:
         assert_eq!(none.stats().rules_filtered_product, 2);
     }
 
-    /// The fingerprint follows the rule file bytes: any edit changes it, the
-    /// `regression_tests_path:` annotation sigmacatch writes does not, and a
-    /// rule filtered out of the set no longer contributes.
+    /// The fingerprint follows the rule file bytes: any edit changes it, a
+    /// legacy `regression_tests_path:` annotation does not, and a rule filtered
+    /// out of the set no longer contributes.
     #[test]
     fn test_fingerprint_tracks_file_bytes_not_the_annotation() {
         let tmp = tempfile::tempdir().unwrap();
@@ -959,7 +960,7 @@ detection:
             "fingerprint is stable across loads"
         );
 
-        // Annotation written by the collector: same fingerprint.
+        // Annotation written by an older sigmacatch version: same fingerprint.
         let annotated = format!(
             "{MINIMAL_RULE}regression_tests_path: regression_data/rules/windows/x/info.yml\n"
         );

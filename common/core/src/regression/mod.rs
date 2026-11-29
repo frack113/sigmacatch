@@ -62,7 +62,12 @@ impl From<sigma_regression::Error> for RegressionError {
 pub fn data_file_exists(dir: &Path, rule_id: &Uuid, format: DataFormat) -> bool {
     let candidate =
         sigma_regression::long_path(&dir.join(format!("{rule_id}.{ext}", ext = format.ext())));
-    std::fs::metadata(&candidate).is_ok_and(|m| m.len() > 0)
+    data_file_present(&candidate)
+}
+
+/// True when `path` exists and holds at least one byte.
+pub fn data_file_present(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|m| m.len() > 0)
 }
 
 /// Rule ids with committed, non-empty regression data under `dir`.
@@ -71,7 +76,7 @@ pub fn committed_rule_ids(dir: &Path, format: DataFormat) -> Vec<Uuid> {
         .into_iter()
         .filter_map(|path| {
             let info = InfoYml::load(&path).ok()?;
-            let rule_id = info.rule_metadata.first()?.id;
+            let rule_id = info.rules.first()?.id;
             data_file_exists(path.parent()?, &rule_id, format).then_some(rule_id)
         })
         .collect()
@@ -107,35 +112,40 @@ pub fn parse_json_stream(bytes: &[u8]) -> Option<Vec<serde_json::Value>> {
     (!values.is_empty()).then_some(values)
 }
 
-/// Record the regression-data location in the rule's YAML, preserving the
-/// rest of the document and its trailing newline.
-pub fn update_regression_tests_path(rule_yaml_path: &Path, tests_path: &str) {
-    let content = match std::fs::read_to_string(rule_yaml_path) {
-        Ok(c) => c,
-        Err(e) => {
-            warn!("Failed to read {:?}: {}", rule_yaml_path, e);
-            return;
+/// Resolve a `test_cases[].path` the way the upstream runner's
+/// `get_absolute_path` does: an absolute path is taken as-is, a relative one is
+/// looked up from `base` and then from each of its ancestors. The walk-up is
+/// what makes `regression_data/pipelines/x.yml` resolve whether it is joined to
+/// a rule directory or to the sigma root.
+pub fn resolve_declared_path(base: &Path, declared: &str) -> Option<PathBuf> {
+    let candidate = Path::new(declared);
+    if candidate.is_absolute() {
+        return candidate.exists().then(|| candidate.to_path_buf());
+    }
+    let mut dir = Some(base);
+    while let Some(current) = dir {
+        let joined = current.join(candidate);
+        if joined.exists() {
+            return Some(joined);
         }
-    };
-    let expected_line = format!("regression_tests_path: {}", tests_path);
-    if content.lines().any(|l| l.trim() == expected_line) {
-        return;
+        dir = current.parent();
     }
-    let filtered: Vec<&str> = content
-        .lines()
-        .filter(|l| !l.trim().starts_with("regression_tests_path:"))
-        .collect();
-    let mut new_text = filtered.join("\n");
-    if !new_text.is_empty() && !new_text.ends_with('\n') {
-        new_text.push('\n');
+    None
+}
+
+/// Data file of one `info.yml`: the path declared by its first resolving test
+/// case, else `<rule_id>.<ext>` next to `info.yml` for a pre-6471 entry that
+/// names its data file only by rule id.
+pub fn resolve_entry_data_file(info_path: &Path, info: &InfoYml) -> Option<PathBuf> {
+    let dir = info_path.parent()?;
+    if let Some(declared) = info
+        .test_cases
+        .iter()
+        .find_map(|case| resolve_declared_path(dir, &case.path))
+    {
+        return Some(declared);
     }
-    new_text.push_str(&format!("{}\n", expected_line));
-    if let Err(e) = std::fs::write(rule_yaml_path, new_text) {
-        warn!(
-            "Failed to update regression_tests_path in {:?}: {}",
-            rule_yaml_path, e
-        );
-    }
+    resolve_data_file(dir, &info.rules.first()?.id)
 }
 
 /// Recursively list every parsable `info.yml` under `dir`, sorted.
@@ -144,8 +154,8 @@ pub fn list_all(dir: &Path) -> Vec<PathBuf> {
 }
 
 /// Recursively load every parsable `info.yml` under `dir` (one that declares at
-/// least one `rule_metadata` entry), sorted by path. Each file is read and
-/// parsed once, in parallel.
+/// least one `rules` entry), sorted by path. Each file is read and parsed once,
+/// in parallel.
 pub fn load_all(dir: &Path) -> Vec<(PathBuf, InfoYml)> {
     if !dir.exists() {
         warn!("list_all: directory does not exist: {}", dir.display());
@@ -156,8 +166,15 @@ pub fn load_all(dir: &Path) -> Vec<(PathBuf, InfoYml)> {
     let mut loaded: Vec<(PathBuf, InfoYml)> = candidates
         .into_par_iter()
         .filter_map(|path| match InfoYml::load(&path) {
-            Ok(info) if !info.rule_metadata.is_empty() => Some((path, info)),
-            _ => None,
+            Ok(info) if !info.rules.is_empty() => Some((path, info)),
+            Ok(_) => {
+                warn!("{}: no 'rules' entry — ignored", path.display());
+                None
+            }
+            Err(e) => {
+                warn!("{}: unparsable info.yml — ignored ({e})", path.display());
+                None
+            }
         })
         .collect();
     loaded.sort_by(|a, b| a.0.cmp(&b.0));

@@ -99,8 +99,8 @@ mod tests {
 
     #[test]
     fn reindent_yaml_preserves_comments() {
-        let raw = "# top comment\nid: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\nrule_metadata:\n- id: bbbbbbbb-bbbb-4bbb-9bbb-bbbbbbbbbbbb\n  title: R\n";
-        let canonical = "id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\nrule_metadata:\n    - id: bbbbbbbb-bbbb-4bbb-9bbb-bbbbbbbbbbbb\n      title: R\n";
+        let raw = "# top comment\nid: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\nrules:\n- id: bbbbbbbb-bbbb-4bbb-9bbb-bbbbbbbbbbbb\ntest_cases:\n- type: json\n  path: a.json\n";
+        let canonical = "id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\nrules:\n    - id: bbbbbbbb-bbbb-4bbb-9bbb-bbbbbbbbbbbb\ntest_cases:\n    - type: json\n      path: a.json\n";
         let out = reindent_yaml(raw, canonical);
         assert!(
             out.starts_with("# top comment\n"),
@@ -111,15 +111,15 @@ mod tests {
             "list re-indented, got: {out}"
         );
         assert!(
-            out.contains("      title: R"),
+            out.contains("      path: a.json"),
             "content re-indented, got: {out}"
         );
     }
 
     #[test]
     fn needs_reindent_detects_a_shifted_list_item() {
-        let raw = "rule_metadata:\n- id: x\n";
-        let canonical = "rule_metadata:\n    - id: x\n";
+        let raw = "rules:\n- id: x\n";
+        let canonical = "rules:\n    - id: x\n";
         assert!(needs_reindent(raw, canonical));
         assert!(!needs_reindent(canonical, canonical));
     }

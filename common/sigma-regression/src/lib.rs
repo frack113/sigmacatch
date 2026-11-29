@@ -16,7 +16,7 @@
 //!
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! let info = InfoYml::load(Path::new("info.yml"))?;
-//! println!("{} declares {} test(s)", info.id, info.regression_tests_info.len());
+//! println!("{} declares {} test(s)", info.id, info.test_cases.len());
 //! # Ok(())
 //! # }
 //! ```
@@ -26,7 +26,7 @@ pub mod info;
 pub mod logtype;
 mod long_path;
 
-pub use info::{InfoYml, RegressionTestInfo, RuleMetadata, TestConfig};
+pub use info::{InfoYml, RuleRef, TestCase, TestConfig};
 pub use logtype::LogType;
 pub use long_path::long_path;
 
