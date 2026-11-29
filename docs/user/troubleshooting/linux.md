@@ -12,8 +12,9 @@ needs one of the central/authpriv/cron files, the Sysmon tail needs
 `sysmon`-tagged lines in central syslog.
 
 **Fix:** start the source (auditd, syslog) or compile a feature whose
-source exists. The eBPF collector additionally needs root or
-`CAP_BPF`+`CAP_PERFMON` and a kernel with BTF — it refuses to start
-otherwise. A build with both `ebpf` and `sysmon` falls back to the
-Sysmon-for-Linux syslog tail when the probe fails to load; a build without
-`sysmon` then runs auditd/syslog with no sysmon source.
+source exists. The eBPF collector also needs root or `CAP_BPF`+`CAP_PERFMON`:
+without them the run aborts at startup (`insufficient privileges for the eBPF
+collector`). A missing kernel BTF is not checked up front — the probe load
+fails with a warning instead. A build with both `ebpf` and `sysmon` then falls
+back to the Sysmon-for-Linux syslog tail; a build without `sysmon` runs
+auditd/syslog with no sysmon source.

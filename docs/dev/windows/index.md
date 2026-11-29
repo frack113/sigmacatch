@@ -84,14 +84,19 @@ regression corpus**. Therefore:
 
 Concretely:
 
-- `CommandLine` is truncated by ETW at 1024 chars. Back-fill from the live
-  process (Rustinel marks it `derived`); when the process is gone, emit the
-  event with `CommandLine` absent rather than the truncated value.
+- `CommandLine` never comes from ETW: it is read from the live process with
+  `NtQueryInformationProcess(ProcessCommandLineInformation)` into an 8 KiB
+  buffer, because ETW's own copy is unreliable for a short-lived process. When
+  the process is already gone the field is **absent**, not truncated. The
+  driver path is different: the kernel copies the command line at creation
+  into a 2 048-unit record field and `copy_wide` truncates silently at that
+  bound.
 - File create/delete/rename events whose path cannot be resolved completely are
   **not** committed. A partial `TargetFilename` is worse than no event.
-- Registry `TargetObject` must be an NT path (`\REGISTRY\MACHINE\...`), never a
-  re-mapped `HKLM\...` guess. Measured: the provider's `RelativeName` is only a
-  full NT path when the base key is a root, so an event is committed only when
+- Registry `TargetObject` is emitted in Sysmon's abbreviated form
+  (`HKLM\…` / `HKU\…`), converted from the provider's NT path by
+  `registry_format::abbreviate`. Measured: the provider's `RelativeName` is only
+  a full NT path when the base key is a root, so an event is committed only when
   the `BaseObject`/`KeyObject` chain resolves to a root.
 
 ## What each feature adds
@@ -105,7 +110,9 @@ Concretely:
   15/17/18/23/26/29/503-506/509/510) and ETW only keeps what user mode can
   observe. Without the driver, the same build falls back to ETW.
 
-The limits are deliberate: no `ProcessGuid`, no `Hashes` on deleted files, no
-signer name for catalog-signed images, and 509/510 are rate-limited. The
+The limits are deliberate: no `ProcessGuid`, no signer name for
+catalog-signed images, and 509/510 are rate-limited. Deleted-file events
+(23/26) do carry `Hashes` when the content is still readable — best effort, see
+[Sysmon coverage](coverage.md). The
 event-by-event state is [Sysmon coverage](coverage.md); the measurements are
 [Measurements](evidence.md).

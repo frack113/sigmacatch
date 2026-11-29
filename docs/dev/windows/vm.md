@@ -6,12 +6,15 @@ stays the green gate; this VM gives a ~2 min local build loop.
 
 ## What it is
 
-- Clone (disk + domain) of the Windows 11 test VM — same provisioning: WinRM
+- Clone (disk + VM definition) of the Windows 11 test VM — same provisioning: WinRM
   on port 5985, test-signing already on, MinGit, and an account in the admin
   group (its WinRM token is still filtered; use stored-credential scheduled
   tasks to run elevated — see pitfalls).
-- Domain `sigmacatch-dev`, DHCP on virbr0; 8 vCPU in a single socket / 8 GiB,
-  128 GiB disk. The guest hostname is inherited from the test VM — see the
+- Plain QEMU process named `sigmacatch-dev` — no libvirt, no `virsh`, no
+  bridge: user-mode networking with a port forward (`127.0.0.1:5986 → 5985`
+  for WinRM), `-smp 4,sockets=4,cores=1,threads=1` and `-m 8G` (one vCPU per
+  socket because Windows 11 client caps online CPUs at 2 sockets). 128 GiB
+  qcow2 overlay. The guest hostname is inherited from the test VM — see the
   hostname pitfall below.
 - Disk is a clone of the test VM's overlay; the underlying `win11.qcow2`
   base is shared read-only between both VMs — never modify it directly.
@@ -33,9 +36,9 @@ registry discovery and latest-SDK-version scan), plus
 
 ## Build box optimization
 
-The VM is build-only; the guest was stripped accordingly (snapshot
-`toolchain-optimized` holds this state — `virsh snapshot-revert sigmacatch-dev
-toolchain-optimized` restores it):
+The VM is build-only; the guest was stripped accordingly. The state lives in
+the `sigmacatch-dev.qcow2` overlay — QEMU keeps no libvirt snapshot to revert
+to, so copy the overlay aside before re-provisioning:
 
 - vCPUs: 8 in one socket (`<topology sockets='1' cores='8' threads='1'/>`) —
   Windows 11 client caps online CPUs at **2 sockets**, so QEMU's default

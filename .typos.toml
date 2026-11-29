@@ -1,3 +1,5 @@
 [default]
-extend-words = { "Encyption" = "Encyption", "complet" = "complet", "ba" = "ba", "mis" = "mis", "chage" = "chage" }
+# `Diagrama`: Spanish label inside the vendored Archify viewer runtime
+# (`docs/media/interactive/*.html`), not a typo in our prose.
+extend-words = { "Encyption" = "Encyption", "complet" = "complet", "ba" = "ba", "mis" = "mis", "chage" = "chage", "Diagrama" = "Diagrama" }
 extend-identifiers = { "ratatui" = "ratatui", "fo" = "fo", "flate2" = "flate2", "PUNICODE_STRING" = "PUNICODE_STRING", "PUNICODE" = "PUNICODE" }

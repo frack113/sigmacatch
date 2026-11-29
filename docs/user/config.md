@@ -12,7 +12,8 @@ Unknown fields are rejected.
 git:
   author: "sigmacatch"          # PLACEHOLDER — set your GitHub username before the next run
   email: ""                     # required (any non-empty value containing @)
-  fork_repo_url: ""             # SSH URL of your fork; default git@github.com:<author>/sigma.git
+  fork_repo_url: null           # SSH URL of your fork; unset = git@github.com:<author>/sigma.git
+                                # (an empty string is rejected, not treated as the default)
   ssh_key_path: ""              # absolute path to an SSH private key (empty = SSH agent)
   sigma_repo_url: "git@github.com:SigmaHQ/sigma.git"   # SSH only
   sigma_repo_path: "sigma"      # local clone path; relative paths resolve against the config dir
@@ -21,13 +22,14 @@ git:
   working_branch: ""            # optional working branch; default sigmacatch/<YYYYMMDD>
   shallow_clone: true           # depth=1 initial clone, unshallow before push (default true)
   sparse_checkout: true         # cone-mode sparse checkout: rules/, rules-emerging-threats/, regression_data/ (default true)
-  clone_timeout_secs: 600       # overall clone timeout (seconds)
-  fetch_timeout_secs: 300       # fetch/pull timeout (seconds)
+  clone_timeout_secs: 600       # validated (0 < n ≤ 3600) but not enforced yet — see below
+  fetch_timeout_secs: 300       # validated (0 < n ≤ 1800) but not enforced yet — see below
   max_retries: 3                # max retry attempts for transient failures
 log:
   level_file: debug             # debug | info | warn | error
 filter:
-  product: windows              # explicit choice; omit for the collector default (empty = no filter)
+  product: ""                   # empty = the collector applies its own product (windows/linux/macos);
+                                # set it to pin one product explicitly
   # min_status: stable          # keep only rules with status >= this (values below)
   # min_level: critical         # keep only rules with level >= this (values below)
   author: ""                    # keep only rules authored by this author (empty = no filter)
@@ -38,7 +40,8 @@ regression:
 engine:
   cross_rule_ac: false          # rsigma-eval cross-rule Aho-Corasick prefilter (off: slower on the SigmaHQ ruleset)
   bloom_prefilter: false        # rsigma-eval bloom prefilter for substring matchers (off: slower on the SigmaHQ ruleset)
-hir_cache: ""                   # path to persistent HIR cache file (warm-start engine; empty = compile every run)
+hir_cache: null                 # path to a persistent HIR cache file (warm-start engine);
+                                # unset = compile every run
 stop_file: ".sigmacatch.stop"   # create this file to gracefully stop a continuous (-r 0) run
 ```
 
@@ -46,9 +49,9 @@ stop_file: ".sigmacatch.stop"   # create this file to gracefully stop a continuo
 
 | Key | Default | Description |
 |---|---|---|
-| `author` | `sigmacatch` | GitHub username. The placeholder `sigmacatch` is rejected; must be alphanumeric + hyphens. Required unless `offline: true`. |
+| `author` | `sigmacatch` | GitHub username. The placeholder `sigmacatch` is rejected and the value may only use `[A-Za-z0-9-]`; an empty value is accepted. Skipped entirely with `offline: true`. |
 | `email` | `""` | Commit email. Must contain `@`. Required unless `offline: true`. |
-| `fork_repo_url` | `git@github.com:<author>/sigma.git` | SSH URL of your fork: push target and source of pending `sigmacatch/*` branches. Must be an SSH URL. |
+| `fork_repo_url` | `git@github.com:<author>/sigma.git` | SSH URL of your fork: push target and source of pending `sigmacatch/*` branches. Must be an SSH URL; leave the key out (or `null`) to use the default — an empty string is rejected. |
 | `ssh_key_path` | *(unset)* | Absolute path to an SSH private key (ed25519). Empty = use the SSH agent. Must exist and be a file when a network op is active. `chmod 600` recommended. |
 | `sigma_repo_url` | `git@github.com:SigmaHQ/sigma.git` | SigmaHQ repository to clone/fetch. SSH only — an `https://` URL is rejected at startup. |
 | `sigma_repo_path` | `sigma` | Local clone path. Relative paths resolve against the config file's directory; must not be empty or contain `..`. |
@@ -57,8 +60,8 @@ stop_file: ".sigmacatch.stop"   # create this file to gracefully stop a continuo
 | `working_branch` | *(unset)* | Working branch name. When empty, the default `sigmacatch/<YYYYMMDD>` branch is used. |
 | `shallow_clone` | `true` | Initial clone uses depth=1 (fast); unshallow runs before push. Set `false` for full history. |
 | `sparse_checkout` | `true` | Cone-mode sparse checkout: only `rules/`, `rules-emerging-threats/`, `regression_data/` materialize. Set `false` for full worktree. |
-| `clone_timeout_secs` | `600` | Overall clone timeout in seconds. Must be >0 and ≤3600. |
-| `fetch_timeout_secs` | `300` | Fetch/pull timeout in seconds. Must be >0 and ≤1800. |
+| `clone_timeout_secs` | `600` | Accepted and range-checked (>0 and ≤3600) but **not enforced**: the clone path sets no deadline, so only `max_retries` bounds a failing clone. |
+| `fetch_timeout_secs` | `300` | Accepted and range-checked (>0 and ≤1800) but **not enforced** either — the fetch runs with `CancelToken::never()`. |
 | `max_retries` | `3` | Max retry attempts for transient network failures. Must be ≤10. |
 
 ## log
@@ -79,9 +82,9 @@ All filters are optional; unset means no filtering.
 | `author` | *(unset)* | Keep only rules authored by this author (normalized). |
 | `max_rule_size` | `1048576` | Reject rules whose YAML exceeds this many bytes. Range 1024..10485760 (10MB). |
 
-> On Linux, set `product: linux` or omit the key so the collector default applies. A
-> generated `config.yaml` containing `product: windows` is an explicit value and is not
-> overridden automatically.
+> On Linux, set `product: linux` or leave the key empty so the collector default applies.
+> Any non-empty value is explicit and is never overridden automatically — including the
+> `windows` an older `config.yaml` may carry from a previous default.
 >
 > Setting `min_status` to `stable` or `min_level` to `high`/`critical` is very
 > restrictive and logs a warning at startup.
@@ -106,7 +109,7 @@ Both prefilters are optional and never change which rules match, only how fast t
 
 | Key | Default | Description |
 |---|---|---|
-| `hir_cache` | `""` | Path to a persistent HIR cache file. When set, the compiled detection engine is persisted after each rule change and warm-started on the next run, skipping rule recompilation. Empty = compile every run. Can also be set via `--hir-cache <PATH>` CLI flag. |
+| `hir_cache` | *(unset)* | Path to a persistent HIR cache file. When set, the compiled detection engine is persisted after each rule change and warm-started on the next run, skipping rule recompilation. Leave it unset to compile every run. Can also be set via `--hir-cache <PATH>` CLI flag. |
 
 ## stop_file
 

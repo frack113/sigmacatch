@@ -12,12 +12,15 @@ kill that would lose the cycle's regression data.
 
 ## Skip set
 
-**Skip set** = `HashSet<Uuid>` from `SigmahqRegression::get_sigma_id()` (existing info.yml + valid data)
+**Skip set** = `HashSet<Uuid>` from `SigmahqRegression::get_sigma_id()` (existing info.yml + non-empty data)
 ∪ `SigmaRepo::pending_regression_rule_ids()` (trees of remote `sigmacatch/*` branches:
 unmerged pending PRs — a fresh VM does not re-capture their data), built once at startup.
-`--all-rules` disables it. After generation a rule is retired and the engine is reloaded in
-one batch (`engine.reload_rules`). Rules whose committed data is invalid (broken EVTX / empty text)
-are excluded from the skip set → regenerated.
+`--all-rules` disables it. After generation a rule is retired and the engine drops it with
+`engine.retire_rules`, which rebuilds from the already-compiled survivors and only falls back to
+a full `reload_rules` when a HIR cache is configured. The skip set only requires a data file whose
+extension matches the sink format and that is non-empty: a non-empty but structurally broken file
+stays in it — `DataFormat::cheap_validate` has no caller outside its tests, so
+`regressiondata-check` is what catches that case.
 
 ## Output always in the sigma repo
 
@@ -33,11 +36,14 @@ by `rules[].id` (SigmaHQ/sigma#6471). The full set format is specified in
 ## Collector observability
 
 The collector excludes non-existent channels once on
-`ERROR_EVT_CHANNEL_NOT_FOUND` (single `error!`); each live channel logs "initial query OK"
-then a "still alive" heartbeat (60s); `warn!` when events are fetched but dropped at
-render/parse. On Windows the driver is probed once at startup: `info!` when it is absent
-(`kernel sensor not loaded — driver path disabled`), `warn!` on a protocol mismatch, and a
-failed ETW session degrades to the remaining sources with a `warn!` (never a hard exit).
+`ERROR_EVT_CHANNEL_NOT_FOUND` (single `error!`); a live channel logs "initial query OK"
+only when its initial drain found the channel empty, then "still alive — 0 new events" on an
+idle cycle (60 s interval) — a busy channel logs neither; `warn!` when events are fetched but
+dropped at render/parse. On Windows the driver is probed once at startup by
+`etw_driver::is_available()` — silently: it opens the device and compares versions. The `info!`/`warn!` messages ("kernel sensor not loaded",
+protocol mismatch) live in the producer, which is only spawned once that probe has succeeded, so
+the absent-driver path logs nothing; a failed ETW session degrades to the remaining sources with a
+`warn!` (never a hard exit).
 The Linux collectors detect tail-file rotation (inode change) and re-open
 the file; the builtin syslog collector excludes lines tagged `sysmon` to avoid double
 capture (handled by the dedicated Sysmon-for-Linux collector).

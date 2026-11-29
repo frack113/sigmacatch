@@ -7,7 +7,7 @@ Reference page: the directory tree and the module dependency graph. Read
 
 <!-- markdownlint-disable MD033 -->
 <iframe src="../media/interactive/repository-layout.html?embed=1" loading="lazy" title="Repository layout, interactive (Flow + Live)"
-        style="display:block;width:100%;aspect-ratio:1793/1123;border:0;margin:0 auto"></iframe>
+        style="display:block;width:100%;aspect-ratio:1780/1123;border:0;margin:0 auto"></iframe>
 <!-- markdownlint-enable MD033 -->
 
 *Twenty workspace crates; the eBPF probe and the Windows KMDF driver are
@@ -21,8 +21,11 @@ built outside it.*
         style="display:block;width:100%;aspect-ratio:1162/1096;border:0;margin:0 auto"></iframe>
 <!-- markdownlint-enable MD033 -->
 
-*Which crate depends on which; collectors implement the `CollectorKind`
-contract the runner drives. Drag to pan, scroll to zoom — the Flow animation
+*Which crate depends on which. `CollectorKind` — the contract the runner
+drives — is implemented by the two orchestrators (`WindowsCollector`,
+`LinuxCollector`, in the binary) and by the two self-contained inputs
+(`evtx`, `macos`); the other collector crates implement `EventProducer` and are
+spawned by their orchestrator. Drag to pan, scroll to zoom — the Flow animation
 starts on its own.*
 
 `sigmacatch-core` (`common/core`) owns the `exchange` data models, `evtx_reader`

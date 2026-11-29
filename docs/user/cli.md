@@ -66,8 +66,10 @@ sigmacatch --evtx <EVTX_PATH> [OPTIONS]
 ```
 
 It supports the common flags (`-a`, `-c`, `-o`, `-v`, `-n`, `--author`,
-`--branch`); `-r/--max-runs` is accepted but ignored (self-terminating), and
-`-n/--dry-run` keeps its read-only semantics.
+`--branch`). `-r/--max-runs N` is not ignored: the pass generates on the same
+30-second cycle and stops after N of them, so a small limit truncates a large
+directory before every file is drained. `-n/--dry-run` keeps its read-only
+semantics.
 
 The sigma repository and the regression output come from the config
 (`git.sigma_repo_path`, relative paths resolved against the config file's

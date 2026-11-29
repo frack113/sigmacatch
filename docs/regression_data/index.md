@@ -49,7 +49,7 @@ rule_id UUID.
 
 | File | Content | Condition |
 |---|---|---|
-| `info.yml` | Test metadata (always written) | — |
+| `info.yml` | Test metadata and test cases (always written) | — |
 | `<rule_id>.evtx` | Valid binary EVTX (Windows) | Windows collectors |
 | `<rule_id>.log` | Original lines (Linux auditd/syslog/Sysmon tail) | Linux line collectors |
 | `<rule_id>.json` | JSON/NDJSON event (Linux eBPF), or auxiliary raw event | eBPF collector, or `regression.add_json_output: true` (EVTX/log only) |
@@ -58,9 +58,10 @@ The `<rule_id>` is always the **UUID** in `rules[0].id` of the `info.yml` file �
 never the directory name. It is also what the entry uses to name its rule: the
 link runs from the entry to the rule, not the other way round.
 
-The data file + `info.yml` are the mandatory output. Some rules (e.g. cisco)
-use `.raw` instead when the EVTX format is not applicable; for EVTX/log
-data, a `.json` export is an optional extra (see
+The data file + `info.yml` are the mandatory output. sigmacatch generates three
+formats — `.evtx`, `.log`, `.json`; the `.raw` files some committed SigmaHQ
+rules (e.g. cisco) carry are read and validated but never generated. For
+EVTX/log data, a `.json` export is an optional extra (see
 [Data files](data-files.md)).
 
 ## No annotation on the source rule

@@ -39,19 +39,22 @@ ed25519 key with `chmod 600`, or leave it empty to use the SSH agent.
 
 **Cause:** the initial clone.
 
-**Check:** the clone logs its phase timings (`connect`, `Fetch done`,
-`Checkout done`, `Clone finished`) — a slow run is diagnosable from the log.
+**Check:** the clone logs `Cloning via SSH into <path>`, then `Fetch done in …`,
+`Checkout done in …` and `Clone finished in …` — a slow run is diagnosable from
+the log.
 The default clone is shallow (`depth=1`) and sparse; only set
 `git.shallow_clone: false` / `git.sparse_checkout: false` if you need the
 full history / worktree.
 
 ## Pull failure
 
-**Symptom:** a clear error naming the repo path and the exact cause. The
-repo is left **as-is** — no delete, no re-clone.
+**Symptom:** a warning pointing at the `ssh` binary and at the agent (or
+`git.ssh_key_path`) key, followed by the transport error passed through
+unchanged — it names the cause, not the repo path. The repo is left **as-is**:
+no delete, no re-clone.
 
-**Fix:** resolve the network/credential cause and re-run. The message
-suggests offline mode when it applies.
+**Fix:** resolve the network/credential cause and re-run. If the machine has no
+network at all, set `git.offline: true` — the message itself does not suggest it.
 
 ## A rule is never captured
 

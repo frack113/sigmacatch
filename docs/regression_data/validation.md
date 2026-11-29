@@ -80,4 +80,5 @@ they cannot fall out of the skip set unnoticed.
 - The parent directory name is **never** validated against the rule_id
 - A generated data file is named `<rule_id>.<ext>`; a committed entry may name
   its sample anything it likes, as long as `test_cases[].path` points at it
-- Hidden files (starting with `.`) are ignored
+- Nothing is filtered by file name: a file nobody references is simply never
+  opened, and `--lint` normalizes every `.json` inside an entry directory

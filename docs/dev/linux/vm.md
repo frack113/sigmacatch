@@ -28,18 +28,17 @@ The helper scripts for this lab are local to the test environment, **not** in
 this repository; a fresh clone does not have them. The underlying steps are:
 
 ```sh
-# start the VM if needed, then read the real IP from libvirt
-virsh -c qemu:///system list --all
-virsh -c qemu:///system net-dhcp-leases default
-virsh -c qemu:///system domiflist almalinux10   # match its MAC to the lease
+# start the VM if needed; QEMU forwards the guest's SSH to the host
+scripts/qemu-vm.sh start almalinux10     # the launcher lives outside this repo
+scripts/qemu-vm.sh status almalinux10
+ssh -p 2222 frack113@127.0.0.1
 ```
 
-The libvirt domain name and the DHCP hostname differ, and `virsh` without
-`-c qemu:///system` lists nothing (the user session URI is `qemu:///session`).
-`virsh domstate` is localised — check `virsh list --name` instead. Over SSH,
-`sudo` asks for the password: supply it interactively or through your own
-secret manager, and never store it in the repository. An exported `SSHPASS`
-is empty in the remote shell.
+The VM runs as a plain QEMU process: no libvirt, no `virsh`, no bridge and no
+DHCP — `-netdev user` forwards `127.0.0.1:2222` to the guest's port 22, and
+nothing resolves the hostname `almalinux10`. Over SSH, `sudo` asks for the
+password: supply it interactively or through your own secret manager, and never
+store it in the repository. An exported `SSHPASS` is empty in the remote shell.
 
 ## Clean-room reset
 

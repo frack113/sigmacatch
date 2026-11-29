@@ -22,7 +22,7 @@ the detector for the field predicates (`match_count: 1`).
 
 | EID | Sysmon event | Sigma category | sigmacatch source | State | Missing vs Sysmon |
 |---|---|---|---|---|---|
-| 1 | ProcessCreate | `process_creation` | driver `PsSetCreateProcessNotifyRoutineEx` | ✅ | `ProcessGuid`, `ParentProcessGuid`, version/company fields, `LogonGuid`/`LogonId`, `TerminalSessionId`; `Hashes` is SHA1+SHA256+MD5 of the image |
+| 1 | ProcessCreate | `process_creation` | driver `PsSetCreateProcessNotifyRoutineEx` | ✅ | `ProcessGuid`, `ParentProcessGuid`, version/company fields, `LogonGuid`/`LogonId`, `TerminalSessionId`; `Hashes` is SHA1+SHA256+MD5+IMPHASH of the image |
 | 2 | FileCreateTime | `file_change` | driver `IRP_MJ_SET_INFORMATION`/`FileBasicInformation` | ✅ | `ProcessGuid` |
 | 3 | NetworkConnect | `network_connection` | ETW `Kernel-Network` 12 / 42 | ✅ | `ProcessGuid`; `DestinationHostname` is filled from the session's own DNS answers |
 | 4 | SysmonServiceStateChanged | `sysmon_status` | — | ❌ | nothing to report: it describes Sysmon itself |
@@ -79,10 +79,10 @@ match on a sigmacatch host:
   per-process GUID. Pivoting on `ProcessGuid` is impossible; `ProcessId` +
   `Image` + `UtcTime` is the equivalent. No rule of the 3807 in SigmaHQ reads
   the field, so nothing in the corpus depends on it.
-- **`Hashes`** — present on 1, 6, 7, 15 and 29 (SHA1/SHA256/MD5/IMPHASH computed
-  in user mode from the file on disk, first 16 MiB); absent on 23, which would
-  need the deleted file's content. On 6/7 it is computed once per image path
-  and cached.
+- **`Hashes`** — present on 1, 6, 7 and on 23/26 when the file is still
+  readable (SHA1/SHA256/MD5/IMPHASH computed in user mode from the file on
+  disk, first 16 MiB). EID 15 (`Hash`) and 29 (`Hashes`) are narrower: one SHA1
+  pass, no PE parse. On 6/7 it is computed once per image path and cached.
 - **Authenticode** — `Signed` and `SignatureStatus` on 6/7 come from
   `WinVerifyTrust`, with a second pass through the security catalogs (most
   Windows binaries are catalog-signed, and reporting them as unsigned would be
@@ -91,8 +91,9 @@ match on a sigmacatch host:
   embedded-signed images and absent for catalog-signed ones.
 - **`User` / `LogonId` / `IntegrityLevel`** — `User` is present on 1, 3, 5, 7
   and 500; `LogonId`/`LogonGuid` and `IntegrityLevel` outside EID 1 are absent.
-- **`Hashes` on EID 23** — the file is already delete-pending when the
-  disposition is reported, so it cannot be read; Sysmon hashes from its driver.
+- **`Hashes` on EID 23/26** — best effort: the disposition is reported in the
+  pre-operation, so the content is usually still readable and the file is hashed;
+  an unreadable file leaves the field out.
 - **Version fields** (`FileVersion`, `Description`, `Product`, `Company`,
   `OriginalFileName`) come from the PE version resource and are present on
   EID 7.
@@ -120,8 +121,8 @@ of that list, including the categories Sysmon itself does **not** produce:
 | TCP / UDP connection | ✅ | EID 3 |
 | DNS query | ✅ | EID 22 |
 | URL, file downloaded | ❌ | ❌ — browser/proxy telemetry, out of scope |
-| MD5, SHA | ✅ | EID 1 / 15 / 29 (`Hashes`, first 16 MiB) |
-| IMPHASH | ✅ | ❌ — needs PE import-table parsing |
+| MD5, SHA | ✅ | EID 1 / 6 / 7 (and 23 / 26 when readable) — `Hashes`, first 16 MiB. EID 15 (`Hash`) and 29 (`Hashes`) carry `SHA1=` only |
+| IMPHASH | ✅ | ✅ — `pe_format::imphash` (FireEye/pefile algorithm) parsed in user mode, appended to the same `Hashes` string |
 | JA3 / JA3s | ❌ | ❌ — TLS interception, out of scope |
 | Scheduled task create/modify/delete | ❌ | ✅ via the Event Log channels (Security 4698/4699/4702, TaskScheduler 106/140-142) |
 | Service create/modify/delete | ❌ | ✅ via the Event Log channels (System 7045/7046/7040) |

@@ -16,7 +16,8 @@ Three ids the kernel sensor reports:
   `FltParseFileNameInformation` leaves `FLT_FILE_NAME_INFORMATION.stream`
   **empty** for a normalized name, so the driver scans the path for a `:` after
   the last separator instead. `TargetFilename` keeps the stream
-  (`…\file.txt:hidden`); `Hash` stays absent (the driver does not read it).
+  (`…\file.txt:hidden`); `Hash` is computed in user mode from the stream
+  content (`SHA1=…`, first 16 MiB) — the kernel never reads file data.
 - **EID 8** — `PsSetCreateThreadNotifyRoutine`: the routine runs in the creator's
   context, so `current pid != new thread's pid` is a thread injected into
   another process. Two filters keep the noise out: the first thread of a new
@@ -72,8 +73,10 @@ EID 510 for the destination, where a per-chunk report would have produced fifty.
 
 ## Images: hashes and Authenticode
 
-`Hashes` on 1/6/7/15/29 is `SHA1=…,SHA256=…,MD5=…,IMPHASH=…`, computed in user
-mode: the kernel never reads file content. The IMPHASH follows FireEye's
+`Hashes` on 1/6/7 — and on 23/26 when the file is still readable — is
+`SHA1=…,SHA256=…,MD5=…,IMPHASH=…`, computed in user mode: the kernel never
+reads file content. The two single-read ids are narrower: EID 15 carries
+`Hash=SHA1=…` and EID 29 `Hashes=SHA1=…`, one SHA1 pass and no PE parse. The IMPHASH follows FireEye's
 `pefile` algorithm (lowercased DLL name without `.dll`/`.ocx`/`.sys`, then each
 imported function, joined and MD5'd) — `sigmacatch-input-etw-common`'s
 `pe_format.rs` implements it as a

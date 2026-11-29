@@ -42,18 +42,21 @@ pure-Rust ed25519 (`ssh-key`); the `gpgsig` header reproduces
   only `rules/`, `rules-emerging-threats/`, `regression_data/` — the rest of
   the Sigma repo (docs/tools/tests, ~500 MB+) is never written to disk.
 - **Retries with exponential backoff**: clone, fetch and pull retry on
-  transient failures (5s → 10s → 20s → 40s → 60s max), bounded by
-  `git.max_retries` and the `clone_timeout_secs` / `fetch_timeout_secs`
-  fields.
+  transient failures. The delay starts at 5 s but is doubled *before* the
+  sleep, so the real waits are 10 s → 20 s → 40 s → 60 s (capped at 60 s); the
+  log line prints the pre-doubling value. Only `git.max_retries` bounds the
+  loop — `clone_timeout_secs` / `fetch_timeout_secs` are accepted and
+  range-checked but never applied (the transport runs with
+  `CancelToken::never()`).
 - **Pack after local commits**: loose objects written by local commits are
   consolidated into a V2 pack (zlib, no delta, rayon). Remote fetches need
   none — grit-lib installs the received packs directly.
-- **Diagnosable timings**: clone logs phase timings (`connect`,
-  `Fetch done`, `Checkout done`, `Clone finished`), so a slow first run is
-  diagnosable from the log.
-- **Non-destructive pull failure**: a failed pull returns a clear error
-  (repo path, exact cause, offline mode suggested) and leaves the repo
-  **as-is** — no delete, no re-clone.
+- **Diagnosable timings**: the clone logs `Cloning via SSH into <path>`, then
+  `Fetch done in …`, `Checkout done in …` and `Clone finished in …`, so a slow
+  first run is diagnosable from the log.
+- **Non-destructive pull failure**: a failed pull logs a warning (check the
+  `ssh` binary and the agent or `git.ssh_key_path`) and returns the transport
+  error unchanged; the repository is left **as-is** — no delete, no re-clone.
 - A repo is accepted as complete as soon as HEAD resolves to a readable
   commit; an unreadable repo is deleted and re-cloned (online only —
   offline uses the repo as-is without any check).
