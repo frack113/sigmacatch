@@ -11,7 +11,7 @@
 //! a global tracing subscriber and the pipeline resolves `config.yaml`, `logs/`
 //! and the stop-file against the process cwd (`set_current_dir`).
 
-#![cfg(feature = "builtin")]
+#![cfg(all(target_os = "linux", feature = "builtin"))]
 
 mod common;
 use common::{SSHD_LINE, SSHD_RULE, find_file};
@@ -64,10 +64,10 @@ impl CollectorKind for QuickKind {
     ) -> Option<Vec<String>> {
         None
     }
-    fn build(&self, _channels: &[String]) -> Box<dyn EventProducer> {
-        Box::new(QuickProducer {
+    fn build(&self, _channels: &[String]) -> anyhow::Result<Box<dyn EventProducer>> {
+        Ok(Box::new(QuickProducer {
             event: self.event.clone(),
-        })
+        }))
     }
     fn regression_format(&self) -> DataFormat {
         DataFormat::Log

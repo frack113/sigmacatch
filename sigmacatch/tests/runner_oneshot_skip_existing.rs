@@ -10,7 +10,7 @@
 //! a global tracing subscriber and the pipeline resolves `config.yaml` and
 //! `logs/` against the process cwd (`set_current_dir`).
 
-#![cfg(feature = "builtin")]
+#![cfg(all(target_os = "linux", feature = "builtin"))]
 
 mod common;
 use common::SSHD_RULE;
@@ -46,10 +46,10 @@ impl CollectorKind for OneShotKind {
     ) -> Option<Vec<String>> {
         None
     }
-    fn build(&self, _channels: &[String]) -> Box<dyn EventProducer> {
-        Box::new(OneShotProducer {
+    fn build(&self, _channels: &[String]) -> anyhow::Result<Box<dyn EventProducer>> {
+        Ok(Box::new(OneShotProducer {
             event: self.event.clone(),
-        })
+        }))
     }
     fn regression_format(&self) -> DataFormat {
         DataFormat::Log

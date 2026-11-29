@@ -11,7 +11,7 @@
 //! a global tracing subscriber and the pipeline resolves `config.yaml` and
 //! `logs/` against the process cwd (`set_current_dir`).
 
-#![cfg(feature = "builtin")]
+#![cfg(all(target_os = "linux", feature = "builtin"))]
 
 mod common;
 use common::{SSHD_LINE, SSHD_RULE, find_file};
@@ -67,11 +67,11 @@ impl CollectorKind for ResolvingKind {
         // build() as the collection target.
         Some(vec!["sshd".to_string()])
     }
-    fn build(&self, channels: &[String]) -> Box<dyn EventProducer> {
+    fn build(&self, channels: &[String]) -> anyhow::Result<Box<dyn EventProducer>> {
         *self.received.lock().expect("channels mutex") = Some(channels.to_vec());
-        Box::new(ResolvingProducer {
+        Ok(Box::new(ResolvingProducer {
             event: self.event.clone(),
-        })
+        }))
     }
     fn regression_format(&self) -> DataFormat {
         DataFormat::Log

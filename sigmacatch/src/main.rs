@@ -5,7 +5,7 @@
 //! - `--evtx <PATH>` → one-shot EVTX collector (feature `evtx`);
 //! - otherwise the Winevt live collector (feature `winevt`, Windows);
 //! - otherwise the Linux collectors (features `auditd`, `builtin`, `sysmon`,
-//!   `ebpf`);
+//!   `ebpf`), optionally narrowed by `--inputs`;
 //! - otherwise the macOS Endpoint Security collector (feature `macos`).
 //!
 //! Cargo features select which inputs are compiled in; requesting an unbuilt
@@ -32,9 +32,12 @@ async fn main() -> Result<()> {
     let cli = parse_args();
     let factory = regression_sink_factory();
     if cli.evtx_path.is_some() {
+        if cli.inputs.is_some() {
+            anyhow::bail!("--inputs cannot be combined with --evtx");
+        }
         return run_evtx(cli.evtx_path, factory).await;
     }
-    dispatch_collector(factory).await
+    dispatch_collector(cli, factory).await
 }
 
 #[allow(unused_variables)]
@@ -60,7 +63,14 @@ async fn run_evtx(
 /// which makes the trailing bail unreachable. The `#[allow]` covers both
 /// build-dependent unused bindings.
 #[allow(unreachable_code, unused_variables)]
-async fn dispatch_collector(factory: &dyn sigmacatch::RegressionSinkFactory) -> Result<()> {
+async fn dispatch_collector(
+    cli: sigmacatch::config::CliArgs,
+    factory: &dyn sigmacatch::RegressionSinkFactory,
+) -> Result<()> {
+    #[cfg(not(target_os = "linux"))]
+    if cli.inputs.is_some() {
+        anyhow::bail!("--inputs is only supported by the Linux collectors");
+    }
     #[cfg(all(target_os = "windows", feature = "winevt"))]
     {
         return sigmacatch::orchestrators::windows::run(factory).await;
@@ -79,7 +89,7 @@ async fn dispatch_collector(factory: &dyn sigmacatch::RegressionSinkFactory) -> 
         )
     ))]
     {
-        return sigmacatch::orchestrators::linux::run(factory).await;
+        return sigmacatch::orchestrators::linux::run(factory, cli).await;
     }
     anyhow::bail!(
         "no usable input compiled into this build — rebuild with one of:\n  \

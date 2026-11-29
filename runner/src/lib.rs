@@ -42,7 +42,11 @@ pub trait CollectorKind {
     ) -> Option<Vec<String>>;
 
     /// Build the collector for the resolved channels.
-    fn build(&self, channels: &[String]) -> Box<dyn EventProducer>;
+    ///
+    /// Returns an error when the collector cannot be started (for example,
+    /// the eBPF probe object fails to load); the runner then aborts before
+    /// entering the collection loop.
+    fn build(&self, channels: &[String]) -> Result<Box<dyn EventProducer>>;
 
     /// Regression data format written for this collector's events:
     /// [`DataFormat::Evtx`] (Windows Winevt) or [`DataFormat::Log`]
@@ -383,7 +387,7 @@ pub async fn run_with_cli<C: CollectorKind>(
     // fills 10 000 events.
     let (tx, mut rx) = mpsc::channel::<Event>(10_000);
     let collector_stop = shutdown_rx.clone();
-    let collector = kind.build(&cycle_channels);
+    let collector = kind.build(&cycle_channels)?;
     // In live mode keep a clone of the sender so the channel stays open after
     // the collector finishes (the final-flush drain closes it later).  In
     // one-shot mode the sender moves into the collector — when its run()
@@ -932,8 +936,8 @@ level: medium
         ) -> Option<Vec<String>> {
             Some(Vec::new())
         }
-        fn build(&self, _channels: &[String]) -> Box<dyn EventProducer> {
-            Box::new(DummyProducer)
+        fn build(&self, _channels: &[String]) -> Result<Box<dyn EventProducer>> {
+            Ok(Box::new(DummyProducer))
         }
     }
 

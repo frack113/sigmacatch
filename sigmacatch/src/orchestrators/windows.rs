@@ -60,10 +60,10 @@ impl CollectorKind for WindowsCollector {
         Some(resolver.resolve_channels(custom_map))
     }
 
-    fn build(&self, channels: &[String]) -> Box<dyn EventProducer> {
-        Box::new(MultiCollector {
+    fn build(&self, channels: &[String]) -> Result<Box<dyn EventProducer>> {
+        Ok(Box::new(MultiCollector {
             channels: channels.to_vec(),
-        })
+        }))
     }
 }
 

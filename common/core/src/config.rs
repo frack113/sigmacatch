@@ -761,6 +761,9 @@ pub struct CliArgs {
     /// `--hir-cache <PATH>`: persistent HIR cache file to warm-start the
     /// detection engine on the next run (skips rule recompilation).
     pub hir_cache: Option<PathBuf>,
+    /// `--inputs <LIST>`: Linux sources to run, comma-separated. `None` means
+    /// every compiled and available source (the historical behaviour).
+    pub inputs: Option<Vec<String>>,
 }
 
 const HELP: &str = "\
@@ -785,6 +788,8 @@ OPTIONS:
     --branch <NAME>           Working branch name (empty = sigmacatch/<today's date>)
     --hir-cache <PATH>        Persistent HIR cache file (warm-start: skip rule
                               recompilation on next run; None = compile every run)
+    --inputs <LIST>           Linux sources to run, comma-separated
+                              (auditd, syslog, sysmon, ebpf; default: all available)
 ";
 
 /// Parse CLI arguments from environment.
@@ -811,6 +816,7 @@ fn parse_args_from(args: &[String]) -> CliArgs {
     let mut evtx_path: Option<PathBuf> = None;
     let mut branch = None;
     let mut hir_cache: Option<PathBuf> = None;
+    let mut inputs: Option<Vec<String>> = None;
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
@@ -876,6 +882,22 @@ fn parse_args_from(args: &[String]) -> CliArgs {
                     }
                 }
             }
+            "--inputs" => {
+                i += 1;
+                match args.get(i) {
+                    Some(v) if !v.starts_with('-') => match parse_input_list(v) {
+                        Ok(list) => inputs = Some(list),
+                        Err(message) => {
+                            eprintln!("Error: {message}");
+                            std::process::exit(1);
+                        }
+                    },
+                    _ => {
+                        eprintln!("Error: --inputs requires a value");
+                        std::process::exit(1);
+                    }
+                }
+            }
             unknown => {
                 eprintln!("Error: unknown flag `{}`", unknown);
                 std::process::exit(1);
@@ -894,7 +916,27 @@ fn parse_args_from(args: &[String]) -> CliArgs {
         evtx_path,
         branch,
         hir_cache,
+        inputs,
     }
+}
+
+/// Split a `--inputs` value into source names, dropping duplicates and
+/// rejecting empty entries.
+fn parse_input_list(value: &str) -> std::result::Result<Vec<String>, String> {
+    let mut inputs = Vec::new();
+    for raw in value.split(',') {
+        let name = raw.trim();
+        if name.is_empty() {
+            return Err("--inputs contains an empty source name".to_string());
+        }
+        if !inputs.iter().any(|existing| existing == name) {
+            inputs.push(name.to_string());
+        }
+    }
+    if inputs.is_empty() {
+        return Err("--inputs requires at least one source".to_string());
+    }
+    Ok(inputs)
 }
 
 #[cfg(test)]
@@ -944,6 +986,31 @@ mod cli_tests {
         assert!(parsed.dry_run);
         let parsed = parse_args_from(&args(&["-n"]));
         assert!(parsed.dry_run);
+    }
+
+    #[test]
+    fn test_parse_inputs_splits_and_dedupes() {
+        let parsed = parse_args_from(&args(&["--inputs", "auditd, syslog,auditd"]));
+        assert_eq!(
+            parsed.inputs,
+            Some(vec!["auditd".to_string(), "syslog".to_string()])
+        );
+    }
+
+    #[test]
+    fn test_parse_inputs_absent_by_default() {
+        let parsed = parse_args_from(&args(&[]));
+        assert_eq!(parsed.inputs, None);
+    }
+
+    #[test]
+    fn test_parse_input_list_rejects_empty_names() {
+        assert!(parse_input_list("auditd,").is_err());
+        assert!(parse_input_list("").is_err());
+        assert_eq!(
+            parse_input_list("auditd,syslog"),
+            Ok(vec!["auditd".to_string(), "syslog".to_string()])
+        );
     }
 
     #[test]
