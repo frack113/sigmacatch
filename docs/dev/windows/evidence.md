@@ -157,7 +157,7 @@ one cycle against the SigmaHQ clone: its EID 7 events matched real
 regression set was written and validated:
 
 ```yaml
-regression_tests_info:
+test_cases:
     - name: Positive Detection Test
       type: evtx
       provider: sigmacatch

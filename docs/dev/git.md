@@ -81,9 +81,9 @@ failed push do not pollute the skip set at startup.
 ## Commits and push
 
 - **One commit per captured rule**: `🧪 test: add regression data for rule
-  {rule_id}` — the data files plus the rule YAML annotated with its
-  `regression_tests_path` (see
-  [the data layout](../regression_data/index.md#source-rule-annotation)).
+  {rule_id}` — the data file(s) plus `info.yml`, which names the rule by
+  `rules[].id`. The rule file itself is left untouched (see
+  [the data layout](../regression_data/index.md#no-annotation-on-the-source-rule)).
 - **Push is opt-in** (`git.contrib: true` or `--contrib`): without it,
   commits stay local. `offline: true` neutralizes `contrib` (forced to
   `false`) — no push is ever attempted offline.

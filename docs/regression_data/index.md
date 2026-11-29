@@ -54,22 +54,24 @@ rule_id UUID.
 | `<rule_id>.log` | Original lines (Linux auditd/syslog/Sysmon tail) | Linux line collectors |
 | `<rule_id>.json` | JSON/NDJSON event (Linux eBPF), or auxiliary raw event | eBPF collector, or `regression.add_json_output: true` (EVTX/log only) |
 
-The `<rule_id>` is always the **UUID** in `rule_metadata[0].id` of the
-`info.yml` file — never the directory name.
+The `<rule_id>` is always the **UUID** in `rules[0].id` of the `info.yml` file —
+never the directory name. It is also what the entry uses to name its rule: the
+link runs from the entry to the rule, not the other way round.
 
 The data file + `info.yml` are the mandatory output. Some rules (e.g. cisco)
 use `.raw` instead when the EVTX format is not applicable; for EVTX/log
 data, a `.json` export is an optional extra (see
 [Data files](data-files.md)).
 
-## Source rule annotation
+## No annotation on the source rule
 
-The source Sigma rule YAML is also annotated with:
+The rule file is left byte-for-byte untouched. Up to
+[SigmaHQ/sigma#6471](https://github.com/SigmaHQ/sigma/pull/6471) sigmacatch
+appended a `regression_tests_path:` line to the matched rule; that key is gone
+from the format, so the rule no longer knows (or has to know) where it is
+tested. The `info.yml` names the rule by `rules[].id` instead, and
+`regressiondata-check` builds the id → rule index from the loaded rule set.
 
-```yaml
-regression_tests_path: regression_data/rules/<rule_rel_path>/info.yml
-```
-
-The path mirrors the rule's own location in the SigmaHQ rule trees — the
-annotation is how a reader (and `regressiondata-check`) links a rule to its
-regression set.
+A rule file that still carries the key is read fine — the parser treats it as
+an ordinary unknown attribute, and the local validator ignores it — but the
+commit set of a generated set is now the data file plus `info.yml` only.

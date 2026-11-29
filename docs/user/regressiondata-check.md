@@ -46,23 +46,28 @@ logtype is skipped.
 2. Builds the `DetectionEngine` once in **lenient** mode (`new_lenient`): rules that fail
    to compile are skipped with a warning, never a failure
 3. Loads regression entries from `<DIR>/regression_data`
-4. Bidirectional `regression_tests_path` validation between rules and entries:
-   every entry's rule must declare a matching `regression_tests_path`, and every declared
-   path must point to an existing entry (missing / mismatched paths are counted)
+4. Id-reference validation, the two directions `rules` / `info.yml` replaced
+   `regression_tests_path` with (SigmaHQ/sigma#6471):
+   - every `rules[].id` in an `info.yml` must resolve to a loaded rule (`Missing rules`)
+   - every rule with status `test` or `stable` must be named by some `info.yml`
+     (`Untested rules`)
 5. Non-blocking warnings: rule ids that are not UUID v4 (upstream SigmaHQ ships some;
    warned, never failed) and rules that failed to compile (lenient mode)
-6. For each `info.yml` entry:
-   - Validates the `info.yml`: non-empty `rule_metadata` (always a failure), SigmaHQ
-     4-space indentation, non-empty `regression_tests_info` (empty → failure, or ignored
-     with `--ignore`)
-   - Validates the auxiliary `.json` if present: valid **JSON or NDJSON** (one object per
-     line), exactly one trailing newline
-   - Loads the raw data according to the `logtype` (`.evtx`, `.log`, JSON/NDJSON), parses events
-   - Evaluates events against the rule
-   - Validates: the rule MUST match (positive detection test)
-   - When a `.json` auxiliary is present, validates the declared `match_count` against the
-     real hit count (match count mismatch is a failure)
-7. Reports pass/fail per rule + summary (exit 1 on any detection or path failure)
+6. For each `info.yml` entry, for every test case in it, against every rule it names:
+   - Validates the `info.yml`: non-empty `rules` (always a failure), SigmaHQ
+     4-space indentation (a pre-6471 key name is named in the message), non-empty
+     `test_cases` (empty → failure, or ignored with `--ignore`)
+   - Validates the auxiliary `<rule_id>.json` if present: valid **JSON or NDJSON**
+     (one object per line), exactly one trailing newline
+   - Resolves `test_cases[].path` from the entry directory upwards, and rejects a
+     missing or empty sample before replaying anything
+   - Loads the raw data according to the `logtype` (`.evtx`, `.log`, JSON/NDJSON),
+     parses events
+   - Evaluates events and counts the hits for each named rule
+   - Validates: `match_count` must be exact — fewer hits *or* more hits fail. An
+     omitted `match_count` means "at least one hit"
+7. Reports pass/fail per (test case, rule) pair + summary (exit 1 on any detection,
+   reference or coverage failure)
 
 ## Output
 
@@ -73,7 +78,7 @@ logtype is skipped.
 [FAIL] EMPTY — no events produced from raw data
 [PASS] 1 alert(s), rule matched
 ...
-[FAIL] RULE NOT MATCHED — expected '460479f3-80b7-42da-9c43-2cc1d54dbccd' (0 alert(s), matched: )
+[FAIL] test[0] Positive Detection Test: RULE NOT MATCHED — expected '460479f3-80b7-42da-9c43-2cc1d54dbccd', 0 alert(s) produced
 
 ============================================================
   VALIDATION SUMMARY
@@ -85,11 +90,11 @@ logtype is skipped.
 ============================================================
 ```
 
-The summary also reports, when non-zero: `Missing paths`, `Mismatched`,
+The summary also reports, when non-zero: `Missing rules`, `Untested rules`,
 `Ignored`, `Skipped`, `Dropped lines` and `Warnings`, followed by the
-`Failed rules` list (`FAIL <rule_name> — <error>`) when any entry failed. A
-failing summary exits 1 (detection failures **or** missing/mismatched
-paths).
+`Failed rules` list (`FAIL <rule_name> — <error>`) when anything failed. A
+failing summary exits 1 (detection failures, dangling rule references or
+uncovered `test`/`stable` rules).
 
 **Example:**
 
@@ -111,18 +116,18 @@ regressiondata-check --lint --path .
   "passed": 200,
   "skipped": 0,
   "ignored": 0,
-  "missing_path": 0,
-  "mismatched_path": 0,
+  "missing_rule": 0,
+  "untested_rule": 0,
   "failed_count": 2,
   "pass_rate": 99.0,
   "failed": [
     {
       "rule_name": "registry_event_add_local_hidden_user",
-      "error": "RULE NOT MATCHED — expected '460479f3-...' (0 alert(s), matched: )"
+      "error": "test[0] Positive Detection Test: RULE NOT MATCHED — expected '460479f3-...', 0 alert(s) produced"
     },
     {
       "rule_name": "cisco_cli_dot1x_disabled",
-      "error": "EMPTY — no events produced from raw data"
+      "error": "test[0] Positive Detection Test: EMPTY — no events produced from regression_data/..."
     }
   ],
   "warning_count": 1,

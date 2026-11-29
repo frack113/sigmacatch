@@ -6,27 +6,39 @@ enforces when it replays every stored event through the detection engine.
 
 ## rule_id consistency
 
-The same UUID must appear in `rule_metadata[0].id` of `info.yml` and in the
-name of every present data file. If these values diverge, the set is
-inconsistent.
+The same UUID must appear in `rules[0].id` of `info.yml` and in the name of every
+data file sigmacatch generates for it. The link itself runs the other way: an
+entry names the rule(s) it tests by `id`, and the rule declares nothing. A
+`rules[].id` no loaded rule answers to is a hard failure — the test cannot be
+attributed, so nothing about it can be trusted.
 
 ## Completeness
 
 A set is **complete** if:
 
-- `info.yml` exists
-- the data file referenced by `regression_tests_info[0].path` exists and is valid (EVTX magic / non-empty text, size ≤ 64 MiB)
+- `info.yml` exists and declares at least one `rules` entry and one `test_cases` entry
+- every `test_cases[].path` resolves to an existing, non-empty file (EVTX magic / non-empty text, size ≤ 64 MiB)
+- every `pipelines`/`filters` file referenced by a test case (or by the root-level
+  `pipelines`) resolves, looked up from the entry directory and then from each
+  of its ancestors — the upstream runner's `get_absolute_path` walk
 
-For an EVTX/log data set, an auxiliary `.json` is not part of the validity
-check. For eBPF, the `.json` named by `path` is the data file and must be
-valid.
+The file name itself is arbitrary: only `path` matters. For an EVTX/log data
+set, an auxiliary `.json` is not part of the validity check. For eBPF, the
+`.json` named by `path` is the data file and must be valid.
+
+## Coverage
+
+A rule whose status is `test` or `stable` must be named by some `info.yml`.
+This is the requirement upstream CI enforces, and `regressiondata-check`
+reports a violation as a failure. `experimental`, `deprecated` and
+`unsupported` rules are not required to be covered.
 
 ## `type` must describe the data file
 
-`regression_tests_info[0].type` qualifies the file named by
-`regression_tests_info[0].path` — nothing else. Accepted values are `evtx`,
-`log`, `json`, `ndjson` and `raw`. `json` means one JSON document; `ndjson`
-means one compact JSON object per line.
+`test_cases[].type` qualifies the file named by `test_cases[].path` — nothing
+else. Accepted values are `evtx`, `log`, `json`, `ndjson`, `jsonl` and `raw`.
+`json` means one JSON document; `ndjson`/`jsonl` mean one compact JSON object
+per line.
 
 For EVTX/log data, enabling `regression.add_json_output` never changes
 `type`. `type: ndjson` over an `.evtx` path is not a valid combination and is
@@ -55,9 +67,10 @@ is reported as a warning.
 For an `info.yml` to be valid:
 
 1. The file must be UTF-8 (BOM allowed)
-2. The `rule_metadata` field must be a non-empty sequence
-3. `rule_metadata[0].id` must be a parseable UUID; a hard error is raised only on unparsable values. Non-v4 or non-lowercase-canonical (`8-4-4-4-12`) ids are accepted with a warning — upstream SigmaHQ ships such ids and their regression entries must not be dropped
+2. The `rules` field must be a non-empty sequence
+3. `rules[].id` must be a parseable UUID; a hard error is raised only on unparsable values. Non-v4 or non-lowercase-canonical (`8-4-4-4-12`) ids are accepted with a warning — upstream SigmaHQ ships such ids and their regression entries must not be dropped
 4. The root `id` in the YAML (instance ID) is ignored for rule_id validation
+5. Pre-6471 key names (`rule_metadata`, `regression_tests_info`, a per-rule `title`) still parse but are reported as legacy: the canonical document is written with `rules` / `test_cases` only
 
 Unparsable `info.yml` files are skipped with a warning (never silently) so
 they cannot fall out of the skip set unnoticed.
@@ -65,5 +78,6 @@ they cannot fall out of the skip set unnoticed.
 ## Naming validation
 
 - The parent directory name is **never** validated against the rule_id
-- Data files must be named exactly `<rule_id>.<ext>`
+- A generated data file is named `<rule_id>.<ext>`; a committed entry may name
+  its sample anything it likes, as long as `test_cases[].path` points at it
 - Hidden files (starting with `.`) are ignored

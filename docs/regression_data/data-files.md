@@ -24,8 +24,9 @@ binary, auditd alerts still produce `.log`.
 | `<rule_id>.log` | Text | UUID v4 | Complete event (multi-record auditd lines, syslog lines, or Sysmon-for-Linux XML) |
 | `<rule_id>.json` | JSON/NDJSON | UUID v4 | Linux eBPF primary data (single pretty JSON document, or NDJSON for several records), or optional `regression.add_json_output` raw event (nested Winevt JSON or flat Linux JSON) |
 
-The `<rule_id>` in file names is always the UUID from `rule_metadata[0].id`
-of the set's `info.yml` (see [info.yml](info-yml.md)).
+The `<rule_id>` in file names is always the UUID from `rules[0].id` of the set's
+`info.yml` (see [info.yml](info-yml.md)). A committed entry may name its sample
+anything, as long as `test_cases[].path` points at it.
 
 ## What the pipeline writes
 
@@ -78,7 +79,7 @@ Windows. The `.json` event files contain Windows-specific keys (`Image`,
 
 Some network rules use native formats (`.raw` instead of `.json` + `.evtx`)
 when the EVTX format is not applicable. The `provider` field in
-`regression_tests_info` may be absent on read.
+`test_cases` may be absent on read.
 
 ### Linux (auditd / syslog / sysmon / eBPF)
 

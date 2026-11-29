@@ -25,9 +25,9 @@ are excluded from the skip set → regenerated.
 (`info.yml` + data file `.evtx`/`.log`/`.json`; `.json` is optional only for EVTX/log data),
 committed to the fork if
 `contrib` (local commits otherwise). The rule's repo path is mirrored relative to the
-configured `sigma_repo_path` (absolute or relative) — the per-rule commit also carries the
-rule yaml updated with `regression_tests_path: regression_data/<rule_rel_path>/info.yml`.
-The full set format is specified in
+configured `sigma_repo_path` (absolute or relative). The per-rule commit carries only the
+data file and `info.yml`: the rule yaml is never touched, because the entry names the rule
+by `rules[].id` (SigmaHQ/sigma#6471). The full set format is specified in
 [Regression data](../regression_data/index.md).
 
 ## Collector observability
