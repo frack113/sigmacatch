@@ -88,19 +88,34 @@ jobs:
         with:
           toolchain: stable
           targets: x86_64-pc-windows-msvc
-      # One Windows binary: the live winevt collector plus the one-shot evtx
-      # writer. Explicit features keep the macOS/Linux event models out of the
-      # Windows artefact.
+      # Two Windows binaries: the Event Log (Sysmon channel) build and the
+      # native ETW/driver build. Both include the one-shot evtx writer; explicit
+      # features keep the macOS/Linux event models out of the artefacts.
       - name: Build sigmacatch (winevt + evtx) + regressiondata-check
         run: >
           cargo build --release --locked --target x86_64-pc-windows-msvc
           -p sigmacatch --no-default-features --features winevt,evtx --all-targets
+      - name: Rename sysmon flavour
+        shell: pwsh
+        run: |
+          Copy-Item target/x86_64-pc-windows-msvc/release/sigmacatch.exe `
+            target/x86_64-pc-windows-msvc/release/sigmacatch-windows-sysmon.exe -Force
+      - name: Build sigmacatch (winevt + evtx + etw + driver)
+        run: >
+          cargo build --release --locked --target x86_64-pc-windows-msvc
+          -p sigmacatch --no-default-features --features winevt,evtx,etw,driver
+      - name: Rename etw flavour
+        shell: pwsh
+        run: |
+          Copy-Item target/x86_64-pc-windows-msvc/release/sigmacatch.exe `
+            target/x86_64-pc-windows-msvc/release/sigmacatch-windows-etw.exe -Force
       - name: Package Windows distribution zip
         shell: pwsh
         run: |
           $dist = "dist"
           New-Item -ItemType Directory -Force -Path $dist | Out-Null
-          Copy-Item target/x86_64-pc-windows-msvc/release/sigmacatch.exe $dist
+          Copy-Item target/x86_64-pc-windows-msvc/release/sigmacatch-windows-sysmon.exe $dist
+          Copy-Item target/x86_64-pc-windows-msvc/release/sigmacatch-windows-etw.exe $dist
           Copy-Item target/x86_64-pc-windows-msvc/release/regressiondata-check.exe $dist
           Get-FileHash -Algorithm SHA256 -Path "$dist/*" | ForEach-Object {
             "{0}  {1}" -f $_.Hash.ToLower(), (Split-Path $_.Path -Leaf)

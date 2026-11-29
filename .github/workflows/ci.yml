@@ -203,7 +203,7 @@ jobs:
   # winevt + winevt-evtx share one target/ dir: the evtx build is incremental
   # (only walkdir joins the dep tree).
   windows:
-    name: Windows (winevt, winevt+evtx)
+    name: Windows (sysmon, etw+driver)
     needs: lint
     runs-on: windows-latest
     timeout-minutes: 45
@@ -220,11 +220,16 @@ jobs:
         with:
           key: windows-${{ hashFiles('**/Cargo.lock') }}
       - run: cargo clippy --locked --all-targets -- -W warnings
+      - run: >
+          cargo clippy --locked --all-targets
+          --no-default-features --features winevt,evtx,etw,driver -- -W warnings
       - name: Build flavours
         shell: bash
         run: |
-          cargo build --locked --target x86_64-pc-windows-msvc -p sigmacatch --all-targets
-          cargo build --locked --target x86_64-pc-windows-msvc -p sigmacatch --features winevt,evtx
+          cargo build --locked --target x86_64-pc-windows-msvc -p sigmacatch \
+            --no-default-features --features winevt,evtx --all-targets
+          cargo build --locked --target x86_64-pc-windows-msvc -p sigmacatch \
+            --no-default-features --features winevt,evtx,etw,driver
 
   # The macOS binary cannot be linked from Linux (no macOS SDK), so the ES
   # flavour is built natively on both macOS architectures.
