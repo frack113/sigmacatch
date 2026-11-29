@@ -44,22 +44,17 @@ jobs:
           mkdir -p "${{ runner.tool_cache }}/bpf-linker"
           tar --zstd -xf /tmp/bpf-linker.tar.zst -C "${{ runner.tool_cache }}/bpf-linker"
           echo "${{ runner.tool_cache }}/bpf-linker" >> "$GITHUB_PATH"
-      # One binary per input flavour (docs/dev/build.md): the base auditd+builtin
-      # build and the +sysmon / +ebpf variants must stay separate — ebpf needs
-      # nightly + bpf-linker and changes the execution path, it must never be
-      # merged with sysmon in a single artefact.
-      - name: Build sigmacatch (auditd + builtin) + regressiondata-check
+      # One standard Linux binary (auditd + syslog + sysmon + evtx) plus the
+      # eBPF flavour. eBPF needs nightly + bpf-linker and a privileged runtime,
+      # so it stays a separate artefact; `--inputs` selects the sources at
+      # runtime. The standard build is the superset of the former base and
+      # sysmon builds.
+      - name: Build sigmacatch (standard Linux inputs) + regressiondata-check
         run: >
           cargo build --release --locked -p sigmacatch --no-default-features
-          --features auditd,builtin --all-targets
-      - name: Rename base flavour
+          --features auditd,builtin,sysmon,evtx --all-targets
+      - name: Rename standard flavour
         run: cp target/release/sigmacatch target/release/sigmacatch-linux
-      - name: Build sigmacatch (auditd + builtin + sysmon)
-        run: >
-          cargo build --release --locked -p sigmacatch --no-default-features
-          --features auditd,builtin,sysmon
-      - name: Rename sysmon flavour
-        run: cp target/release/sigmacatch target/release/sigmacatch-sysmon
       - name: Build sigmacatch (auditd + builtin + ebpf)
         run: >
           cargo build --release --locked -p sigmacatch --no-default-features
@@ -70,8 +65,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          cp target/release/sigmacatch-linux target/release/sigmacatch-sysmon \
-             target/release/sigmacatch-ebpf target/release/regressiondata-check dist/
+          cp target/release/sigmacatch-linux target/release/sigmacatch-ebpf \
+             target/release/regressiondata-check dist/
           (cd dist && sha256sum *) > SHA256SUMS.linux
           tar -czf sigmacatch-linux-x86_64.tar.gz -C dist .
       - uses: actions/upload-artifact@v7.0.2
@@ -79,7 +74,6 @@ jobs:
           name: sigmacatch-linux-x86_64
           path: |
             sigmacatch-linux-x86_64.tar.gz
-            target/release/regressiondata-check
             SHA256SUMS.linux
 
   build-windows:
@@ -94,29 +88,19 @@ jobs:
         with:
           toolchain: stable
           targets: x86_64-pc-windows-msvc
-      # Two Windows flavours (docs/dev/build.md): winevt (default feature) and the
-      # +evtx one-shot writer — never a merged build.
-      - name: Build sigmacatch (winevt) + regressiondata-check
-        run: cargo build --release --locked --target x86_64-pc-windows-msvc -p sigmacatch --all-targets
-      - name: Rename winevt flavour
-        shell: pwsh
-        run: |
-          Copy-Item target/x86_64-pc-windows-msvc/release/sigmacatch.exe `
-            target/x86_64-pc-windows-msvc/release/sigmacatch-winevt.exe -Force
-      - name: Build sigmacatch (winevt + evtx writer)
-        run: cargo build --release --locked --target x86_64-pc-windows-msvc -p sigmacatch --features evtx
-      - name: Rename evtx flavour
-        shell: pwsh
-        run: |
-          Copy-Item target/x86_64-pc-windows-msvc/release/sigmacatch.exe `
-            target/x86_64-pc-windows-msvc/release/sigmacatch-evtx.exe -Force
+      # One Windows binary: the live winevt collector plus the one-shot evtx
+      # writer. Explicit features keep the macOS/Linux event models out of the
+      # Windows artefact.
+      - name: Build sigmacatch (winevt + evtx) + regressiondata-check
+        run: >
+          cargo build --release --locked --target x86_64-pc-windows-msvc
+          -p sigmacatch --no-default-features --features winevt,evtx --all-targets
       - name: Package Windows distribution zip
         shell: pwsh
         run: |
           $dist = "dist"
           New-Item -ItemType Directory -Force -Path $dist | Out-Null
-          Copy-Item target/x86_64-pc-windows-msvc/release/sigmacatch-winevt.exe $dist
-          Copy-Item target/x86_64-pc-windows-msvc/release/sigmacatch-evtx.exe $dist
+          Copy-Item target/x86_64-pc-windows-msvc/release/sigmacatch.exe $dist
           Copy-Item target/x86_64-pc-windows-msvc/release/regressiondata-check.exe $dist
           Get-FileHash -Algorithm SHA256 -Path "$dist/*" | ForEach-Object {
             "{0}  {1}" -f $_.Hash.ToLower(), (Split-Path $_.Path -Leaf)
@@ -150,10 +134,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@v1
         with:
           toolchain: stable
-      - name: Build sigmacatch (Endpoint Security) + regressiondata-check
+      - name: Build sigmacatch (Endpoint Security + evtx) + regressiondata-check
         run: >
           cargo build --release --locked -p sigmacatch
-          --no-default-features --features macos --all-targets
+          --no-default-features --features macos,evtx --all-targets
       - name: Package macOS distribution archive
         run: |
           set -euo pipefail
@@ -216,8 +200,6 @@ jobs:
           # token format is longer and opaque here, so never inspect or
           # length-check it.
           GH_TOKEN: ${{ github.token }}
-        # `artifacts/*` would also match the artifacts/target directory recreated
-        # by download-artifact (upload-artifact preserves the target/release/
-        # regressiondata-check path), and gh cannot upload a directory. List
-        # files only.
+        # List files only: gh cannot upload a directory, and download-artifact
+        # recreates the per-artifact layout under artifacts/.
         run: gh release create "$GITHUB_REF_NAME" --notes-file docs/changelog.md $(find artifacts -type f | sort)

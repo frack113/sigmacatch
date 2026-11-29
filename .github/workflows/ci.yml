@@ -104,7 +104,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           shared-key: linux
-      - name: Test (winevt)
+      - name: Test (default features)
         run: cargo test --locked -p sigmacatch
       # One invocation for every Linux-buildable crate except the eBPF probe
       # (nightly + bpf-linker): cargo resolves and compiles the shared

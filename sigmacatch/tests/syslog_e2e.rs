@@ -5,6 +5,8 @@
 //! alert. Rule body is a verbatim SigmaHQ rule, embedded so the test is
 //! self-contained.
 
+#![cfg(all(target_os = "linux", feature = "builtin"))]
+
 mod common;
 use common::{SSHD_LINE, SSHD_RULE};
 

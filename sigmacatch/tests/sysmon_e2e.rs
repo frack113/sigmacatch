@@ -5,6 +5,8 @@
 //! engine (Linux pipelines) → alert. Rule bodies are verbatim SigmaHQ rules,
 //! embedded so the test is self-contained.
 
+#![cfg(all(target_os = "linux", feature = "sysmon"))]
+
 use sigmacatch::orchestrators::sysmon_parse;
 use sigmacatch::rule::SigmahqRules;
 use sigmacatch_detection::DetectionEngine;

@@ -6,7 +6,7 @@ name = "sigmacatch"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "sigmacatch — Sigma regression collector (single binary, inputs via cargo features)"
+description = "sigmacatch — Sigma regression collector (single binary, inputs via cargo features and --inputs)"
 license.workspace = true
 
 # Library doc blocks may reference items by their old crate names; keep
@@ -15,7 +15,10 @@ license.workspace = true
 doctest = false
 
 [features]
-default = ["winevt"]
+# Every stable input for the host. `ebpf` stays opt-in (nightly + bpf-linker)
+# and `etw`/`driver` stay opt-in (Windows-only, not in the release artefact).
+# Platform-irrelevant features compile as stubs or platform-independent models.
+default = ["winevt", "evtx", "auditd", "builtin", "sysmon", "macos"]
 winevt = ["dep:sigmacatch-input-winevt"]
 evtx = ["dep:sigmacatch-input-evtx"]
 etw = ["dep:sigmacatch-input-etw"]                  # native Windows ETW (no Sysmon)
