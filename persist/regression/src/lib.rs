@@ -19,8 +19,8 @@
 use sigma_regression::info::{InfoYml, TestConfig};
 use sigma_regression::logtype::LogType;
 use sigmacatch_core::regression::{
-    RegressionError, RegressionSink, RegressionSinkFactory, Result, clean_path, data_file_exists,
-    data_file_present, load_all, parse_json_stream, resolve_entry_data_file,
+    RegressionError, RegressionSink, RegressionSinkFactory, Result, clean_path, data_file_present,
+    load_all, parse_json_stream, resolve_entry_data_file,
 };
 use sigmacatch_core::types::{Alert, RegressionHeader};
 use std::collections::{HashMap, HashSet};
@@ -497,10 +497,24 @@ impl RegressionData {
         })
     }
 
+    /// True when the rule directory already holds an entry for this rule: its
+    /// `info.yml` names it and the sample it declares is on disk.
+    ///
+    /// Since #6471 a committed sample may have any name, so the declared
+    /// `path` decides — not `<rule_id>.<ext>`. Checking the extension alone
+    /// made a re-capture overwrite an entry whose sample was named otherwise,
+    /// dropping whatever else the document carried.
     fn exists(&self) -> bool {
-        self.rule_dir().is_ok_and(|d| {
-            d.join("info.yml").exists() && data_file_exists(&d, &self.header.rule_id, self.format)
-        })
+        let Ok(dir) = self.rule_dir() else {
+            return false;
+        };
+        let info_path = dir.join("info.yml");
+        let Ok(info) = InfoYml::load(&info_path) else {
+            return false;
+        };
+        info.rules.iter().any(|r| r.id == self.header.rule_id)
+            && resolve_entry_data_file(&info_path, &info)
+                .is_some_and(|sample| data_file_present(&sample))
     }
 
     /// Write the data file (+ optional auxiliary json) then info.yml. On data
@@ -767,7 +781,9 @@ impl RegressionSinkFactory for SinkFactory {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sigmacatch_core::regression::{MAX_DATA_BLOB_SIZE, clean_partial_artifacts, list_all};
+    use sigmacatch_core::regression::{
+        MAX_DATA_BLOB_SIZE, clean_partial_artifacts, data_file_exists, list_all,
+    };
     use sigmacatch_core::types::Event;
     use std::sync::Arc;
 
@@ -1468,6 +1484,46 @@ mod tests {
     /// An `info.yml` that names another rule is never overwritten: the new
     /// format lets one entry list several rules, so a blind rewrite would drop
     /// the committed reference — and the sample it describes.
+    /// A committed entry whose sample is not `<rule_id>.<ext>` still counts as
+    /// existing, so `add()` skips instead of regenerating over it.
+    #[test]
+    fn test_a_sample_named_otherwise_still_blocks_a_recapture() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path();
+        let rule_dir = repo.join("regression_data").join("rules").join("win");
+        std::fs::create_dir_all(&rule_dir).unwrap();
+        let rule_id = Uuid::new_v4();
+        InfoYml::new(
+            &rule_id,
+            1,
+            "regression_data/rules/win/capture.evtx",
+            "tester",
+            "N/A",
+            &TestConfig {
+                test_type: "evtx".to_string(),
+                provider: "Microsoft-Windows-Sysmon".to_string(),
+            },
+        )
+        .save(&rule_dir.join("info.yml"))
+        .unwrap();
+        std::fs::write(rule_dir.join("capture.evtx"), b"ElfFile\0rest").unwrap();
+        let before = std::fs::read_to_string(rule_dir.join("info.yml")).unwrap();
+
+        let mut reg = SigmahqRegression::new_from_path(&repo.join("regression_data")).unwrap();
+        let mut alert = synthetic_noid_alert(rule_id);
+        alert.rule_path = Some(repo.join("rules").join("win.yml"));
+
+        assert!(
+            reg.add(&alert).is_none(),
+            "an entry whose sample is named otherwise must not be re-captured"
+        );
+        assert_eq!(
+            std::fs::read_to_string(rule_dir.join("info.yml")).unwrap(),
+            before,
+            "the committed entry stays byte-identical"
+        );
+    }
+
     #[test]
     fn test_entry_of_another_rule_is_never_overwritten() {
         let tmp = tempfile::tempdir().unwrap();
