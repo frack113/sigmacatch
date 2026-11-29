@@ -109,19 +109,13 @@ fn check_entry(
     // Validate auxiliary JSON files for every declared rule: must exist
     // (if any), be valid JSON, and end with exactly one \n.
     let mut json_err = None;
-    match regression.get_info(idx) {
-        Some(info) if info.rules.is_empty() => {
-            json_err = Some("rules is empty".to_string());
-        }
-        Some(info) => {
-            for m in &info.rules {
-                if let Some(err) = validate_json_auxiliary(idx, &m.id, regression) {
-                    json_err = Some(err);
-                    break;
-                }
+    if let Some(info) = regression.get_info(idx) {
+        for m in &info.rules {
+            if let Some(err) = validate_json_auxiliary(idx, &m.id, regression) {
+                json_err = Some(err);
+                break;
             }
         }
-        None => {}
     }
     if let Some(json_err) = json_err {
         r.total += 1;

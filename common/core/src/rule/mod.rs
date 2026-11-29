@@ -1227,9 +1227,10 @@ detection:
         write_rules(&rules_dir, &[("win.yml", MINIMAL_RULE)]);
         let before = SigmahqRules::new_from_path(&sigma).unwrap().fingerprint();
 
-        // The collector appends a non-standard `regression_tests_path:` line to
-        // matched rules on disk. It is surfaced as a rule custom_attribute and
-        // serialized, but must not rotate the fingerprint.
+        // An older sigmacatch appended a non-standard `regression_tests_path:`
+        // line to matched rules (removed by SigmaHQ/sigma#6471). It is surfaced
+        // as a rule custom_attribute and serialized, but must not rotate the
+        // fingerprint of an un-migrated clone.
         let annotated =
             format!("{MINIMAL_RULE}regression_tests_path: regression_data/tests/info.yml\n");
         write_rules(&rules_dir, &[("win.yml", &annotated)]);

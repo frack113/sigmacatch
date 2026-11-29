@@ -71,13 +71,28 @@ pub fn data_file_present(path: &Path) -> bool {
 }
 
 /// Rule ids with committed, non-empty regression data under `dir`.
+///
+/// The sample is resolved through `test_cases[].path`, exactly as the runner's
+/// skip set does: a committed entry may name it anything, so the `<rule_id>.<ext>`
+/// convention cannot decide coverage. Every rule an entry names counts — the
+/// document may list several.
 pub fn committed_rule_ids(dir: &Path, format: DataFormat) -> Vec<Uuid> {
     list_all(dir)
         .into_iter()
-        .filter_map(|path| {
-            let info = InfoYml::load(&path).ok()?;
-            let rule_id = info.rules.first()?.id;
-            data_file_exists(path.parent()?, &rule_id, format).then_some(rule_id)
+        .flat_map(|path| {
+            let Some(info) = InfoYml::load(&path).ok() else {
+                return Vec::new();
+            };
+            let Some(sample) = resolve_entry_data_file(&path, &info) else {
+                return Vec::new();
+            };
+            let matches_format = sample
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case(format.ext()));
+            if !matches_format || !data_file_present(&sample) {
+                return Vec::new();
+            }
+            info.rules.iter().map(|rule| rule.id).collect()
         })
         .collect()
 }
@@ -268,5 +283,48 @@ fn clean_recursive(dir: &Path, depth: u32) {
                 clean_recursive(&path, depth + 1);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Coverage follows the declared sample: an entry whose `path` names a file
+    /// other than `<rule_id>.<ext>` still counts, and so does every rule it
+    /// lists. Only a sample of the asked-for format counts.
+    #[test]
+    fn committed_ids_resolve_the_declared_sample() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().join("regression_data");
+        let dir = base.join("rules").join("win");
+        std::fs::create_dir_all(&dir).unwrap();
+        let first = Uuid::new_v4();
+        let second = Uuid::new_v4();
+        let mut info = InfoYml::new(
+            &first,
+            1,
+            "regression_data/rules/win/capture.evtx",
+            "tester",
+            "N/A",
+            &sigma_regression::info::TestConfig {
+                test_type: "evtx".to_string(),
+                provider: "Microsoft-Windows-Sysmon".to_string(),
+            },
+        );
+        info.rules
+            .push(sigma_regression::info::RuleRef { id: second });
+        info.save(&dir.join("info.yml")).unwrap();
+        std::fs::write(dir.join("capture.evtx"), b"ElfFile\0rest").unwrap();
+
+        assert_eq!(
+            committed_rule_ids(&base, DataFormat::Evtx),
+            vec![first, second],
+            "both rules of the entry count, from the declared sample"
+        );
+        assert!(
+            committed_rule_ids(&base, DataFormat::Log).is_empty(),
+            "a .evtx sample does not satisfy a .log coverage query"
+        );
     }
 }
