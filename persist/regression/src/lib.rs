@@ -130,6 +130,9 @@ pub struct SigmahqRegression {
     author: String,
     output_path: Option<PathBuf>,
     retired: HashSet<Uuid>,
+    /// Rules whose committed entry this build could not read; warned once each,
+    /// not once per matching alert.
+    unreadable_entries: HashSet<Uuid>,
     failed_cycles: HashMap<Uuid, u32>,
     failed_this_cycle: HashSet<Uuid>,
     blocked: Vec<Uuid>,
@@ -164,6 +167,7 @@ impl SigmahqRegression {
             author: String::new(),
             output_path: Some(regression_path.to_path_buf()),
             retired: HashSet::new(),
+            unreadable_entries: HashSet::new(),
             failed_cycles: HashMap::new(),
             failed_this_cycle: HashSet::new(),
             blocked: Vec::new(),
@@ -382,8 +386,20 @@ impl SigmahqRegression {
             self.add_json_output,
         );
 
-        if reg.exists() {
-            return None;
+        match reg.occupancy() {
+            Occupancy::Absent => {}
+            Occupancy::Owned => return None,
+            Occupancy::Unreadable => {
+                // Warn once per rule: a stock clone has hundreds of pre-6471
+                // entries, and one warning per matching alert buries the run.
+                if self.unreadable_entries.insert(*rule_id) {
+                    warn!(
+                        "Rule {rule_id}: the committed entry cannot be read by this build — left \
+                         untouched (rewrite it by hand if it is a pre-6471 document)"
+                    );
+                }
+                return None;
+            }
         }
 
         reg.add_alert(alert.clone());
@@ -416,6 +432,16 @@ impl SigmahqRegression {
 
         Some(files)
     }
+}
+
+/// What the rule directory already holds for the rule being captured.
+enum Occupancy {
+    /// No entry, or an entry for another rule.
+    Absent,
+    /// An entry this rule owns and whose sample is on disk.
+    Owned,
+    /// An `info.yml` this build cannot parse: never replace it.
+    Unreadable,
 }
 
 struct RegressionData {
@@ -509,25 +535,25 @@ impl RegressionData {
     /// pre-6471 entry, which this schema rejects, and replacing it would destroy
     /// committed data the writer never understood. Measured on a stock SigmaHQ
     /// clone before this guard: 60 upstream entries overwritten in one pass.
-    fn exists(&self) -> bool {
+    fn occupancy(&self) -> Occupancy {
         let Ok(dir) = self.rule_dir() else {
-            return false;
+            return Occupancy::Absent;
         };
         let info_path = dir.join("info.yml");
         if !info_path.exists() {
-            return false;
+            return Occupancy::Absent;
         }
         let Ok(info) = InfoYml::load(&info_path) else {
-            warn!(
-                "{}: an entry already exists but cannot be read by this build — left untouched \
-                 (rewrite it by hand if it is a pre-6471 document)",
-                info_path.display()
-            );
-            return true;
+            return Occupancy::Unreadable;
         };
-        info.rules.iter().any(|r| r.id == self.header.rule_id)
+        let owns = info.rules.iter().any(|r| r.id == self.header.rule_id)
             && resolve_entry_data_file(&info_path, &info)
-                .is_some_and(|sample| data_file_present(&sample))
+                .is_some_and(|sample| data_file_present(&sample));
+        if owns {
+            Occupancy::Owned
+        } else {
+            Occupancy::Absent
+        }
     }
 
     /// Write the data file (+ optional auxiliary json) then info.yml. On data
