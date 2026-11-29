@@ -504,13 +504,26 @@ impl RegressionData {
     /// `path` decides — not `<rule_id>.<ext>`. Checking the extension alone
     /// made a re-capture overwrite an entry whose sample was named otherwise,
     /// dropping whatever else the document carried.
+    ///
+    /// An `info.yml` this build cannot parse is **occupied**: it may be a
+    /// pre-6471 entry, which this schema rejects, and replacing it would destroy
+    /// committed data the writer never understood. Measured on a stock SigmaHQ
+    /// clone before this guard: 60 upstream entries overwritten in one pass.
     fn exists(&self) -> bool {
         let Ok(dir) = self.rule_dir() else {
             return false;
         };
         let info_path = dir.join("info.yml");
-        let Ok(info) = InfoYml::load(&info_path) else {
+        if !info_path.exists() {
             return false;
+        }
+        let Ok(info) = InfoYml::load(&info_path) else {
+            warn!(
+                "{}: an entry already exists but cannot be read by this build — left untouched \
+                 (rewrite it by hand if it is a pre-6471 document)",
+                info_path.display()
+            );
+            return true;
         };
         info.rules.iter().any(|r| r.id == self.header.rule_id)
             && resolve_entry_data_file(&info_path, &info)
@@ -1484,6 +1497,38 @@ mod tests {
     /// An `info.yml` that names another rule is never overwritten: the new
     /// format lets one entry list several rules, so a blind rewrite would drop
     /// the committed reference — and the sample it describes.
+    /// A pre-6471 entry is unreadable to this build; `add()` must leave it
+    /// alone rather than replace it with generated data.
+    #[test]
+    fn test_an_unreadable_entry_blocks_a_recapture() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path();
+        let rule_dir = repo.join("regression_data").join("rules").join("win");
+        std::fs::create_dir_all(&rule_dir).unwrap();
+        let rule_id = Uuid::new_v4();
+        let legacy = format!(
+            "id: 11111111-1111-4111-8111-111111111111\ndescription: N/A\ndate: 2024-01-15\n\
+             author: upstream\nrule_metadata:\n  - id: {rule_id}\n    title: Upstream\n\
+             regression_tests_info:\n  - name: test\n    type: evtx\n    path: regression_data/rules/win/{rule_id}.evtx\n"
+        );
+        std::fs::write(rule_dir.join("info.yml"), &legacy).unwrap();
+        std::fs::write(rule_dir.join(format!("{rule_id}.evtx")), b"ElfFile\0rest").unwrap();
+
+        let mut reg = SigmahqRegression::new_from_path(&repo.join("regression_data")).unwrap();
+        let mut alert = synthetic_noid_alert(rule_id);
+        alert.rule_path = Some(repo.join("rules").join("win.yml"));
+
+        assert!(
+            reg.add(&alert).is_none(),
+            "an entry this build cannot parse must not be replaced"
+        );
+        assert_eq!(
+            std::fs::read_to_string(rule_dir.join("info.yml")).unwrap(),
+            legacy,
+            "the upstream document stays byte-identical"
+        );
+    }
+
     /// A committed entry whose sample is not `<rule_id>.<ext>` still counts as
     /// existing, so `add()` skips instead of regenerating over it.
     #[test]

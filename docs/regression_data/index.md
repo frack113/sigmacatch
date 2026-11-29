@@ -78,3 +78,7 @@ index from the loaded rule set.
 A rule file that still carries the key is read fine — the parser treats it as
 an ordinary unknown attribute, and the local validator ignores it — but a
 generated set now commits only the data file and `info.yml`.
+
+An `info.yml` this schema cannot read is **occupied**: the generator leaves it
+untouched and logs a warning rather than replacing a committed entry it does not
+understand. Rewrite a pre-6471 document by hand; nothing converts it.
