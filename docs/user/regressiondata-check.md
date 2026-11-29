@@ -70,8 +70,9 @@ logtype is skipped.
      load with `unparsable info.yml`, the error naming the unknown key
    - Validates the auxiliary `<rule_id>.json` if present: valid **JSON or NDJSON**
      (one object per line), exactly one trailing newline
-   - Resolves `test_cases[].path` from the entry directory upwards, and rejects a
-     missing or empty sample before replaying anything
+   - Resolves `test_cases[].path` from the entry directory upwards, then rejects a missing,
+     empty, structurally broken (EVTX header / UTF-8 / JSON prefix) or oversized (> 64 MiB)
+     sample before reading it for the replay
    - Loads the raw data according to the `logtype` (`.evtx`, `.log`, JSON/NDJSON),
      parses events
    - Evaluates events and counts the hits for each named rule

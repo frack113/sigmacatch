@@ -28,6 +28,7 @@ use serde::Serialize;
 use serde_json::Value as JsonValue;
 use sigma_regression::indent::{canonical_indent, yaml_lines};
 use sigma_regression::info::write_canonical_indent;
+use sigmacatch::regression::DataFormat;
 use sigmacatch::regression::SigmahqRegression;
 use sigmacatch::regression::info::InfoYml;
 use sigmacatch::regression::logtype::{LogType, SIGMA_SPEC_TYPES, is_sigma_spec_type};
@@ -237,6 +238,38 @@ fn check_entry(
             continue;
         };
 
+        let logtype = resolve_case_logtype(&case.test_type, &data_path, entry.logtype);
+
+        // Cheap structural check before the file is read whole: EVTX header,
+        // UTF-8 text, JSON prefix, and the 64 MiB bound. A broken or oversized
+        // sample is rejected here instead of after `std::fs::read`.
+        if let Some(problem) = structural_problem(&data_path, logtype) {
+            r.total += 1;
+            r.failed.push(CheckFail {
+                rule_name: entry.rule_name.clone(),
+                error: format!("{label}: {problem}"),
+            });
+            if !json_output {
+                out!(r, "[FAIL] {label}: {problem}");
+            }
+            continue;
+        }
+
+        // A JSON sample is held to the same layout as the auxiliary export.
+        if matches!(logtype, LogType::Json)
+            && let Some(err) = validate_json_file(&data_path)
+        {
+            r.total += 1;
+            r.failed.push(CheckFail {
+                rule_name: entry.rule_name.clone(),
+                error: format!("{label}: {err}"),
+            });
+            if !json_output {
+                out!(r, "[FAIL] {label}: {err}");
+            }
+            continue;
+        }
+
         let raw = match std::fs::read(&data_path) {
             Ok(raw) => raw,
             Err(e) => {
@@ -251,8 +284,6 @@ fn check_entry(
                 continue;
             }
         };
-
-        let logtype = resolve_case_logtype(&case.test_type, &data_path, entry.logtype);
 
         let (events, dropped) = match logtype {
             LogType::Evtx => match sigmacatch::evtx_reader::parse_evtx_bytes(&raw) {
@@ -354,6 +385,28 @@ fn check_entry(
     }
 
     r
+}
+
+/// Why a sample cannot be replayed, judged without reading it whole.
+///
+/// `DataFormat::cheap_validate` is the writer's own bound (EVTX header, UTF-8
+/// text, JSON prefix, 64 MiB) and is reused here so the validator and the writer
+/// agree on what a usable sample is; an unrecognised format has no check.
+fn structural_problem(path: &Path, logtype: LogType) -> Option<String> {
+    let format = match logtype {
+        LogType::Evtx => DataFormat::Evtx,
+        LogType::Log => DataFormat::Log,
+        LogType::Json => DataFormat::Json,
+        LogType::Raw => return None,
+    };
+    (!format.cheap_validate(path)).then(|| {
+        format!(
+            "sample failed the {format:?} structural check (EVTX header / UTF-8 text / JSON \
+             prefix, at most {} MiB): {}",
+            format.max_blob_size() / 1024 / 1024,
+            path.display()
+        )
+    })
 }
 
 /// Format of one test case: its `type` when the spelling is known, else what the
@@ -846,7 +899,17 @@ fn validate_json_auxiliary(
     if !json_path.exists() {
         return None;
     }
-    let bytes = match std::fs::read(&json_path) {
+    validate_json_file(&json_path)
+}
+
+/// A JSON document on disk, checked the way the writer emits it: valid JSON
+/// (one document or one object per line) and exactly one trailing newline.
+///
+/// Shared by the optional `<rule_id>.json` export and by a sample whose own
+/// `type` is JSON, so a JSON data file named anything is held to the same layout
+/// as the auxiliary export.
+fn validate_json_file(json_path: &Path) -> Option<String> {
+    let bytes = match std::fs::read(json_path) {
         Ok(b) => b,
         Err(e) => return Some(format!("cannot read {}: {e}", json_path.display())),
     };
@@ -1692,6 +1755,80 @@ mod tests {
         // And the fixed form now passes the blocking indentation check.
         let regression = SigmahqRegression::new_from_path(&reg_dir).unwrap();
         assert_eq!(validate_yaml_indentation(0, &regression), None);
+        fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    /// The structural check the writer and the validator share: an EVTX sample
+    /// without its header, or a sample over the 64 MiB bound, is rejected before
+    /// it is read; text and JSON samples are checked for their prefix.
+    #[test]
+    fn structural_problem_rejects_broken_and_oversized_samples() {
+        let tmp = fresh_tmp("regressiondata-check-test-structural");
+        fs::create_dir_all(&tmp).unwrap();
+
+        let bad_evtx = tmp.join("bad.evtx");
+        fs::write(&bad_evtx, b"not-an-evtx").unwrap();
+        assert!(structural_problem(&bad_evtx, LogType::Evtx).is_some());
+
+        let good_evtx = tmp.join("good.evtx");
+        fs::write(&good_evtx, b"ElfFile\0rest").unwrap();
+        assert!(structural_problem(&good_evtx, LogType::Evtx).is_none());
+
+        let text = tmp.join("good.log");
+        fs::write(&text, b"type=EXECVE msg=audit(1.2:3)\n").unwrap();
+        assert!(structural_problem(&text, LogType::Log).is_none());
+
+        let json = tmp.join("good.json");
+        fs::write(&json, b"{\"a\":1}\n").unwrap();
+        assert!(structural_problem(&json, LogType::Json).is_none());
+
+        // `raw` has no structural contract, so nothing is claimed about it.
+        assert!(structural_problem(&bad_evtx, LogType::Raw).is_none());
+
+        let oversized = tmp.join("oversized.evtx");
+        let file = fs::File::create(&oversized).unwrap();
+        file.set_len(sigmacatch::regression::MAX_DATA_BLOB_SIZE as u64 + 1)
+            .unwrap();
+        drop(file);
+        assert!(
+            structural_problem(&oversized, LogType::Evtx).is_some(),
+            "the 64 MiB bound is enforced before the read"
+        );
+        fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    /// A JSON sample named anything follows the same layout rules as the
+    /// auxiliary export.
+    #[test]
+    fn validate_json_file_checks_the_layout() {
+        let tmp = fresh_tmp("regressiondata-check-test-json-file");
+        fs::create_dir_all(&tmp).unwrap();
+        let path = tmp.join("sample.json");
+
+        fs::write(&path, b"{\"a\":1}\n{\"a\":2}\n").unwrap();
+        assert_eq!(
+            validate_json_file(&path),
+            None,
+            "ndjson with one newline each"
+        );
+
+        fs::write(&path, b"{\"a\":1}").unwrap();
+        assert!(
+            validate_json_file(&path)
+                .unwrap()
+                .contains("missing trailing newline")
+        );
+
+        fs::write(&path, b"{\"a\":1}\n\n").unwrap();
+        assert!(
+            validate_json_file(&path)
+                .unwrap()
+                .contains("multiple trailing newlines")
+        );
+
+        fs::write(&path, b"{\"a\":1\n").unwrap();
+        assert!(validate_json_file(&path).unwrap().contains("invalid JSON"));
+
         fs::remove_dir_all(&tmp).unwrap();
     }
 

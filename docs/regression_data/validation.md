@@ -17,15 +17,16 @@ attributed, so nothing about it can be trusted.
 A set is **complete** if:
 
 - `info.yml` exists and declares at least one `rules` entry and one `test_cases` entry
-- every `test_cases[].path` resolves to an existing, non-empty file; the replay's parser is
-  the structural check (the 64 MiB bound applies when sigmacatch *writes* a sample, not when it
-  reads one)
+- every `test_cases[].path` resolves to an existing, non-empty file that passes the writer's own
+  cheap check before it is read whole: EVTX header, UTF-8 text, JSON prefix, and at most 64 MiB
 - every `pipelines` or `filters` file referenced by a test case (or by the root-level
   `pipelines`) resolves when searched from the entry directory and then from each ancestor — the
   upstream runner's `get_absolute_path` walk
 
-The file name itself is arbitrary: only `path` matters. For an EVTX/log data
-set, an auxiliary `.json` is not part of the validity check. For eBPF, the
+The file name itself is arbitrary: only `path` matters. A JSON sample — the data file itself, or
+the auxiliary `<rule_id>.json` beside an EVTX/log entry — must hold valid JSON (one document, or
+one object per line) and exactly one trailing newline. For an EVTX/log data set, the auxiliary
+`.json` is not part of the validity check beyond that layout. For eBPF, the
 `.json` named by `path` is the data file and must be valid.
 
 ## Coverage
