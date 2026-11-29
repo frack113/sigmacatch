@@ -20,8 +20,8 @@ to `sigmacatch`, the Windows one keeps its captured `siguser1`. Hostnames
 (`SigmaCatchVm`) and raw event data are kept
 byte-for-byte : the data is detection-valid only if it replays unchanged.
 
-Rules are upstream SigmaHQ copies with their `regression_tests_path` pointing
-at the entry `info.yml` below `regression_data/`.
+Rules are upstream SigmaHQ copies, unmodified: since SigmaHQ/sigma#6471 a
+rule no longer points at its `info.yml` — the entry names the rule by `id`.
 
 ## Regenerating
 
