@@ -3,21 +3,137 @@
 
 //! Shared pipeline entry of the Linux inputs (`auditd`, `builtin` syslog,
 //! `sysmon` legacy tail, `ebpf` native probes). Cargo features select which
-//! inputs are compiled in; at runtime `LinuxCollector` starts every compiled,
-//! available source in parallel. Selected from `main.rs` on Linux.
+//! inputs are compiled in; `--inputs` narrows the set at runtime, and
+//! `LinuxCollector` starts the selected, available sources in parallel.
+//! Selected from `main.rs` on Linux.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 use crate::regression::DataFormat;
 use crate::runner::CollectorKind;
 use crate::types::{Event, EventProducer, ProducerError};
 use anyhow::Result;
 use async_trait::async_trait;
+use sigmacatch_core::config::CliArgs;
 use sigmacatch_core::exchange::ChannelResolver;
 use tokio::sync::{mpsc, watch};
 
 #[cfg(feature = "sysmon")]
 use crate::orchestrators::sysmon;
+
+/// A Linux input source that can be selected at runtime.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LinuxInput {
+    Auditd,
+    Syslog,
+    Sysmon,
+    Ebpf,
+}
+
+impl LinuxInput {
+    /// All names accepted by `--inputs`, in display order.
+    const ALL: [Self; 4] = [Self::Auditd, Self::Syslog, Self::Sysmon, Self::Ebpf];
+
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "auditd" => Some(Self::Auditd),
+            "syslog" => Some(Self::Syslog),
+            "sysmon" => Some(Self::Sysmon),
+            "ebpf" => Some(Self::Ebpf),
+            _ => None,
+        }
+    }
+
+    /// Name accepted on the command line.
+    fn name(self) -> &'static str {
+        match self {
+            Self::Auditd => "auditd",
+            Self::Syslog => "syslog",
+            Self::Sysmon => "sysmon",
+            Self::Ebpf => "ebpf",
+        }
+    }
+
+    /// Name used in the startup mode line.
+    fn mode_name(self) -> &'static str {
+        match self {
+            Self::Ebpf => "sysmon(ebpf)",
+            other => other.name(),
+        }
+    }
+
+    /// Cargo feature that compiles this input in.
+    fn feature(self) -> &'static str {
+        match self {
+            Self::Auditd => "auditd",
+            Self::Syslog => "builtin",
+            Self::Sysmon => "sysmon",
+            Self::Ebpf => "ebpf",
+        }
+    }
+
+    fn compiled(self) -> bool {
+        match self {
+            Self::Auditd => cfg!(feature = "auditd"),
+            Self::Syslog => cfg!(feature = "builtin"),
+            Self::Sysmon => cfg!(feature = "sysmon"),
+            Self::Ebpf => cfg!(feature = "ebpf"),
+        }
+    }
+}
+
+/// Runtime source selection from `--inputs`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+enum Selection {
+    /// Every compiled, available source (the historical behaviour).
+    #[default]
+    Auto,
+    /// Exactly the listed sources, in order.
+    Explicit(Vec<LinuxInput>),
+}
+
+impl Selection {
+    fn from_cli(cli: &CliArgs) -> Result<Self> {
+        let Some(values) = cli.inputs.as_deref() else {
+            return Ok(Self::Auto);
+        };
+        let mut selected = Vec::with_capacity(values.len());
+        for value in values {
+            let input = LinuxInput::parse(value.trim()).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "unknown Linux input `{value}`; expected one of: {}",
+                    LinuxInput::ALL.map(LinuxInput::name).join(", ")
+                )
+            })?;
+            if !selected.contains(&input) {
+                selected.push(input);
+            }
+        }
+        if selected.is_empty() {
+            anyhow::bail!("--inputs requires at least one Linux input");
+        }
+        if selected.contains(&LinuxInput::Ebpf) && selected.contains(&LinuxInput::Sysmon) {
+            anyhow::bail!(
+                "--inputs cannot combine `ebpf` and `sysmon`: they are alternative process sources"
+            );
+        }
+        Ok(Self::Explicit(selected))
+    }
+
+    fn is_auto(&self) -> bool {
+        matches!(self, Self::Auto)
+    }
+}
+
+/// What this host can actually run right now.
+#[derive(Debug, Clone, Copy)]
+struct Capabilities {
+    auditd: bool,
+    syslog: bool,
+    sysmon: bool,
+    ebpf: bool,
+}
 
 fn auditd_available() -> bool {
     #[cfg(feature = "auditd")]
@@ -41,84 +157,154 @@ fn syslog_available() -> bool {
     }
 }
 
-fn mode_for(auditd_ok: bool, syslog_ok: bool, ebpf_planned: bool) -> String {
-    if !auditd_ok && !syslog_ok && !ebpf_planned {
-        return "linux (no source)".to_string();
+fn ebpf_privileges_ok() -> bool {
+    #[cfg(feature = "ebpf")]
+    {
+        crate::orchestrators::ebpf::has_required_privileges()
     }
-    let mut parts: Vec<&'static str> = Vec::new();
-    if auditd_ok {
-        parts.push("auditd");
+    #[cfg(not(feature = "ebpf"))]
+    {
+        false
     }
-    if syslog_ok {
-        parts.push("syslog");
-    }
-    if ebpf_planned {
-        parts.push("sysmon(ebpf)");
-    }
-    format!("linux {}", parts.join("+"))
 }
 
-/// Sysmon source for this binary flavour, if any:
-/// - `ebpf` feature: the eBPF collector (privilege-gated at startup); a
-///   failed load warns and yields `None` — no silent downgrade;
-/// - `sysmon` feature: the legacy Sysmon-for-Linux syslog tail;
-/// - both (dev/all-features builds): eBPF first, tail as fallback;
-/// - neither: `None` — the plain binary carries no sysmon source.
-#[allow(unused_variables)]
-fn make_sysmon_collector(syslog_ok: bool) -> Option<(&'static str, Box<dyn EventProducer>)> {
+fn capabilities() -> Capabilities {
+    Capabilities {
+        auditd: auditd_available(),
+        syslog: syslog_available(),
+        sysmon: cfg!(feature = "sysmon") && syslog_available(),
+        ebpf: ebpf_privileges_ok(),
+    }
+}
+
+fn resolve(selection: &Selection, caps: Capabilities) -> Vec<LinuxInput> {
+    match selection {
+        Selection::Explicit(inputs) => inputs.clone(),
+        Selection::Auto => {
+            let mut sources = Vec::new();
+            if caps.auditd {
+                sources.push(LinuxInput::Auditd);
+            }
+            if caps.syslog {
+                sources.push(LinuxInput::Syslog);
+            }
+            // eBPF wins over the legacy tail when both are usable.
+            if caps.ebpf {
+                sources.push(LinuxInput::Ebpf);
+            } else if caps.sysmon {
+                sources.push(LinuxInput::Sysmon);
+            }
+            sources
+        }
+    }
+}
+
+fn validate(selection: &Selection, caps: Capabilities) -> Result<()> {
+    let Selection::Explicit(inputs) = selection else {
+        return Ok(());
+    };
+    for input in inputs {
+        if !input.compiled() {
+            anyhow::bail!(
+                "`{}` is not compiled into this build; rebuild with `--features {}`",
+                input.name(),
+                input.feature()
+            );
+        }
+        let available = match input {
+            LinuxInput::Auditd => caps.auditd,
+            LinuxInput::Syslog => caps.syslog,
+            LinuxInput::Sysmon => caps.sysmon,
+            LinuxInput::Ebpf => caps.ebpf,
+        };
+        if !available {
+            let reason = match input {
+                LinuxInput::Auditd => "the auditd log was not found",
+                LinuxInput::Syslog => "no syslog file was found",
+                LinuxInput::Sysmon => "the Sysmon-for-Linux syslog file was not found",
+                LinuxInput::Ebpf => {
+                    "eBPF privileges are missing (root or CAP_BPF+CAP_PERFMON required)"
+                }
+            };
+            anyhow::bail!("cannot run `{}`: {reason}", input.name());
+        }
+    }
+    Ok(())
+}
+
+fn mode_for(sources: &[LinuxInput]) -> String {
+    if sources.is_empty() {
+        return "linux (no source)".to_string();
+    }
+    let names: Vec<&'static str> = sources.iter().map(|source| source.mode_name()).collect();
+    format!("linux {}", names.join("+"))
+}
+
+fn push_sysmon_tail(collectors: &mut Vec<(&'static str, Box<dyn EventProducer>)>) {
+    #[cfg(feature = "sysmon")]
+    collectors.push(("sysmon", Box::new(sysmon::EventCollector::new())));
+    #[cfg(not(feature = "sysmon"))]
+    let _ = collectors;
+}
+
+/// Construct the eBPF collector. `Ok(None)` means "fall back to the legacy
+/// tail"; an explicit selection returns the loader error instead.
+fn build_ebpf_collector(
+    fallback_sysmon: bool,
+) -> Result<Option<(&'static str, Box<dyn EventProducer>)>> {
     #[cfg(feature = "ebpf")]
     {
         match crate::orchestrators::ebpf::EventCollector::new() {
-            Ok(collector) => return Some(("sysmon", Box::new(collector))),
-            Err(e) => {
-                tracing::warn!("eBPF collector unavailable ({e:#})");
-                if !cfg!(feature = "sysmon") {
-                    tracing::warn!("no sysmon fallback in this flavour — continuing without it");
-                    return None;
-                }
-                tracing::warn!("falling back to the Sysmon-for-Linux syslog tail");
+            Ok(collector) => Ok(Some(("sysmon", Box::new(collector)))),
+            Err(error) if fallback_sysmon => {
+                tracing::warn!(
+                    "eBPF collector unavailable ({error:#}); falling back to the \
+                     Sysmon-for-Linux syslog tail"
+                );
+                Ok(None)
             }
+            Err(error) => Err(anyhow::anyhow!("start the eBPF collector: {error:#}")),
         }
     }
-    #[cfg(feature = "sysmon")]
+    #[cfg(not(feature = "ebpf"))]
     {
-        return if syslog_ok {
-            Some(("sysmon", Box::new(sysmon::EventCollector::new())))
-        } else {
-            None
-        };
+        let _ = fallback_sysmon;
+        Ok(None)
     }
-    #[allow(unreachable_code)]
-    None
 }
 
-/// Every compiled-in, available source becomes a collector. Parameters are
-/// kept in the signature regardless of features so the runtime selection is
-/// uniform across builds (a param may be unused with a single-input feature).
-#[allow(unused_variables)]
-fn select_collectors(
-    auditd_ok: bool,
-    syslog_ok: bool,
-) -> Vec<(&'static str, Box<dyn EventProducer>)> {
+/// Build the selected sources. An explicit eBPF request fails the whole
+/// collector when the probe cannot load; an automatic selection may fall back
+/// to the legacy Sysmon tail (the all-features development build).
+fn build_collectors(
+    sources: &[LinuxInput],
+    fallback_sysmon: bool,
+) -> Result<Vec<(&'static str, Box<dyn EventProducer>)>> {
     let mut collectors: Vec<(&'static str, Box<dyn EventProducer>)> = Vec::new();
-    #[cfg(feature = "auditd")]
-    if auditd_ok {
-        collectors.push((
-            "auditd",
-            Box::new(crate::orchestrators::auditd::EventCollector::new()),
-        ));
+    for source in sources {
+        match source {
+            LinuxInput::Auditd => {
+                #[cfg(feature = "auditd")]
+                collectors.push((
+                    "auditd",
+                    Box::new(crate::orchestrators::auditd::EventCollector::new()),
+                ));
+            }
+            LinuxInput::Syslog => {
+                #[cfg(feature = "builtin")]
+                collectors.push((
+                    "syslog",
+                    Box::new(crate::orchestrators::syslog::EventCollector::new()),
+                ));
+            }
+            LinuxInput::Sysmon => push_sysmon_tail(&mut collectors),
+            LinuxInput::Ebpf => match build_ebpf_collector(fallback_sysmon)? {
+                Some(collector) => collectors.push(collector),
+                None => push_sysmon_tail(&mut collectors),
+            },
+        }
     }
-    #[cfg(feature = "builtin")]
-    if syslog_ok {
-        collectors.push((
-            "syslog",
-            Box::new(crate::orchestrators::syslog::EventCollector::new()),
-        ));
-    }
-    if let Some(sysmon) = make_sysmon_collector(syslog_ok) {
-        collectors.push(sysmon);
-    }
-    collectors
+    Ok(collectors)
 }
 
 struct MultiCollector(Vec<(&'static str, Box<dyn EventProducer>)>);
@@ -171,19 +357,10 @@ impl EventProducer for MultiCollector {
     }
 }
 
-struct LinuxCollector;
-
-/// Whether the eBPF sysmon input is planned for this run: compiled in and
-/// usable privileges-wise. Loader failure later still falls back.
-fn ebpf_planned() -> bool {
-    #[cfg(feature = "ebpf")]
-    {
-        crate::orchestrators::ebpf::has_required_privileges()
-    }
-    #[cfg(not(feature = "ebpf"))]
-    {
-        false
-    }
+struct LinuxCollector {
+    sources: Vec<LinuxInput>,
+    /// Auto mode may fall back to the legacy tail when the eBPF loader fails.
+    fallback_sysmon: bool,
 }
 
 impl CollectorKind for LinuxCollector {
@@ -192,7 +369,7 @@ impl CollectorKind for LinuxCollector {
     }
 
     fn mode(&self) -> String {
-        mode_for(auditd_available(), syslog_available(), ebpf_planned())
+        mode_for(&self.sources)
     }
 
     fn channels(
@@ -203,23 +380,21 @@ impl CollectorKind for LinuxCollector {
         None
     }
 
-    fn build(&self, _channels: &[String]) -> Box<dyn EventProducer> {
-        Box::new(MultiCollector(select_collectors(
-            auditd_available(),
-            syslog_available(),
-        )))
+    fn build(&self, _channels: &[String]) -> Result<Box<dyn EventProducer>> {
+        Ok(Box::new(MultiCollector(build_collectors(
+            &self.sources,
+            self.fallback_sysmon,
+        )?)))
     }
 
     fn regression_format(&self) -> DataFormat {
         // eBPF emits native JSON events (no Sysmon/XML hard link); other
         // Linux tail inputs keep line-oriented .log regression data.
-        #[cfg(feature = "ebpf")]
-        {
-            if ebpf_planned() {
-                return DataFormat::Json;
-            }
+        if self.sources.contains(&LinuxInput::Ebpf) {
+            DataFormat::Json
+        } else {
+            DataFormat::Log
         }
-        DataFormat::Log
     }
 
     fn rule_product(&self) -> &'static str {
@@ -227,27 +402,38 @@ impl CollectorKind for LinuxCollector {
     }
 }
 
-/// Async entry of the Linux inputs: privilege and source guards, then the
-/// continuous runner. Selected from `main.rs`.
-pub async fn run(factory: &dyn crate::RegressionSinkFactory) -> Result<()> {
-    // Spec constraint: refuse to start without eBPF privileges rather than
-    // degrade silently — the syslog fallback only covers old kernels.
-    #[cfg(feature = "ebpf")]
-    if !crate::orchestrators::ebpf::has_required_privileges() {
+/// Async entry of the Linux inputs: source selection, privilege and source
+/// guards, then the continuous runner. Selected from `main.rs`.
+pub async fn run(factory: &dyn crate::RegressionSinkFactory, cli: CliArgs) -> Result<()> {
+    let selection = Selection::from_cli(&cli)?;
+    let caps = capabilities();
+
+    // Spec constraint: a build carrying eBPF is a privileged collector by
+    // default; refuse to start unprivileged rather than degrade silently.
+    // An explicit --inputs without eBPF opts out of that contract.
+    if selection.is_auto() && cfg!(feature = "ebpf") && !caps.ebpf {
         anyhow::bail!(
             "insufficient privileges for the eBPF collector: run as root \
-             or grant CAP_BPF+CAP_PERFMON"
+             or grant CAP_BPF+CAP_PERFMON (or pass --inputs auditd,syslog \
+             to run without eBPF)"
         );
     }
-    let auditd_ok = auditd_available();
-    let syslog_ok = syslog_available();
-    if !auditd_ok && !syslog_ok && !ebpf_planned() {
+
+    validate(&selection, caps)?;
+    let sources = resolve(&selection, caps);
+    if sources.is_empty() {
         anyhow::bail!(
-            "no linux log source found: compile and configure the matching input \
-             feature (auditd / builtin / sysmon / ebpf) and publish a log first."
+            "no Linux log source found: publish an auditd or syslog file, \
+             or select one explicitly with --inputs (auditd, syslog, sysmon, ebpf)."
         );
     }
-    crate::runner::run(&LinuxCollector, factory).await
+
+    let fallback_sysmon = selection.is_auto() && caps.sysmon;
+    let collector = LinuxCollector {
+        sources,
+        fallback_sysmon,
+    };
+    crate::runner::run_with_cli(&collector, cli, PathBuf::from("config.yaml"), factory).await
 }
 
 #[cfg(test)]
@@ -255,63 +441,149 @@ mod tests {
     use super::*;
     use serde_json::Value as JsonValue;
 
+    fn caps(auditd: bool, syslog: bool, sysmon: bool, ebpf: bool) -> Capabilities {
+        Capabilities {
+            auditd,
+            syslog,
+            sysmon,
+            ebpf,
+        }
+    }
+
     #[test]
     fn test_mode_for() {
         assert_eq!(
-            mode_for(true, true, false),
-            "linux auditd+syslog".to_string()
+            mode_for(&[LinuxInput::Auditd, LinuxInput::Syslog]),
+            "linux auditd+syslog"
         );
-        assert_eq!(mode_for(true, false, false), "linux auditd".to_string());
-        assert_eq!(mode_for(false, true, false), "linux syslog".to_string());
+        assert_eq!(mode_for(&[LinuxInput::Auditd]), "linux auditd");
+        assert_eq!(mode_for(&[LinuxInput::Syslog]), "linux syslog");
+        assert_eq!(mode_for(&[]), "linux (no source)");
         assert_eq!(
-            mode_for(false, false, false),
-            "linux (no source)".to_string()
+            mode_for(&[LinuxInput::Auditd, LinuxInput::Syslog, LinuxInput::Ebpf]),
+            "linux auditd+syslog+sysmon(ebpf)"
         );
+        assert_eq!(mode_for(&[LinuxInput::Ebpf]), "linux sysmon(ebpf)");
+        assert_eq!(mode_for(&[LinuxInput::Sysmon]), "linux sysmon");
+    }
+
+    #[test]
+    fn test_selection_defaults_to_auto() {
         assert_eq!(
-            mode_for(true, true, true),
-            "linux auditd+syslog+sysmon(ebpf)".to_string()
-        );
-        assert_eq!(
-            mode_for(true, false, true),
-            "linux auditd+sysmon(ebpf)".to_string()
-        );
-        assert_eq!(
-            mode_for(false, true, true),
-            "linux syslog+sysmon(ebpf)".to_string()
-        );
-        assert_eq!(
-            mode_for(false, false, true),
-            "linux sysmon(ebpf)".to_string()
+            Selection::from_cli(&CliArgs::default()).unwrap(),
+            Selection::Auto
         );
     }
 
     #[test]
-    fn test_select_collectors_source_guards() {
-        let names = |a: bool, s: bool| -> Vec<&'static str> {
-            select_collectors(a, s).iter().map(|(n, _)| *n).collect()
+    fn test_selection_parses_and_dedupes() {
+        let cli = CliArgs {
+            inputs: Some(vec![
+                "auditd".to_string(),
+                "auditd".to_string(),
+                "syslog".to_string(),
+            ]),
+            ..CliArgs::default()
         };
-        // Source guards are honoured regardless of compiled features.
-        assert!(!names(false, true).contains(&"auditd"));
-        assert!(!names(true, false).contains(&"syslog"));
-        // Each collector module only exists when its feature is compiled in.
-        #[cfg(feature = "auditd")]
-        assert!(names(true, true).contains(&"auditd"));
-        #[cfg(feature = "builtin")]
-        assert!(names(true, true).contains(&"syslog"));
-        // Nothing to run without any source file.
-        assert!(names(false, false).is_empty());
+        assert_eq!(
+            Selection::from_cli(&cli).unwrap(),
+            Selection::Explicit(vec![LinuxInput::Auditd, LinuxInput::Syslog])
+        );
     }
 
-    #[cfg(feature = "sysmon")]
     #[test]
-    fn test_sysmon_flavour_carries_tail_only_with_syslog_file() {
-        let has_sysmon = |syslog_ok| {
-            select_collectors(true, syslog_ok)
+    fn test_selection_rejects_unknown_and_conflicting_sources() {
+        let unknown = CliArgs {
+            inputs: Some(vec!["journald".to_string()]),
+            ..CliArgs::default()
+        };
+        let error = Selection::from_cli(&unknown).unwrap_err().to_string();
+        assert!(error.contains("unknown Linux input `journald`"), "{error}");
+
+        let conflicting = CliArgs {
+            inputs: Some(vec!["ebpf".to_string(), "sysmon".to_string()]),
+            ..CliArgs::default()
+        };
+        let error = Selection::from_cli(&conflicting).unwrap_err().to_string();
+        assert!(error.contains("alternative process sources"), "{error}");
+    }
+
+    #[test]
+    fn test_resolve_auto_prefers_ebpf_over_tail() {
+        assert_eq!(
+            resolve(&Selection::Auto, caps(true, true, true, false)),
+            vec![LinuxInput::Auditd, LinuxInput::Syslog, LinuxInput::Sysmon]
+        );
+        assert_eq!(
+            resolve(&Selection::Auto, caps(true, true, true, true)),
+            vec![LinuxInput::Auditd, LinuxInput::Syslog, LinuxInput::Ebpf]
+        );
+        assert_eq!(
+            resolve(&Selection::Auto, caps(false, false, false, false)),
+            Vec::<LinuxInput>::new()
+        );
+    }
+
+    #[test]
+    fn test_resolve_explicit_keeps_order() {
+        let selection = Selection::Explicit(vec![LinuxInput::Syslog, LinuxInput::Auditd]);
+        assert_eq!(
+            resolve(&selection, caps(true, true, true, true)),
+            vec![LinuxInput::Syslog, LinuxInput::Auditd]
+        );
+    }
+
+    #[cfg(feature = "auditd")]
+    #[test]
+    fn test_validate_rejects_unavailable_source() {
+        let selection = Selection::Explicit(vec![LinuxInput::Auditd]);
+        let error = validate(&selection, caps(false, true, true, false))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("auditd log was not found"), "{error}");
+    }
+
+    #[cfg(not(feature = "ebpf"))]
+    #[test]
+    fn test_validate_rejects_uncompiled_source() {
+        let selection = Selection::Explicit(vec![LinuxInput::Ebpf]);
+        let error = validate(&selection, caps(true, true, true, false))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("not compiled into this build"), "{error}");
+    }
+
+    #[test]
+    fn test_build_collectors_honours_selection() {
+        let names = |sources: &[LinuxInput]| -> Vec<&'static str> {
+            build_collectors(sources, false)
+                .unwrap()
                 .iter()
-                .any(|(n, _)| *n == "sysmon")
+                .map(|(name, _)| *name)
+                .collect()
         };
-        assert!(has_sysmon(true));
-        assert!(!has_sysmon(false));
+        #[cfg(feature = "auditd")]
+        assert_eq!(names(&[LinuxInput::Auditd]), vec!["auditd"]);
+        #[cfg(feature = "builtin")]
+        assert_eq!(names(&[LinuxInput::Syslog]), vec!["syslog"]);
+        #[cfg(feature = "sysmon")]
+        assert_eq!(names(&[LinuxInput::Sysmon]), vec!["sysmon"]);
+        assert!(names(&[]).is_empty());
+    }
+
+    #[test]
+    fn test_regression_format_follows_selected_source() {
+        let auditd = LinuxCollector {
+            sources: vec![LinuxInput::Auditd],
+            fallback_sysmon: false,
+        };
+        assert!(matches!(auditd.regression_format(), DataFormat::Log));
+
+        let ebpf = LinuxCollector {
+            sources: vec![LinuxInput::Ebpf],
+            fallback_sysmon: false,
+        };
+        assert!(matches!(ebpf.regression_format(), DataFormat::Json));
     }
 
     struct FakeProducer {

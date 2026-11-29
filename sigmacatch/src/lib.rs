@@ -3,8 +3,9 @@
 
 //! Single `sigmacatch` package: one binary (`sigmacatch`) plus a second
 //! artifact (`regressiondata-check`). Cargo features select which input crates
-//! are linked in: `winevt` (default) and `evtx` everywhere, `etw` and `driver`
-//! on Windows, `auditd`/`builtin`/`sysmon`/`ebpf` on Linux, `macos` on macOS.
+//! are linked in: `winevt`, `evtx`, `auditd`, `builtin`, `sysmon` and `macos`
+//! are on by default where the platform supports them; `etw`/`driver` on
+//! Windows and `ebpf` on Linux stay opt-in.
 //!
 //! The shared data model and configuration live in [`sigmacatch_core`], the
 //! Sigma engine in `sigmacatch-detection`, and the collection → detection →

@@ -10,7 +10,7 @@
 //! a global tracing subscriber and the pipeline resolves `config.yaml` and
 //! `logs/` against the process cwd (`set_current_dir`).
 
-#![cfg(feature = "builtin")]
+#![cfg(all(target_os = "linux", feature = "builtin"))]
 
 mod common;
 use common::SSHD_RULE;
@@ -46,9 +46,9 @@ impl CollectorKind for EmptyChannelsKind {
     ) -> Option<Vec<String>> {
         Some(Vec::new())
     }
-    fn build(&self, _channels: &[String]) -> Box<dyn EventProducer> {
+    fn build(&self, _channels: &[String]) -> anyhow::Result<Box<dyn EventProducer>> {
         self.built.store(true, std::sync::atomic::Ordering::SeqCst);
-        Box::new(NoopProducer)
+        Ok(Box::new(NoopProducer))
     }
     fn regression_format(&self) -> DataFormat {
         DataFormat::Log

@@ -1,10 +1,11 @@
 # Architecture
 
-One binary, `sigmacatch`, captures real OS events, matches them against
-[SigmaHQ](https://github.com/SigmaHQ/sigma) rules and writes regression data.
-Cargo features select which inputs are compiled in and `main.rs` picks the
-runtime input. A second binary, `regressiondata-check`, validates regression
-data without a collector.
+Each build produces one collector binary, `sigmacatch`, which captures real OS
+events, matches them against [SigmaHQ](https://github.com/SigmaHQ/sigma) rules
+and writes regression data. Cargo features select which inputs are compiled in,
+`main.rs` picks the runtime input, and `--inputs` narrows the Linux set. A
+second binary, `regressiondata-check`, validates regression data without a
+collector.
 
 The cargo workspace has 20 members: the binary, the common library, the
 detection engine, the runner, one crate per collector and per persist backend,

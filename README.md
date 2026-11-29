@@ -33,7 +33,7 @@ SigmaHQ pull requests.
 ```bash
 git clone https://github.com/frack113/sigmacatch.git
 cd sigmacatch
-cargo build --release -p sigmacatch   # default features: Windows live Event Log
+cargo build --release -p sigmacatch   # default features: the host's stable inputs
 ./target/release/sigmacatch           # first run writes config.yaml, then stops
 ```
 

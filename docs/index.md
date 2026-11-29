@@ -26,25 +26,25 @@ in [Layout](dev/layout.md) and [Architecture](dev/architecture.md).
 ## Quick start
 
 ```bash
-# Windows (default features — Event Log channels):
+# Windows (default features — Event Log channels + one-shot EVTX):
 cargo build --release -p sigmacatch
 ./target/release/sigmacatch            # winevt
 
-# Windows without Sysmon (Event Log + ETW, or + kernel driver):
+# Windows with native ETW (or + kernel driver):
 cargo build --release -p sigmacatch --features etw
 cargo build --release -p sigmacatch --features etw,driver
 
-# Linux (auditd + builtin syslog, no root):
-cargo build --release -p sigmacatch --no-default-features --features auditd,builtin
-./target/release/sigmacatch            # auditd + builtin syslog
+# Linux (default features — auditd + syslog + Sysmon + EVTX, no root):
+cargo build --release -p sigmacatch
+./target/release/sigmacatch            # every available Linux source
 
-# One-shot EVTX (cross-platform):
+# One-shot EVTX only (cross-platform, minimal build):
 cargo build --release -p sigmacatch --no-default-features --features evtx
 ./target/release/sigmacatch --evtx /path/to/evtx/dir
 ```
 
-The full feature matrix (`sysmon`, `ebpf`), the kernel-driver build, the
-`regressiondata-check` validation binary and the build/test commands are in
+The eBPF variant and the kernel-driver build, the `regressiondata-check`
+validation binary and the full build/test commands are in
 [build.md](dev/build.md). The first run generates a `config.yaml` that must be
 edited before the next run — the end-to-end setup is in
 [Getting started](getting-started.md).

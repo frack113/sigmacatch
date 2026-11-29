@@ -541,8 +541,8 @@ impl CollectorKind for MacosEsCollector {
         None
     }
 
-    fn build(&self, _channels: &[String]) -> Box<dyn EventProducer> {
-        Box::new(self.clone())
+    fn build(&self, _channels: &[String]) -> Result<Box<dyn EventProducer>> {
+        Ok(Box::new(self.clone()))
     }
 
     fn regression_format(&self) -> DataFormat {

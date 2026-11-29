@@ -24,6 +24,38 @@ fn run_in(cwd: &Path, args: &[&str]) -> (i32, String) {
     (output.status.code().unwrap_or(-1), text)
 }
 
+/// An unknown source is rejected by the Linux dispatch before any config or
+/// source lookup, so a typo cannot silently run the default set.
+#[cfg(all(
+    target_os = "linux",
+    any(
+        feature = "auditd",
+        feature = "builtin",
+        feature = "sysmon",
+        feature = "ebpf"
+    )
+))]
+#[test]
+fn unknown_linux_input_is_rejected_before_config() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (code, text) = run_in(dir.path(), &["--inputs", "journald"]);
+    assert_ne!(code, 0, "unknown input must fail: {text}");
+    assert!(text.contains("unknown Linux input `journald`"), "{text}");
+}
+
+/// `--inputs` only applies to the live Linux collectors; combining it with the
+/// one-shot EVTX pass is rejected before any config or source lookup.
+#[test]
+fn inputs_and_evtx_are_mutually_exclusive() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (code, text) = run_in(dir.path(), &["--evtx", "/tmp", "--inputs", "auditd"]);
+    assert_ne!(code, 0, "conflict must fail: {text}");
+    assert!(
+        text.contains("--inputs cannot be combined with --evtx"),
+        "{text}"
+    );
+}
+
 /// Write a config.yaml whose sigma repo is the relative `sigma` dir and whose
 /// git section bypasses every network precondition.
 fn write_config(cwd: &Path) {

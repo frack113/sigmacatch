@@ -16,70 +16,83 @@
 
 ## Cargo features
 
-One binary `sigmacatch` (plus the standalone `regressiondata-check`
-validator); the **cargo features** select which inputs are compiled in:
+Each build produces one `sigmacatch` binary (plus the standalone
+`regressiondata-check` validator); the **cargo features** select which inputs
+are compiled in, and `--inputs` narrows the Linux set at runtime:
 
 | Feature | Input | Platform | Default? |
 |---|---|---|---|
 | `winevt` | Windows Event Log live (`EvtQueryW` → `EvtNext` → `EvtRender`) | Windows | yes |
 | `etw` | native ETW sessions + TDH decode (Sysmon-schema events, no Sysmon) | Windows | no |
 | `driver` | client of the `sigmacatch` kernel sensor (implies `etw`) | Windows | no |
-| `evtx` | EVTX files one-shot, pure Rust | any | no |
-| `auditd` | auditd `/var/log/audit/audit.log` | Linux | no |
-| `builtin` | builtin syslog (central, authpriv, cron) | Linux | no |
-| `sysmon` | Sysmon-for-Linux XML tail (depends on `builtin`) | Linux | no |
+| `evtx` | EVTX files one-shot, pure Rust | any | yes |
+| `auditd` | auditd `/var/log/audit/audit.log` | Linux | yes |
+| `builtin` | builtin syslog (central, authpriv, cron) | Linux | yes |
+| `sysmon` | Sysmon-for-Linux XML tail (depends on `builtin`) | Linux | yes |
 | `ebpf` | native eBPF probes (process/network/file/DNS) | Linux | no |
-| `macos` | Endpoint Security (native client + `eslogger` fallback) | macOS | no |
+| `macos` | Endpoint Security (native client + `eslogger` fallback) | macOS | yes |
 
 At runtime `--evtx <PATH>` selects the one-shot EVTX input; on Windows the
 collector runs the Event Log channels next to exactly one process source (the
 kernel driver when loaded, native ETW otherwise); on Linux every compiled **and
-available** input runs in parallel. Bail at startup if no source is found.
-The collectors' full specification (tailed files, guards, parsing) lives in
-[Collectors](collectors/index.md); the runtime selection is documented in
+available** input runs in parallel unless `--inputs` selects a subset. Bail at
+startup if no source is found or if an explicit `--inputs` source is not
+available. The collectors' full specification (tailed files, guards, parsing)
+lives in [Collectors](collectors/index.md); the runtime selection is documented
+in [cli.md](../user/cli.md#linux-which-sources-run) and
 [cli.md](../user/cli.md#windows-which-sources-run).
 
 ## Linux
 
 ```bash
-# auditd + builtin syslog (base features, no root)
-cargo build --release -p sigmacatch --no-default-features --features auditd,builtin
+# Standard Linux build: auditd + builtin syslog + Sysmon tail + one-shot EVTX.
+# No root requirement; `--inputs` selects a subset at runtime.
+cargo build --release -p sigmacatch --no-default-features --features auditd,builtin,sysmon,evtx
 
-# + Sysmon-for-Linux tail
-cargo build --release -p sigmacatch --no-default-features --features auditd,builtin,sysmon
-
-# + native eBPF probes (root/CAP_BPF+CAP_PERFMON required at runtime, kernel 5.14+/BTF,
+# Native eBPF probes (root/CAP_BPF+CAP_PERFMON required at runtime, kernel 5.14+/BTF,
 #   nightly toolchain + bpf-linker to build the probes). Without that toolchain a local
-#   build embeds an empty placeholder that the loader rejects; a build without `sysmon`
-#   then runs auditd/syslog with no sysmon source. On CI an empty placeholder is a hard
-#   build error, never a fallback.
+#   build embeds an empty placeholder that the loader rejects; the build then runs
+#   auditd/syslog with no eBPF source. On CI an empty placeholder is a hard build error,
+#   never a fallback. eBPF stays a separate artefact: its runtime contract (privileges,
+#   JSON output) is different from the standard build.
 cargo build --release -p sigmacatch --no-default-features --features auditd,builtin,ebpf
 
-# Lint (separate variants — sysmon and ebpf are never merged into a single build)
-cargo clippy -p sigmacatch --no-default-features --features auditd,builtin,sysmon -- -W warnings
+# Lint (the eBPF toolchain and runtime contract keep the variants separate)
+cargo clippy -p sigmacatch --no-default-features --features auditd,builtin,sysmon,evtx -- -W warnings
 cargo clippy -p sigmacatch --no-default-features --features auditd,builtin,ebpf -- -W warnings
 ```
 
+A minimal build without the Sysmon tail or EVTX writer remains possible by
+dropping those features; the release ships the standard superset.
+
 The Linux release archive follows the `ubuntu-latest` runner image, so its
 glibc requirement moves with that image (Ubuntu 26.04 currently means glibc
-2.42). Build locally on an older LTS if you need broader compatibility.
+2.42). Build locally on an older LTS if you need broader compatibility. The
+archive contains `sigmacatch-linux-sysmon` (standard) and
+`sigmacatch-linux-ebpf`.
 
 `SIGMACATCH_EBPF_OBJECT` may point at a prebuilt probe object. It must be
 built from the current wire format and expose the `EVENTS_ABI_V2` map; an
 older object is rejected at load time instead of decoding records with stale
 layouts.
 
-The `winevt` feature (default) compiles as no-op stubs on Linux: toggling to
-a Linux build always uses `--no-default-features`.
+The `winevt` feature compiles as no-op stubs on Linux. The default feature set
+also includes the Linux inputs, so a plain `cargo build` produces a working
+Linux collector; `--no-default-features` is only needed for a minimal build.
 
 ## Windows
 
 ```bash
-cargo build --release -p sigmacatch                        # winevt (default feature)
-cargo build --release -p sigmacatch --features evtx        # + one-shot EVTX
+cargo build --release -p sigmacatch                        # winevt + evtx (default)
 cargo build --release -p sigmacatch --features etw         # + native ETW (no Sysmon)
 cargo build --release -p sigmacatch --features etw,driver  # + kernel sensor client
+cargo build --release -p sigmacatch --no-default-features --features winevt  # winevt only
 ```
+
+The release ships two Windows collector binaries:
+`sigmacatch-windows-sysmon.exe` (`winevt,evtx`, Event Log route) and
+`sigmacatch-windows-etw.exe` (`winevt,evtx,etw,driver`, native ETW/driver
+route). Both include the one-shot EVTX writer.
 
 The **winevt** collector uses the native Winevt API on the resolved channels
 and requires admin rights for the `Security` and `System` channels. The
@@ -112,16 +125,20 @@ settings. Driver and collector both depend on `sensor/windows/protocol/`
 (`sigmacatch-driver-protocol`: wire record + IOCTLs, protocol version 6): a
 mismatched pair logs a warning and the collector runs on ETW alone.
 
-> The `etw` feature has no dedicated CI job — the Windows CI job builds
-> `winevt` and `winevt+evtx`. Cross-build it before a PR:
-> `cargo xwin build --release --target x86_64-pc-windows-msvc -p sigmacatch --features winevt,etw`.
+> The Windows CI job builds and clippies both Windows flavours, including
+> `winevt,evtx,etw,driver`. Cross-build the ETW route locally when touching it:
+> `cargo xwin build --release --target x86_64-pc-windows-msvc -p sigmacatch
+> --no-default-features --features winevt,evtx,etw,driver`.
 
 ## macOS
 
 ```bash
-cargo build --release -p sigmacatch --no-default-features --features macos
+cargo build --release -p sigmacatch --no-default-features --features macos,evtx
 cargo test -p sigmacatch --no-default-features --features macos
 ```
+
+The release binary also includes the cross-platform `evtx` one-shot input, so
+`--evtx` works on every platform.
 
 `Backend::Auto` tries the native `endpoint-sec` client and falls back to
 Apple's `eslogger` when the binary is not entitled. On a stock machine with SIP
@@ -137,17 +154,21 @@ and `x86_64-apple-darwin` linkers need the macOS SDK and its frameworks. The C
 dependencies (tree-sitter) do not cross-compile without that SDK either, so the
 macOS CI jobs are the build and test gate; use a Mac for a local build. Releases
 ship two archives, built natively on `macos-latest` (arm64,
-`aarch64-apple-darwin`) and `macos-15-intel` (x86_64, `x86_64-apple-darwin`).
+`aarch64-apple-darwin`) and `macos-15-intel` (x86_64, `x86_64-apple-darwin`):
+`sigmacatch-macos-arm.tar.gz` / `sigmacatch-macos-x86.tar.gz`, each containing
+`sigmacatch-macos-arm` / `sigmacatch-macos-x86`.
 
 ## Windows cross-compilation (from Linux)
 
 ```bash
-# winevt (default)
+# default features (winevt + evtx)
 cargo xwin build --release --target x86_64-pc-windows-msvc -p sigmacatch
-# winevt + evtx (to deploy on the collection VM)
-cargo xwin build --release --target x86_64-pc-windows-msvc -p sigmacatch --features winevt,evtx
+# winevt + evtx only (lean)
+cargo xwin build --release --target x86_64-pc-windows-msvc -p sigmacatch \
+  --no-default-features --features winevt,evtx
 # winevt + etw (no driver: the driver crate needs the WDK on Windows)
-cargo xwin build --release --target x86_64-pc-windows-msvc -p sigmacatch --features winevt,etw
+cargo xwin build --release --target x86_64-pc-windows-msvc -p sigmacatch \
+  --no-default-features --features winevt,etw
 # the standalone validator
 cargo xwin build --release --target x86_64-pc-windows-msvc -p sigmacatch --bin regressiondata-check
 ```

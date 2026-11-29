@@ -3,6 +3,8 @@
 
 # Rust
 /target/
+# Nested probe build (collector/ebpf/build.rs)
+/sensor/ebpf/target/
 
 # application
 *.log

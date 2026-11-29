@@ -43,12 +43,12 @@ impl CollectorKind for EvtxCollector {
         None
     }
 
-    fn build(&self, _channels: &[String]) -> Box<dyn EventProducer> {
+    fn build(&self, _channels: &[String]) -> Result<Box<dyn EventProducer>> {
         let mut collector = sigmacatch_core::evtx_reader::EventCollector::new();
         for path in &self.files {
             collector.add_file(path.clone());
         }
-        Box::new(collector)
+        Ok(Box::new(collector))
     }
 
     fn live_capture(&self) -> bool {
@@ -217,7 +217,7 @@ mod tests {
         let collector = EvtxCollector {
             files: vec![fixture.clone()],
         };
-        let producer = collector.build(&[]);
+        let producer = collector.build(&[]).unwrap();
         let (tx, mut rx) = tokio::sync::mpsc::channel::<sigmacatch_core::types::Event>(256);
         let (_stop_tx, stop_rx) = tokio::sync::watch::channel(false);
 

@@ -25,12 +25,14 @@ The `sysmon` and `ebpf` features add a dedicated collector:
   Sysmon-shaped JSON, mapped through the Linux field pipeline and injected via the same
   engine. Fork lineage, `accept(NULL)`, `recvfrom(NULL)` and `execveat(AT_EMPTY_PATH)` are
   handled explicitly. Runtime requirements: root, CAP_SYS_ADMIN, or both CAP_BPF+CAP_PERFMON
-  (`has_required_privileges`; without them `sigmacatch/src/orchestrators/linux.rs` bails) + a
-  kernel with BTF — that last one is only discovered when the probe loads. SHA256 hashing of images is calculated
+  (`has_required_privileges`; an automatic eBPF run bails without them, and
+  `--inputs auditd,syslog` opts out) + a kernel with BTF — that last one is only
+  discovered when the probe loads. SHA256 hashing of images is calculated
   userspace with cache (path,mtime). The probe embeds an `EVENTS_ABI_V2` marker; a prebuilt
-  `SIGMACATCH_EBPF_OBJECT` without it is rejected. A failed probe load at runtime warns and
-  continues **without** any sysmon source; only a build with both `ebpf` and `sysmon`
-  features falls back to the Sysmon-for-Linux syslog tail.
+  `SIGMACATCH_EBPF_OBJECT` without it is rejected. A failed probe load aborts an
+  explicit eBPF run, or an automatic one without a fallback; an automatic run
+  in a build with both `ebpf` and `sysmon` falls back to the Sysmon-for-Linux
+  syslog tail when its file is available.
 - **Sysmon-for-Linux tail (feature `sysmon`)** — central syslog
   lines tagged `sysmon` whose body is winevt XML (`parse_winevt_xml_both`, one parse for both
   views) → logsource

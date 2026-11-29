@@ -2,7 +2,7 @@
 
 `sigmacatch` is the collector binary: it captures live events (the Windows
 Event Log channels next to one process source — the kernel driver when loaded,
-native ETW otherwise — or every compiled Linux input in parallel) and writes
+native ETW otherwise — or the selected Linux inputs in parallel) and writes
 SigmaHQ regression data. The one-shot EVTX pass is the `--evtx` flag below.
 
 The standalone validator has its own page:
@@ -30,6 +30,8 @@ sigmacatch [OPTIONS]
                       fails if the `evtx` feature is not compiled in)
       --hir-cache <PATH> Persistent HIR cache file (warm-start: skip rule
                       recompilation on next run; empty = compile every run)
+      --inputs <LIST> Linux sources to run, comma-separated (auditd, syslog,
+                      sysmon, ebpf; default: all available)
   --help, -h         Print help and exit
 ```
 
@@ -66,7 +68,8 @@ sigmacatch --evtx <EVTX_PATH> [OPTIONS]
 ```
 
 It supports the common flags (`-a`, `-c`, `-o`, `-v`, `-n`, `--author`,
-`--branch`). `-r/--max-runs N` is not ignored: the pass generates on the same
+`--branch`); `--inputs` is not compatible with `--evtx` (the one-shot pass has
+a single input). `-r/--max-runs N` is not ignored: the pass generates on the same
 30-second cycle and stops after N cycles, then drains the already-running
 enumeration for up to 10 s and generates one last time — a very small limit can
 therefore still capture what it drained, and a large directory is cut short
@@ -78,15 +81,45 @@ The sigma repository and the regression output come from the config
 directory); regression data is written under
 `<sigma_repo_path>/regression_data`.
 
+## Linux: which sources run
+
+Without `--inputs`, every compiled and available source runs in parallel (the
+historical behaviour). `--inputs` selects a subset:
+
+| Value | Source |
+|---|---|
+| `auditd` | auditd log at `/var/log/audit/audit.log` |
+| `syslog` | builtin syslog files (central, authpriv, cron) |
+| `sysmon` | Sysmon-for-Linux XML tail (requires the syslog file) |
+| `ebpf` | native eBPF probes (requires root or CAP_BPF+CAP_PERFMON) |
+
+`ebpf` and `sysmon` are alternative process sources and cannot be combined.
+Naming a source that is not compiled in, or not available at startup, is a
+clear error rather than a silent fallback:
+
+```bash
+sigmacatch --inputs auditd,syslog          # no eBPF, no privilege requirement
+sigmacatch --inputs ebpf                   # fail fast if privileges are missing
+```
+
+The release Linux archive carries `sigmacatch-linux-sysmon` (standard:
+`auditd`, `syslog`, `sysmon`, `evtx`) and `sigmacatch-linux-ebpf` (`auditd`,
+`syslog`, `ebpf`).
+
 ## Windows: which sources run
 
-There is no flag for this — the build and the machine decide:
+There is no flag for this — the binary name and the machine decide:
 
-| Build | Sources |
-|---|---|
-| `winevt` (default) | Event Log channels only |
-| `winevt,etw` | Event Log channels + native ETW, no Sysmon needed |
-| `winevt,etw,driver` | Event Log channels + the kernel driver when it is loaded, else native ETW |
+| Binary | Build | Sources |
+|---|---|---|
+| `sigmacatch-windows-sysmon.exe` | `winevt,evtx` | Event Log channels (the Sysmon channel is collected when the loaded rules request it and Sysmon is installed) + one-shot EVTX |
+| `sigmacatch-windows-etw.exe` | `winevt,evtx,etw,driver` | Event Log channels + native ETW, no Sysmon needed; the kernel driver when loaded, else native ETW; + one-shot EVTX |
+
+The `-sysmon` binary is the Event Log route and does not require Sysmon for
+Windows. The `-etw` binary is the native route; it still reads the Event Log
+channels and adds ETW/driver. Source builds use the same features:
+`cargo build` is `winevt+evtx`; add `--features etw,driver` for the native
+route.
 
 On macOS the `macos` feature selects the single Endpoint Security collector
 (`macos-es`): the native `endpoint-sec` client when the binary is entitled,
