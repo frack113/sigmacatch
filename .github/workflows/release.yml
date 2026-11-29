@@ -131,15 +131,15 @@ jobs:
   # No macOS SDK on the Linux runners: the ES binary is built natively on both
   # macOS architectures, like the build/test/clippy gates.
   build-macos:
-    name: Build macOS executable (${{ matrix.arch }})
+    name: Build macOS executable (${{ matrix.name }})
     strategy:
       fail-fast: false
       matrix:
         include:
           - runner: macos-latest
-            arch: arm64
+            name: arm
           - runner: macos-15-intel
-            arch: x86_64
+            name: x86
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
@@ -157,15 +157,16 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          cp target/release/sigmacatch target/release/regressiondata-check dist/
-          (cd dist && shasum -a 256 *) > SHA256SUMS.macos-${{ matrix.arch }}
-          tar -czf sigmacatch-macos-${{ matrix.arch }}.tar.gz -C dist .
+          cp target/release/sigmacatch dist/sigmacatch-macos-${{ matrix.name }}
+          cp target/release/regressiondata-check dist/
+          (cd dist && shasum -a 256 *) > SHA256SUMS.macos-${{ matrix.name }}
+          tar -czf sigmacatch-macos-${{ matrix.name }}.tar.gz -C dist .
       - uses: actions/upload-artifact@v7.0.2
         with:
-          name: sigmacatch-macos-${{ matrix.arch }}
+          name: sigmacatch-macos-${{ matrix.name }}
           path: |
-            sigmacatch-macos-${{ matrix.arch }}.tar.gz
-            SHA256SUMS.macos-${{ matrix.arch }}
+            sigmacatch-macos-${{ matrix.name }}.tar.gz
+            SHA256SUMS.macos-${{ matrix.name }}
 
   github:
     name: Create GitHub release
