@@ -142,3 +142,20 @@ fn legacy_info_yml_is_invalid_and_never_rewritten() {
     );
     let _ = fs::remove_dir_all(&tmp);
 }
+
+/// The removed flag and any typo must fail, not "succeed" while normalizing
+/// nothing.
+#[test]
+fn unknown_and_renamed_flags_exit_non_zero() {
+    let out = run(&["--fix"]);
+    assert_eq!(out.status.code(), Some(2), "--fix must not exit 0");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("renamed --lint"),
+        "the error must name the replacement, got: {err}"
+    );
+
+    let out = run(&["--lnit"]);
+    assert_eq!(out.status.code(), Some(2), "a typo must not exit 0");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Unknown argument: --lnit"));
+}

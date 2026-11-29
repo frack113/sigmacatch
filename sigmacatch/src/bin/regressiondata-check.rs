@@ -401,9 +401,15 @@ fn main() -> anyhow::Result<()> {
                 println!("{HELP}");
                 return Ok(());
             }
+            "--fix" => {
+                // The old name. Succeeding silently would leave a CI step that
+                // normalizes nothing; the rename is a hard error.
+                eprintln!("--fix was renamed --lint — nothing was written\n\n{HELP}");
+                std::process::exit(2);
+            }
             other => {
-                eprintln!("Unknown argument: {other}");
-                return Ok(());
+                eprintln!("Unknown argument: {other}\n\n{HELP}");
+                std::process::exit(2);
             }
         }
         i += 1;

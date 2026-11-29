@@ -33,6 +33,8 @@ regressiondata-check [--json] [--ignore] [--lint] [--path <DIR>]
   understand.
 - `--path <DIR>` — root of the sigma repository (default: `./sigma`).
 - `--help`, `-h` — print usage and exit.
+- An unknown flag, including the old `--fix`, exits 2 with the usage text: a step that
+  normalizes nothing must not report success.
 
 ## What it validates
 
