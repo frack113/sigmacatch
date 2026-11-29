@@ -202,3 +202,56 @@ fn ignore_covers_a_missing_sample() {
     );
     let _ = fs::remove_dir_all(&tmp);
 }
+
+/// The upstream runner's flag, with the upstream meaning: its CI passes
+/// `--ignore-validation`, because a real checkout has uncovered `test`/`stable`
+/// rules. A dangling id stays a failure under the flag.
+#[test]
+fn ignore_validation_downgrades_coverage_to_a_warning() {
+    let tmp = std::env::temp_dir().join("regressiondata-check-cli-coverage");
+    let _ = fs::remove_dir_all(&tmp);
+    let sigma = make_sigma_root(&tmp);
+    fs::create_dir_all(sigma.join("rules")).unwrap();
+    // The entry's own sample is ignored below, so only the coverage check is in
+    // play: one referenced rule, one `stable` rule nothing names.
+    fs::write(
+        sigma.join("rules").join("covered.yml"),
+        "title: Covered\nid: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\nstatus: test\nlevel: low\nlogsource:\n  product: windows\ndetection:\n  selection:\n    EventID: 1\n  condition: selection\n",
+    )
+    .unwrap();
+    fs::write(
+        sigma.join("rules").join("uncovered.yml"),
+        "title: Uncovered\nid: bbbbbbbb-bbbb-4bbb-9bbb-bbbbbbbbbbbb\nstatus: stable\nlevel: low\nlogsource:\n  product: windows\ndetection:\n  selection:\n    EventID: 2\n  condition: selection\n",
+    )
+    .unwrap();
+
+    let out = run(&["--ignore", "--path", sigma.to_str().unwrap()]);
+    assert!(
+        !out.status.success(),
+        "an uncovered stable rule fails by default: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert!(String::from_utf8_lossy(&out.stderr).contains("[FAIL] rule bbbbbbbb"));
+
+    let out = run(&[
+        "--ignore",
+        "--ignore-validation",
+        "--path",
+        sigma.to_str().unwrap(),
+    ]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "the flag must clear the coverage failure; stderr: {stderr}"
+    );
+    assert!(
+        stderr.contains("[WARN] rule bbbbbbbb"),
+        "the uncovered rule must still be reported, got: {stderr}"
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("Warnings:        1"),
+        "the warning is counted in the summary: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let _ = fs::remove_dir_all(&tmp);
+}

@@ -50,6 +50,7 @@ const HELP: &str = "regressiondata-check — validate regression data against lo
       --json        Output results as JSON\n\
       --ignore      Skip invalid entries without counting them\n\
       --lint        Normalize JSON trailing newlines and info.yml indentation; exits 0\n\
+      --ignore-validation  Report an uncovered test/stable rule as a warning instead of a failure\n\
       --path <DIR>  Root of the sigma repository (default: ./sigma)\n\
       --help, -h    Print this help and exit\n\
     \n\
@@ -397,6 +398,7 @@ fn main() -> anyhow::Result<()> {
 
     let mut json_output = false;
     let mut ignore_invalid = false;
+    let mut ignore_validation = false;
     let mut lint = false;
     let mut sigma_path = PathBuf::from("./sigma");
     let mut i = 1;
@@ -404,6 +406,9 @@ fn main() -> anyhow::Result<()> {
         match args[i].as_str() {
             "--json" => json_output = true,
             "--ignore" => ignore_invalid = true,
+            // Same flag, same meaning as the upstream runner's: its own CI
+            // passes it, because a real checkout has uncovered test/stable rules.
+            "--ignore-validation" => ignore_validation = true,
             "--lint" => lint = true,
             "--path" => {
                 if i + 1 >= args.len() {
@@ -467,7 +472,7 @@ fn main() -> anyhow::Result<()> {
     //   direction 1 — every `rules[].id` must resolve to a loaded rule;
     //   direction 2 — every rule with status `test`/`stable` must be named by
     //                 some `info.yml`.
-    let references = validate_references(&rules, &regression, json_output);
+    let references = validate_references(&rules, &regression, json_output, ignore_validation);
     let missing_rule = references.missing_rule.len();
     let untested_rule = references.untested_rule.len();
 
@@ -523,9 +528,22 @@ fn main() -> anyhow::Result<()> {
     // Reference failures count as failures: a rule named by no test entry, or
     // an entry naming no rule, is exactly what upstream CI rejects.
     let mut failed: Vec<CheckFail> = Vec::new();
-    let reference_failures = references.missing_rule.len() + references.untested_rule.len();
+    let missing_rule_failures = references.missing_rule.len();
+    let reference_failures = if ignore_validation {
+        // Coverage is policy: a real checkout is expected to have uncovered
+        // `test`/`stable` rules, which is why upstream's CI passes the same flag.
+        // They are reported as warnings, not counted as checks.
+        for untested in &references.untested_rule {
+            warnings.push(untested.error.clone());
+        }
+        missing_rule_failures
+    } else {
+        missing_rule_failures + references.untested_rule.len()
+    };
     failed.extend(references.missing_rule);
-    failed.extend(references.untested_rule);
+    if !ignore_validation {
+        failed.extend(references.untested_rule);
+    }
     let mut dropped_audit_lines = 0usize;
     let mut ignored = 0usize;
 
@@ -652,6 +670,7 @@ fn validate_references(
     rules: &SigmahqRules,
     regression: &SigmahqRegression,
     json_output: bool,
+    ignore_validation: bool,
 ) -> ReferenceValidation {
     let mut missing_rule = Vec::new();
     let mut referenced: HashSet<Uuid> = HashSet::new();
@@ -705,7 +724,8 @@ fn validate_references(
         }
         let error = format!("rule {id} (status {status}) has no test entry naming it");
         if !json_output {
-            eprintln!("[FAIL] {error}");
+            let tag = if ignore_validation { "WARN" } else { "FAIL" };
+            eprintln!("[{tag}] {error}");
         }
         untested_rule.push(CheckFail {
             rule_name: rule.title.clone(),
@@ -1076,7 +1096,7 @@ mod tests {
         let rules = SigmahqRules::new_from_path(&tmp.join("sigma")).unwrap();
         let regression = SigmahqRegression::new_from_path(&reg_dir).unwrap();
 
-        let rv = validate_references(&rules, &regression, true);
+        let rv = validate_references(&rules, &regression, true, false);
         assert_eq!(rv.missing_rule.len(), 1, "dangling id must be reported");
         assert!(
             rv.missing_rule[0]
@@ -1126,7 +1146,7 @@ mod tests {
         let rules = SigmahqRules::new_from_path(&tmp.join("sigma")).unwrap();
         let regression = SigmahqRegression::new_from_path(&reg_dir).unwrap();
 
-        let rv = validate_references(&rules, &regression, true);
+        let rv = validate_references(&rules, &regression, true, false);
         assert!(rv.missing_rule.is_empty(), "{:?}", rv.missing_rule);
         assert!(
             rv.untested_rule.is_empty(),

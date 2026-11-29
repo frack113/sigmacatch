@@ -30,10 +30,12 @@ set, an auxiliary `.json` is not part of the validity check. For eBPF, the
 
 ## Coverage
 
-A rule whose status is `test` or `stable` must be named by some `info.yml`.
-This is the requirement upstream CI enforces, and `regressiondata-check`
-reports a violation as a failure. `experimental`, `deprecated` and
-`unsupported` rules are not required to be covered.
+A rule whose status is `test` or `stable` should be named by some `info.yml`.
+`regressiondata-check` reports an uncovered rule as a failure, and
+`--ignore-validation` downgrades it to a warning — the upstream runner's flag,
+which its own CI passes because a real checkout still has uncovered rules.
+`experimental`, `deprecated` and `unsupported` rules are never required to be
+covered.
 
 ## `type` must describe the data file
 

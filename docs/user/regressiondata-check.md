@@ -20,12 +20,16 @@ cargo xwin build --release --target x86_64-pc-windows-msvc -p sigmacatch --bin r
 ## Usage
 
 ```text
-regressiondata-check [--json] [--ignore] [--lint] [--path <DIR>]
+regressiondata-check [--json] [--ignore] [--ignore-validation] [--lint] [--path <DIR>]
 ```
 
 - `--json` — outputs JSON instead of human-readable text.
 - `--ignore` — skip invalid entries (missing entry/raw data, empty events)
   without counting them as failures.
+- `--ignore-validation` — report an uncovered `test`/`stable` rule as a warning
+  instead of a failure. The upstream runner has the same flag and its own CI
+  passes it: a real SigmaHQ checkout has uncovered rules, so use it for the
+  documented `--path .` run.
 - `--lint` — report and normalize JSON trailing newlines and `info.yml` indentation
   (it repairs what it reports, then exits 0; a bare run does the actual validation).
   A file it cannot fully place — unparsable YAML, an unknown key — is left
@@ -54,8 +58,9 @@ logtype is skipped.
 4. Id-reference validation, in the two directions that replaced
    `regression_tests_path` (SigmaHQ/sigma#6471):
    - every `rules[].id` in an `info.yml` must resolve to a loaded rule (`Missing rules`)
-   - every rule with status `test` or `stable` must be named by some `info.yml`
-     (`Untested rules`)
+   - every rule with status `test` or `stable` should be named by some `info.yml`
+     (`Untested rules`); `--ignore-validation` downgrades that direction to a
+     warning, as upstream's CI does
 5. Non-blocking warnings: rule ids that are not UUID v4 (upstream SigmaHQ ships some;
    warned, never failed) and rules that failed to compile (lenient mode)
 6. For each `info.yml` entry, for every test case in it, against every rule it names:
@@ -98,8 +103,8 @@ logtype is skipped.
 The summary also reports, when non-zero: `Missing rules`, `Untested rules`,
 `Ignored`, `Skipped`, `Dropped lines` and `Warnings`, followed by the
 `Failed rules` list (`FAIL <rule_name> — <error>`) when anything failed. A
-failing summary exits 1 (detection failures, dangling rule references or
-uncovered `test`/`stable` rules).
+failing summary exits 1 (detection failures, dangling rule references or — unless
+`--ignore-validation` — uncovered `test`/`stable` rules).
 
 **Example:**
 
@@ -107,7 +112,7 @@ uncovered `test`/`stable` rules).
 regressiondata-check
 regressiondata-check --json --ignore
 # from the root of a sigma repository checkout (e.g. CI/CD on SigmaHQ/sigma):
-regressiondata-check --path .
+regressiondata-check --ignore-validation --path .
 regressiondata-check --lint --path .
 ```
 
