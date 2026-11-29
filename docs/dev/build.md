@@ -57,7 +57,7 @@ cargo build --release -p sigmacatch --no-default-features --features auditd,buil
 #   JSON output) is different from the standard build.
 cargo build --release -p sigmacatch --no-default-features --features auditd,builtin,ebpf
 
-# Lint (the eBPF toolchain is the only reason the variants stay separate)
+# Lint (the eBPF toolchain and runtime contract keep the variants separate)
 cargo clippy -p sigmacatch --no-default-features --features auditd,builtin,sysmon,evtx -- -W warnings
 cargo clippy -p sigmacatch --no-default-features --features auditd,builtin,ebpf -- -W warnings
 ```
@@ -89,10 +89,10 @@ cargo build --release -p sigmacatch --features etw,driver  # + kernel sensor cli
 cargo build --release -p sigmacatch --no-default-features --features winevt  # winevt only
 ```
 
-The release ships two Windows binaries: `sigmacatch-windows-sysmon.exe`
-(`winevt,evtx`, Event Log route) and `sigmacatch-windows-etw.exe`
-(`winevt,evtx,etw,driver`, native ETW/driver route). Both include the
-one-shot EVTX writer.
+The release ships two Windows collector binaries:
+`sigmacatch-windows-sysmon.exe` (`winevt,evtx`, Event Log route) and
+`sigmacatch-windows-etw.exe` (`winevt,evtx,etw,driver`, native ETW/driver
+route). Both include the one-shot EVTX writer.
 
 The **winevt** collector uses the native Winevt API on the resolved channels
 and requires admin rights for the `Security` and `System` channels. The
@@ -125,9 +125,10 @@ settings. Driver and collector both depend on `sensor/windows/protocol/`
 (`sigmacatch-driver-protocol`: wire record + IOCTLs, protocol version 6): a
 mismatched pair logs a warning and the collector runs on ETW alone.
 
-> The Windows CI job builds and clippies both release flavours, including
+> The Windows CI job builds and clippies both Windows flavours, including
 > `winevt,evtx,etw,driver`. Cross-build the ETW route locally when touching it:
-> `cargo xwin build --release --target x86_64-pc-windows-msvc -p sigmacatch --features winevt,etw,driver`.
+> `cargo xwin build --release --target x86_64-pc-windows-msvc -p sigmacatch
+> --no-default-features --features winevt,evtx,etw,driver`.
 
 ## macOS
 

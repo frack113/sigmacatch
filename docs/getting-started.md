@@ -74,8 +74,9 @@ Every other key has a working default. Re-run the same command.
 2. A working branch `sigmacatch/<YYYYMMDD>` is created from it.
 3. The collector starts — the live Winevt collector together with one process
    source on Windows (the `sigmacatch` kernel driver when it is loaded, native
-   ETW otherwise), or every compiled and available Linux input in parallel —
-   and the engine evaluates events against the loaded rules.
+   ETW otherwise), or the selected Linux inputs in parallel (every compiled and
+   available source by default) — and the engine evaluates events against the
+   loaded rules.
 4. Every 30 s, matched events are written as regression data under
    `./sigma/regression_data/` — one commit per captured rule.
 5. With `git.contrib: true` (or `--contrib`), the branch is pushed to your

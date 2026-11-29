@@ -112,7 +112,7 @@ There is no flag for this — the binary name and the machine decide:
 
 | Binary | Build | Sources |
 |---|---|---|
-| `sigmacatch-windows-sysmon.exe` | `winevt,evtx` | Event Log channels (including `Microsoft-Windows-Sysmon/Operational` when Sysmon is installed) + one-shot EVTX |
+| `sigmacatch-windows-sysmon.exe` | `winevt,evtx` | Event Log channels (the Sysmon channel is collected when the loaded rules request it and Sysmon is installed) + one-shot EVTX |
 | `sigmacatch-windows-etw.exe` | `winevt,evtx,etw,driver` | Event Log channels + native ETW, no Sysmon needed; the kernel driver when loaded, else native ETW; + one-shot EVTX |
 
 The `-sysmon` binary is the Event Log route and does not require Sysmon for
