@@ -59,6 +59,6 @@ their EventIDs — `ps_module` (4103), `ps_script` (4104) → `service: powershe
 Classic PowerShell events (400/600/800 …) emit `<Data>` elements **without** a `Name`
 attribute: the parser exposes them under positional keys (`Data0`, `Data1`, …), and
 `inject_logsource_fields_for` surfaces the `EventData` content under the generic Sigma
-`Data` field for the two categories that use it — `ps_classic_start` (400) and
-`ps_classic_script` (800); `ps_classic_provider_start` (600) gets no `Data` field (rsigma has
-no dedicated `powershell_classic` field mapping).
+`Data` field (rsigma has no dedicated `powershell_classic` mapping) for the two categories that
+use it — `ps_classic_start` (400) and `ps_classic_script` (800). `ps_classic_provider_start`
+(600) gets no `Data` field.

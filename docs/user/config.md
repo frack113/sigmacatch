@@ -28,8 +28,8 @@ git:
 log:
   level_file: debug             # debug | info | warn | error
 filter:
-  product: ""                   # empty = the collector applies its own product (windows/linux/macos);
-                                # set it to pin one product explicitly
+  # product: windows            # omit for the collector's own product (windows/linux/macos);
+                                # any value, "" included, is explicit and disables that default
   # min_status: stable          # keep only rules with status >= this (values below)
   # min_level: critical         # keep only rules with level >= this (values below)
   author: ""                    # keep only rules authored by this author (empty = no filter)
@@ -76,15 +76,16 @@ All filters are optional; unset means no filtering.
 
 | Key | Default | Description |
 |---|---|---|
-| `product` | collector product | SigmaHQ product to keep: `windows`, `linux`, or `macos`. An explicit value always wins; when the key is absent, the collector applies its own product (`windows`, `linux`, or `macos`). Empty = no product filter. |
+| `product` | collector product | SigmaHQ product to keep: `windows`, `linux`, or `macos`. An explicit value always wins; the key counts as explicit as soon as it is present, so `""` means **no product filter**. Omit it to let the collector apply its own product. |
 | `min_status` | *(unset)* | Keep only rules whose status ranks at or above this: `unsupported` < `deprecated` < `experimental` < `test` < `stable`. |
 | `min_level` | *(unset)* | Keep only rules whose level ranks at or above this: `informational` < `low` < `medium` < `high` < `critical`. |
 | `author` | *(unset)* | Keep only rules authored by this author (normalized). |
 | `max_rule_size` | `1048576` | Reject rules whose YAML exceeds this many bytes. Range 1024..10485760 (10MB). |
 
-> On Linux, set `product: linux` or leave the key empty so the collector default applies.
-> Any non-empty value is explicit and is never overridden automatically — including the
-> `windows` an older `config.yaml` may carry from a previous default.
+> On Linux, set `product: linux` or leave the key out so the collector default applies. The
+> key counts as explicit as soon as it is present: `product: ""` disables the product filter
+> instead of restoring the default, and a `windows` left over from an older `config.yaml` is
+> never overridden automatically.
 >
 > Setting `min_status` to `stable` or `min_level` to `high`/`critical` is very
 > restrictive and logs a warning at startup.

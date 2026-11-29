@@ -51,8 +51,8 @@ logtype is skipped.
 2. Builds the `DetectionEngine` once in **lenient** mode (`new_lenient`): rules that fail
    to compile are skipped with a warning, never a failure
 3. Loads regression entries from `<DIR>/regression_data`
-4. Id-reference validation, the two directions `rules` / `info.yml` replaced
-   `regression_tests_path` with (SigmaHQ/sigma#6471):
+4. Id-reference validation, in the two directions that replaced
+   `regression_tests_path` (SigmaHQ/sigma#6471):
    - every `rules[].id` in an `info.yml` must resolve to a loaded rule (`Missing rules`)
    - every rule with status `test` or `stable` must be named by some `info.yml`
      (`Untested rules`)
@@ -78,11 +78,10 @@ logtype is skipped.
 ## Output
 
 ```text
-[PASS] 1 alert(s), rule matched
-[PASS] 1 alert(s), rule matched
+[PASS] 1 alert(s), rule ca94a6db-8106-4737-9ed2-3e3bb826af0a matched — test[0] Positive Detection Test
 ...
-[FAIL] EMPTY — no events produced from raw data
-[PASS] 1 alert(s), rule matched
+[FAIL] test[0] Positive Detection Test: EMPTY — no events produced from regression_data/...
+[PASS] 1 alert(s), rule 06d71506-7beb-4f22-8888-e2e5e2ca7fd8 matched — test[0] Positive Detection Test
 ...
 [FAIL] test[0] Positive Detection Test: RULE NOT MATCHED — expected '460479f3-80b7-42da-9c43-2cc1d54dbccd', 0 alert(s) produced
 

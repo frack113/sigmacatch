@@ -48,9 +48,10 @@ The `evtx` input (`live_capture() = false`) reuses the shared `run()`
 pipeline in one-shot mode: the enumeration of `.evtx` files exhausts itself
 (mpsc sender dropped → `rx.recv()` yields `None`), with no `channels()` and no
 stop-file poller. It still generates every 30 s and still honours
-`--max-runs`, so a small limit truncates the pass. Ctrl+C during an in-flight
-generation is not observed until the blocking cycle returns: that batch is
-written and committed anyway (the one-shot upload passes `should_abort =
-|| false`), then the pass ends. The complete user-facing documentation (usage,
+`--max-runs`; when the loop stops, a final flush drains the enumeration for up
+to 10 s and generates once more. Ctrl+C during an in-flight generation is not
+observed until the blocking cycle returns: that batch is written and committed
+anyway (the one-shot upload passes `should_abort = || false`), then the pass
+ends. The complete user-facing documentation (usage,
 flags, semantics) lives in
 [cli.md](../user/cli.md#-evtx-one-shot-evtx-input-single-run).

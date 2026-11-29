@@ -25,9 +25,9 @@ reads and validates those files but never generates one.
 | `<rule_id>.log` | Text | UUID v4 | Complete event (multi-record auditd lines, syslog lines, or Sysmon-for-Linux XML) |
 | `<rule_id>.json` | JSON/NDJSON | UUID v4 | Linux eBPF primary data (single pretty JSON document, or NDJSON for several records), or optional `regression.add_json_output` raw event (nested Winevt JSON or flat Linux JSON) |
 
-The `<rule_id>` in file names is always the UUID from `rules[0].id` of the set's
-`info.yml` (see [info.yml](info-yml.md)). A committed entry may name its sample
-anything, as long as `test_cases[].path` points at it.
+sigmacatch names every data file it generates `<rule_id>.<ext>`, from
+`rules[0].id` of the set's `info.yml` (see [info.yml](info-yml.md)); a committed
+entry may name its sample anything, as long as `test_cases[].path` points at it.
 
 ## What the pipeline writes
 

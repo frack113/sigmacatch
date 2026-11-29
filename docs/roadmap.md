@@ -24,7 +24,9 @@ not a commitment, just the current intent.
   on [#6471](https://github.com/SigmaHQ/sigma/pull/6471) — the `rules` /
   `test_cases` rewrite of `info.yml` — landing first, and must also settle the
   runner side (`type: log` dispatch, `type: raw` handling) and the
-  `SIGMA_SPEC_TYPES` list here.
+  `SIGMA_SPEC_TYPES` list the validator documents
+  ([`regression_data/validation.md`](regression_data/validation.md)), whose code
+  counterpart is `logtype::SIGMA_SPEC_TYPES`.
 
 ## Codebase organization
 

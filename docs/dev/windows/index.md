@@ -84,13 +84,13 @@ regression corpus**. Therefore:
 
 Concretely:
 
-- `CommandLine` never comes from ETW: it is read from the live process with
+- `CommandLine` never comes from ETW: `Kernel-Process` carries no command line
+  at all, so it is read from the live process with
   `NtQueryInformationProcess(ProcessCommandLineInformation)` into an 8 KiB
-  buffer, because ETW's own copy is unreliable for a short-lived process. When
-  the process is already gone the field is **absent**, not truncated. The
-  driver path is different: the kernel copies the command line at creation
-  into a 2 048-unit record field and `copy_wide` truncates silently at that
-  bound.
+  buffer. When the process is already gone the field is **absent**, not
+  truncated. The driver path is different: the kernel copies the command line
+  at creation into a fixed 2 048-WCHAR record field and `copy_wide` truncates
+  silently at that bound.
 - File create/delete/rename events whose path cannot be resolved completely are
   **not** committed. A partial `TargetFilename` is worse than no event.
 - Registry `TargetObject` is emitted in Sysmon's abbreviated form
@@ -112,7 +112,6 @@ Concretely:
 
 The limits are deliberate: no `ProcessGuid`, no signer name for
 catalog-signed images, and 509/510 are rate-limited. Deleted-file events
-(23/26) do carry `Hashes` when the content is still readable — best effort, see
-[Sysmon coverage](coverage.md). The
-event-by-event state is [Sysmon coverage](coverage.md); the measurements are
+(23/26) do carry `Hashes` when the content is still readable — best effort; the
+event-by-event state is in [Sysmon coverage](coverage.md) and the measurements in
 [Measurements](evidence.md).

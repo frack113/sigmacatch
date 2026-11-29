@@ -67,8 +67,10 @@ sigmacatch --evtx <EVTX_PATH> [OPTIONS]
 
 It supports the common flags (`-a`, `-c`, `-o`, `-v`, `-n`, `--author`,
 `--branch`). `-r/--max-runs N` is not ignored: the pass generates on the same
-30-second cycle and stops after N of them, so a small limit truncates a large
-directory before every file is drained. `-n/--dry-run` keeps its read-only
+30-second cycle and stops after N cycles, then drains the already-running
+enumeration for up to 10 s and generates one last time — a very small limit can
+therefore still capture what it drained, and a large directory is cut short
+only when the drain timeout expires. `-n/--dry-run` keeps its read-only
 semantics.
 
 The sigma repository and the regression output come from the config

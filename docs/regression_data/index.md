@@ -41,7 +41,7 @@ rule_id UUID.
 
 ```text
 <slug>/
-├── info.yml                    # Metadata + test results
+├── info.yml                    # Metadata + test cases
 ├── <rule_id>.evtx              # Windows (EvtExportLog or pure Rust writer)
 ├── <rule_id>.log               # Linux auditd/syslog/Sysmon tail
 └── <rule_id>.json              # Linux eBPF data, or optional auxiliary raw event
@@ -66,13 +66,15 @@ EVTX/log data, a `.json` export is an optional extra (see
 
 ## No annotation on the source rule
 
-The rule file is left byte-for-byte untouched. Up to
+The rule file is left byte-for-byte untouched. Until
 [SigmaHQ/sigma#6471](https://github.com/SigmaHQ/sigma/pull/6471) sigmacatch
 appended a `regression_tests_path:` line to the matched rule; that key is gone
 from the format, so the rule no longer knows (or has to know) where it is
-tested. The `info.yml` names the rule by `rules[].id` instead, and
-`regressiondata-check` builds the id → rule index from the loaded rule set.
+tested. The `info.yml` names the rule by `rules[].id` instead — the id is also
+what the entry uses to name its rule, so the link runs from the entry to the
+rule, not the other way round — and `regressiondata-check` builds the id → rule
+index from the loaded rule set.
 
 A rule file that still carries the key is read fine — the parser treats it as
-an ordinary unknown attribute, and the local validator ignores it — but the
-commit set of a generated set is now the data file plus `info.yml` only.
+an ordinary unknown attribute, and the local validator ignores it — but a
+generated set now commits only the data file and `info.yml`.

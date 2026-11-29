@@ -100,8 +100,8 @@ makes the registry case meaningful: a name-only field would not have matched.
 shared with the driver first — the kernel sensor learns the path at process
 start, so it still answers for a process that has already exited — and only
 then falls back to a live-process read, publishing what it learns back into the
-cache. A writer that exited before the driver saw it *and* before the main
-session resolved it still leaves `Image` absent; the field is then missing
+cache. A writer that exited before the driver cached its path *and* before the main
+session read it live still leaves `Image` absent; the field is then missing
 rather than wrong.
 
 ## WMI subscriptions (EID 19/20/21)

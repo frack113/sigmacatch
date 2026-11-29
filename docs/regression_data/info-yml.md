@@ -4,7 +4,7 @@ Every set has an `info.yml`: it names the rule(s) under test and describes the
 samples they are tested against. Since
 [SigmaHQ/sigma#6471](https://github.com/SigmaHQ/sigma/pull/6471) the entry
 references its rule by `id` — a rule no longer declares where it is tested — and
-each sample is an entry under `test_cases`.
+each sample gets an entry under `test_cases`.
 
 ## Required fields
 

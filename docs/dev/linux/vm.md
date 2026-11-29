@@ -1,9 +1,9 @@
 # Linux dev VM (AlmaLinux 10)
 
-The QEMU/KVM AlmaLinux 10 VM used to validate the Linux collectors: a libvirt
-domain named `almalinux10` (DHCP hostname `sigmacatch-linux`) on the Linux
-host. It is the test box for the `auditd`, `builtin`, `sysmon` and `ebpf`
-features, the Linux analogue of the [Windows dev VM](../windows/vm.md).
+The QEMU/KVM AlmaLinux 10 VM used to validate the Linux collectors, a plain
+QEMU process named `almalinux10` on the Linux host. It is the test box for the
+`auditd`, `builtin`, `sysmon` and `ebpf` features, the Linux analogue of the
+[Windows dev VM](../windows/vm.md).
 
 ## What is on it
 

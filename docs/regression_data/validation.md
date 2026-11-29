@@ -17,10 +17,12 @@ attributed, so nothing about it can be trusted.
 A set is **complete** if:
 
 - `info.yml` exists and declares at least one `rules` entry and one `test_cases` entry
-- every `test_cases[].path` resolves to an existing, non-empty file (EVTX magic / non-empty text, size ≤ 64 MiB)
-- every `pipelines`/`filters` file referenced by a test case (or by the root-level
-  `pipelines`) resolves, looked up from the entry directory and then from each
-  of its ancestors — the upstream runner's `get_absolute_path` walk
+- every `test_cases[].path` resolves to an existing, non-empty file; the replay's parser is
+  the structural check (the 64 MiB bound applies when sigmacatch *writes* a sample, not when it
+  reads one)
+- every `pipelines` or `filters` file referenced by a test case (or by the root-level
+  `pipelines`) resolves when searched from the entry directory and then from each ancestor — the
+  upstream runner's `get_absolute_path` walk
 
 The file name itself is arbitrary: only `path` matters. For an EVTX/log data
 set, an auxiliary `.json` is not part of the validity check. For eBPF, the
@@ -81,4 +83,5 @@ they cannot fall out of the skip set unnoticed.
 - A generated data file is named `<rule_id>.<ext>`; a committed entry may name
   its sample anything it likes, as long as `test_cases[].path` points at it
 - Nothing is filtered by file name: a file nobody references is simply never
-  opened, and `--lint` normalizes every `.json` inside an entry directory
+  opened. `--lint` is the exception — it normalizes every `.json` inside an entry
+  directory, referenced or not.

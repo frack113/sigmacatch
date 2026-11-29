@@ -75,8 +75,8 @@ EID 510 for the destination, where a per-chunk report would have produced fifty.
 
 `Hashes` on 1/6/7 — and on 23/26 when the file is still readable — is
 `SHA1=…,SHA256=…,MD5=…,IMPHASH=…`, computed in user mode: the kernel never
-reads file content. The two single-read ids are narrower: EID 15 carries
-`Hash=SHA1=…` and EID 29 `Hashes=SHA1=…`, one SHA1 pass and no PE parse. The IMPHASH follows FireEye's
+reads file content. EID 15 and EID 29 are narrower — one SHA1 pass, no PE parse: 15 carries
+`Hash=SHA1=…`, 29 carries `Hashes=SHA1=…`. The IMPHASH follows FireEye's
 `pefile` algorithm (lowercased DLL name without `.dll`/`.ocx`/`.sys`, then each
 imported function, joined and MD5'd) — `sigmacatch-input-etw-common`'s
 `pe_format.rs` implements it as a

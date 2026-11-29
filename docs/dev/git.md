@@ -42,12 +42,12 @@ pure-Rust ed25519 (`ssh-key`); the `gpgsig` header reproduces
   only `rules/`, `rules-emerging-threats/`, `regression_data/` — the rest of
   the Sigma repo (docs/tools/tests, ~500 MB+) is never written to disk.
 - **Retries with exponential backoff**: clone, fetch and pull retry on
-  transient failures. The delay starts at 5 s but is doubled *before* the
-  sleep, so the real waits are 10 s → 20 s → 40 s → 60 s (capped at 60 s); the
-  log line prints the pre-doubling value. Only `git.max_retries` bounds the
-  loop — `clone_timeout_secs` / `fetch_timeout_secs` are accepted and
-  range-checked but never applied (the transport runs with
-  `CancelToken::never()`).
+  transient failures, capped at 60 s and bounded only by `git.max_retries`;
+  `clone_timeout_secs` / `fetch_timeout_secs` are accepted and range-checked but
+  never applied (the transport runs with `CancelToken::never()`). The paths
+  differ by one doubling: a pull doubles *before* sleeping (10 s, 20 s, 40 s,
+  logged as 5 s, 10 s, 20 s), while clone and fetch sleep first (5 s, 10 s,
+  20 s, logged as slept).
 - **Pack after local commits**: loose objects written by local commits are
   consolidated into a V2 pack (zlib, no delta, rayon). Remote fetches need
   none — grit-lib installs the received packs directly.
