@@ -83,6 +83,7 @@ fn check_entry(
     idx: usize,
     regression: &SigmahqRegression,
     engine: &DetectionEngine,
+    loaded: &HashSet<Uuid>,
     json_output: bool,
     ignore_invalid: bool,
 ) -> EntryResult {
@@ -308,6 +309,11 @@ fn check_entry(
 
         let alerts = engine.evaluate(&events);
         for rule in &info.rules {
+            if !loaded.contains(&rule.id) {
+                // `validate_references` already failed this id; replaying it
+                // would report one defect twice.
+                continue;
+            }
             r.total += 1;
             let hits = alerts.iter().filter(|a| a.rule_id == rule.id).count();
             // An omitted `match_count` means "at least one match"; a declared
@@ -523,14 +529,31 @@ fn main() -> anyhow::Result<()> {
     // Reference failures count as failures: a rule named by no test entry, or
     // an entry naming no rule, is exactly what upstream CI rejects.
     let mut failed: Vec<CheckFail> = Vec::new();
+    let reference_failures = references.missing_rule.len() + references.untested_rule.len();
     failed.extend(references.missing_rule);
     failed.extend(references.untested_rule);
     let mut dropped_audit_lines = 0usize;
     let mut ignored = 0usize;
 
+    // Ids the replay can attribute a hit to. A rule named by an entry but
+    // absent from the set is reported once, by `validate_references`.
+    let loaded: HashSet<Uuid> = rules
+        .iter()
+        .filter_map(|rule| rule.id.as_deref().and_then(|id| Uuid::parse_str(id).ok()))
+        .collect();
+
     let results: Vec<EntryResult> = (0..regression.len())
         .into_par_iter()
-        .map(|idx| check_entry(idx, &regression, &engine, json_output, ignore_invalid))
+        .map(|idx| {
+            check_entry(
+                idx,
+                &regression,
+                &engine,
+                &loaded,
+                json_output,
+                ignore_invalid,
+            )
+        })
         .collect();
     for r in results {
         for line in &r.lines {
@@ -543,6 +566,10 @@ fn main() -> anyhow::Result<()> {
         dropped_audit_lines += r.dropped_audit_lines;
         failed.extend(r.failed);
     }
+
+    // Reference failures are checks too: they belong in `total`, so that
+    // `total == passed + failed_count + skipped` holds for one payload.
+    total += reference_failures;
 
     let pass_rate = if total > 0 {
         (passed as f64 / (total + skipped) as f64) * 100.0
@@ -573,7 +600,7 @@ fn main() -> anyhow::Result<()> {
         println!("\n{}", "=".repeat(60));
         println!("  VALIDATION SUMMARY");
         println!("{}", "=".repeat(60));
-        println!("  Total entries:   {}", total);
+        println!("  Total checks:    {}", total);
         println!("  Passed:          {}", passed);
         println!("  Failed:          {}", failed.len());
         if missing_rule > 0 {
@@ -1177,7 +1204,11 @@ mod tests {
     /// so no console lines are queued.
     fn check_entry_quiet(rules: &SigmahqRules, regression: &SigmahqRegression) -> EntryResult {
         let engine = DetectionEngine::new(rules).expect("engine builds");
-        check_entry(0, regression, &engine, true, false)
+        let loaded: HashSet<Uuid> = rules
+            .iter()
+            .filter_map(|rule| rule.id.as_deref().and_then(|id| Uuid::parse_str(id).ok()))
+            .collect();
+        check_entry(0, regression, &engine, &loaded, true, false)
     }
 
     /// The sample decides when the spelling is ambiguous: `ndjson` over an

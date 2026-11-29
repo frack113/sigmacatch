@@ -89,7 +89,7 @@ logtype is skipped.
 ============================================================
   VALIDATION SUMMARY
 ============================================================
-  Total entries:   202
+  Total checks:    202
   Passed:          200
   Failed:          2
   Pass rate:       99.0%
@@ -145,3 +145,8 @@ regressiondata-check --lint --path .
 
 `warnings` collects non-v4 rule ids and rules that failed to compile
 (lenient mode); they never trigger exit 1.
+
+`total` counts every check: one per (test case, rule) pair actually replayed,
+plus one per reference failure (`missing_rule`, `untested_rule`). The payload
+therefore satisfies `total == passed + failed_count + skipped`, and a rule that
+is both dangling and unreplayable is counted once, not twice.

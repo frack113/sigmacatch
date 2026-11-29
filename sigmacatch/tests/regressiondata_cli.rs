@@ -56,11 +56,15 @@ fn path_option_loads_regression_from_given_root() {
 
     let out = run(&["--path", sigma.to_str().unwrap()]);
     let stdout = String::from_utf8_lossy(&out.stdout);
-    // The tmp fixture has exactly one regression entry; if the binary had
-    // fallen back to ./sigma the count (or an error) would differ.
+    // The tmp fixture's entry is the only one naming `dummy.json`; if the binary
+    // had fallen back to ./sigma the output would not mention it.
     assert!(
-        stdout.contains("Total entries:   1"),
-        "expected the tmp root's single entry, got:\n{stdout}"
+        stdout.contains("test[0] path not found: dummy.json"),
+        "expected the tmp root's entry, got:\n{stdout}"
+    );
+    assert!(
+        !stdout.contains("No regression entries found"),
+        "the tmp entry must be loaded, got:\n{stdout}"
     );
     let _ = fs::remove_dir_all(&tmp);
 }
