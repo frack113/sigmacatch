@@ -1448,6 +1448,29 @@ mod tests {
         fs::remove_dir_all(&tmp).unwrap();
     }
 
+    /// A document-level `pipelines:` list is the fallback for a case that
+    /// declares none: a missing file there must be reported like a per-case one.
+    #[test]
+    fn validate_declared_tests_uses_the_document_level_pipelines() {
+        let tmp = fresh_tmp("regressiondata-check-test-root-pipelines");
+        let info_yaml = format!(
+            "id: {ROOT_ID}\ndescription: N/A\ndate: 2025-12-25\nauthor: t\n\
+             pipelines:\n    - regression_data/pipelines/absent.yml\n\
+             rules:\n    - id: {ENTRY_ID}\n\
+             test_cases:\n    - name: Positive Detection Test\n      type: json\n\
+             \x20     match_count: 1\n      path: {ENTRY_REL}/{ENTRY_ID}.json\n"
+        );
+        let (regression, _sigma_root, dir) =
+            setup_entry(&tmp, &info_yaml, &[&format!("{ENTRY_ID}.json")]);
+        let errs = validate_declared_tests(regression.get_info(0).unwrap(), &dir);
+        assert_eq!(errs.len(), 1, "{errs:?}");
+        assert!(
+            errs[0].contains("test[0] pipelines[0] not found"),
+            "{errs:?}"
+        );
+        fs::remove_dir_all(&tmp).unwrap();
+    }
+
     /// The upstream `type: json` + `pipelines` entry is the *second* one, and
     /// `RegressionEntry` only carries the first: its path used to go unchecked.
     #[test]
