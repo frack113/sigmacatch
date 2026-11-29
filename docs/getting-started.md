@@ -30,17 +30,17 @@ capture, and check what was produced.
 ## 1. Build
 
 ```bash
-# Windows (default features — live Winevt)
+# Windows (default features — live Winevt + one-shot EVTX)
 cargo build --release -p sigmacatch
 
-# Windows without Sysmon (Event Log + ETW; add ,driver for the kernel sensor)
+# Windows with native ETW (add ,driver for the kernel sensor)
 cargo build --release -p sigmacatch --features etw
 cargo build --release -p sigmacatch --features etw,driver
 
-# Linux (auditd + builtin syslog, no root)
-cargo build --release -p sigmacatch --no-default-features --features auditd,builtin
+# Linux (default features — auditd + syslog + Sysmon + EVTX, no root)
+cargo build --release -p sigmacatch
 
-# One-shot EVTX pass (cross-platform)
+# Minimal one-shot EVTX pass (cross-platform)
 cargo build --release -p sigmacatch --no-default-features --features evtx
 ```
 
