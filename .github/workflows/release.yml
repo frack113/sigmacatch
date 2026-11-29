@@ -60,12 +60,12 @@ jobs:
           cargo build --release --locked -p sigmacatch --no-default-features
           --features auditd,builtin,ebpf
       - name: Rename ebpf flavour
-        run: cp target/release/sigmacatch target/release/sigmacatch-ebpf
+        run: cp target/release/sigmacatch target/release/sigmacatch-linux-ebpf
       - name: Package Linux distribution archive
         run: |
           set -euo pipefail
           mkdir -p dist
-          cp target/release/sigmacatch-linux-sysmon target/release/sigmacatch-ebpf \
+          cp target/release/sigmacatch-linux-sysmon target/release/sigmacatch-linux-ebpf \
              target/release/regressiondata-check dist/
           (cd dist && sha256sum *) > SHA256SUMS.linux
           tar -czf sigmacatch-linux-x86_64.tar.gz -C dist .

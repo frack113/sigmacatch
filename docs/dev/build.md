@@ -68,7 +68,8 @@ dropping those features; the release ships the standard superset.
 The Linux release archive follows the `ubuntu-latest` runner image, so its
 glibc requirement moves with that image (Ubuntu 26.04 currently means glibc
 2.42). Build locally on an older LTS if you need broader compatibility. The
-archive contains `sigmacatch-linux-sysmon` (standard) and `sigmacatch-ebpf`.
+archive contains `sigmacatch-linux-sysmon` (standard) and
+`sigmacatch-linux-ebpf`.
 
 `SIGMACATCH_EBPF_OBJECT` may point at a prebuilt probe object. It must be
 built from the current wire format and expose the `EVENTS_ABI_V2` map; an

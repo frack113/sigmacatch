@@ -103,7 +103,7 @@ sigmacatch --inputs ebpf                   # fail fast if privileges are missing
 ```
 
 The release Linux archive carries `sigmacatch-linux-sysmon` (standard:
-`auditd`, `syslog`, `sysmon`, `evtx`) and `sigmacatch-ebpf` (`auditd`,
+`auditd`, `syslog`, `sysmon`, `evtx`) and `sigmacatch-linux-ebpf` (`auditd`,
 `syslog`, `ebpf`).
 
 ## Windows: which sources run
