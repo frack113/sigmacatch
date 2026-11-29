@@ -20,13 +20,14 @@ cargo xwin build --release --target x86_64-pc-windows-msvc -p sigmacatch --bin r
 ## Usage
 
 ```text
-regressiondata-check [--json] [--ignore] [--fix] [--path <DIR>]
+regressiondata-check [--json] [--ignore] [--lint] [--path <DIR>]
 ```
 
 - `--json` — outputs JSON instead of human-readable text.
 - `--ignore` — skip invalid entries (missing entry/raw data, empty events)
   without counting them as failures.
-- `--fix` — normalize JSON trailing newlines and `info.yml` indentation.
+- `--lint` — report and normalize JSON trailing newlines and `info.yml` indentation
+  (it repairs what it reports, then exits 0; a bare run does the actual validation).
 - `--path <DIR>` — root of the sigma repository (default: `./sigma`).
 - `--help`, `-h` — print usage and exit.
 
@@ -97,7 +98,7 @@ regressiondata-check
 regressiondata-check --json --ignore
 # from the root of a sigma repository checkout (e.g. CI/CD on SigmaHQ/sigma):
 regressiondata-check --path .
-regressiondata-check --fix --path .
+regressiondata-check --lint --path .
 ```
 
 ### JSON output

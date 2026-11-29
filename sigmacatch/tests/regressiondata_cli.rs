@@ -78,7 +78,7 @@ fn path_option_missing_value_flag_rejected() {
 }
 
 #[test]
-fn fix_with_path_normalizes_files_in_given_root() {
+fn lint_with_path_normalizes_files_in_given_root() {
     let tmp = std::env::temp_dir().join("regressiondata-check-cli-fixpath");
     let _ = fs::remove_dir_all(&tmp);
     let sigma = make_sigma_root(&tmp);
@@ -86,7 +86,7 @@ fn fix_with_path_normalizes_files_in_given_root() {
     let json_path = json_dir.join("aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa.json");
     fs::write(&json_path, b"{\"k\":\"v\"}").unwrap(); // no trailing newline
 
-    let out = run(&["--fix", "--path", sigma.to_str().unwrap()]);
+    let out = run(&["--lint", "--path", sigma.to_str().unwrap()]);
     assert!(
         out.status.success(),
         "stderr: {}",

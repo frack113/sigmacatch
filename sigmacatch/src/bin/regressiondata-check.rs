@@ -13,8 +13,8 @@
 //! # Validate all regression data in a SigmaHQ clone
 //! regressiondata-check --path ./sigma --json
 //!
-//! # Fix trailing newlines and YAML indentation
-//! regressiondata-check --path ./sigma --fix
+//! # Normalize trailing newlines and YAML indentation
+//! regressiondata-check --path ./sigma --lint
 //!
 //! # Skip invalid entries (e.g., experimental rules with no test data)
 //! regressiondata-check --path ./sigma --ignore
@@ -49,7 +49,7 @@ const HELP: &str = "regressiondata-check — validate regression data against lo
     Options:\n\
       --json        Output results as JSON\n\
       --ignore      Skip invalid entries without counting them\n\
-      --fix         Normalize JSON trailing newlines and info.yml indentation\n\
+      --lint        Normalize JSON trailing newlines and info.yml indentation; exits 0\n\
       --path <DIR>  Root of the sigma repository (default: ./sigma)\n\
       --help, -h    Print this help and exit\n\
     \n\
@@ -364,14 +364,14 @@ fn main() -> anyhow::Result<()> {
 
     let mut json_output = false;
     let mut ignore_invalid = false;
-    let mut fix = false;
+    let mut lint = false;
     let mut sigma_path = PathBuf::from("./sigma");
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
             "--json" => json_output = true,
             "--ignore" => ignore_invalid = true,
-            "--fix" => fix = true,
+            "--lint" => lint = true,
             "--path" => {
                 if i + 1 >= args.len() {
                     eprintln!("Missing value for --path\n\n{HELP}");
@@ -397,9 +397,9 @@ fn main() -> anyhow::Result<()> {
         i += 1;
     }
 
-    if fix {
+    if lint {
         let regression = SigmahqRegression::new_from_path(&sigma_path.join("regression_data"))?;
-        fix_json_newlines(&regression)?;
+        lint_and_normalize(&regression)?;
         return Ok(());
     }
 
@@ -878,15 +878,21 @@ fn validate_yaml_indentation(idx: usize, regression: &SigmahqRegression) -> Opti
     None
 }
 
-fn fix_json_newlines(regression: &SigmahqRegression) -> anyhow::Result<()> {
+/// `--lint`: normalize the formatting the validator rejects — a JSON file's
+/// trailing newline and an `info.yml`'s indentation — and report every change.
+///
+/// It repairs what it reports (the CI round-trip gate diffs the tree against
+/// the committed fixture) and exits 0; it is not a substitute for the
+/// validation pass, which is what a bare run does.
+fn lint_and_normalize(regression: &SigmahqRegression) -> anyhow::Result<()> {
     let root = regression.path().to_path_buf();
     if !root.exists() {
         anyhow::bail!("Regression data directory not found: {}", root.display());
     }
 
-    let mut fixed = 0usize;
+    let mut newlines = 0usize;
     let mut total = 0usize;
-    let mut yml_fixed = 0usize;
+    let mut yml_indents = 0usize;
 
     // Only touch files that belong to known regression entries; unrelated
     // .json artifacts are left alone.
@@ -932,18 +938,18 @@ fn fix_json_newlines(regression: &SigmahqRegression) -> anyhow::Result<()> {
                 if bytes.is_empty() {
                     continue;
                 }
-                let needs_fix = if bytes.last() != Some(&b'\n') {
+                let finding = if bytes.last() != Some(&b'\n') {
                     Some("missing trailing newline")
                 } else if bytes.len() >= 2 && bytes[bytes.len() - 2] == b'\n' {
                     Some("multiple trailing newlines")
                 } else {
                     None
                 };
-                if let Some(reason) = needs_fix {
+                if let Some(reason) = finding {
                     match sigma_regression::normalize_trailing_newline(&path, &bytes) {
                         Ok(true) => {
-                            fixed += 1;
-                            println!("[FIX] {} ({reason})", path.display());
+                            newlines += 1;
+                            println!("[LINT] {} ({reason}) — normalized", path.display());
                         }
                         Ok(false) => {}
                         Err(e) => {
@@ -964,8 +970,11 @@ fn fix_json_newlines(regression: &SigmahqRegression) -> anyhow::Result<()> {
                         Ok(canonical) => {
                             match write_canonical_indent(&path, &original, &canonical) {
                                 Ok(true) => {
-                                    yml_fixed += 1;
-                                    println!("[FIX] {} (indentation)", path.display());
+                                    yml_indents += 1;
+                                    println!(
+                                        "[LINT] {} (indentation) — normalized",
+                                        path.display()
+                                    );
                                 }
                                 Ok(false) => {}
                                 Err(e) => {
@@ -986,7 +995,7 @@ fn fix_json_newlines(regression: &SigmahqRegression) -> anyhow::Result<()> {
     }
 
     println!(
-        "\nScanned {total} JSON file(s), fixed {fixed} newline(s), {yml_fixed} YAML indentation(s)."
+        "\nScanned {total} JSON file(s), normalized {newlines} newline(s) and {yml_indents} info.yml indentation(s)."
     );
     Ok(())
 }
@@ -1295,7 +1304,7 @@ mod tests {
     }
 
     #[test]
-    fn fix_json_adds_missing_newline_and_leaves_valid_files_untouched() {
+    fn lint_adds_missing_newline_and_leaves_valid_files_untouched() {
         let tmp = std::env::temp_dir().join("regressiondata-check-test-fix-json");
         let _ = fs::remove_dir_all(&tmp);
 
@@ -1320,7 +1329,7 @@ mod tests {
         fs::write(&unrelated_path, b"{\"k\":\"v\"}").unwrap();
 
         let regression = SigmahqRegression::new_from_path(&reg_dir).unwrap();
-        fix_json_newlines(&regression).unwrap();
+        lint_and_normalize(&regression).unwrap();
 
         let expected = b"{\"k\":\"v\"}\n".to_vec();
         assert_eq!(fs::read(&no_nl_path).unwrap(), expected);
@@ -1602,7 +1611,7 @@ mod tests {
     }
 
     #[test]
-    fn fix_moves_a_pipelines_sequence_to_four_columns_under_its_key() {
+    fn lint_moves_a_pipelines_sequence_to_four_columns_under_its_key() {
         let tmp = fresh_tmp("regressiondata-check-test-fix-pipelines");
         let (_, _, dir) = setup_entry(
             &tmp,
@@ -1617,7 +1626,7 @@ mod tests {
         let info_path = dir.join("info.yml");
 
         let regression = SigmahqRegression::new_from_path(&reg_dir).unwrap();
-        fix_json_newlines(&regression).unwrap();
+        lint_and_normalize(&regression).unwrap();
         let fixed = fs::read_to_string(&info_path).unwrap();
         assert!(
             fixed.contains("\n          - regression_data/pipelines/x.yml\n"),
@@ -1630,7 +1639,7 @@ mod tests {
 
         // Idempotent: a second pass is a no-op.
         let regression = SigmahqRegression::new_from_path(&reg_dir).unwrap();
-        fix_json_newlines(&regression).unwrap();
+        lint_and_normalize(&regression).unwrap();
         assert_eq!(fs::read_to_string(&info_path).unwrap(), fixed);
 
         // And the fixed form now passes the blocking indentation check.

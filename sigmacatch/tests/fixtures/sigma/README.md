@@ -40,5 +40,5 @@ duplicate trees are committed:
 - negative — the mimikatz `rules/` file is removed from the copy ; the job
   asserts non-zero exit, with and without `--ignore`.
 - malformed — the mimikatz `.json` loses its trailing newline and its
-  `info.yml` is reindented to 2 spaces ; the job asserts `--fix` restores
+  `info.yml` is reindented to 2 spaces ; the job asserts `--lint` restores
   this canonical tree byte-for-byte and leaves the committed tree untouched.
