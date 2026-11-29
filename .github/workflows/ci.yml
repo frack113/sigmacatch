@@ -200,8 +200,8 @@ jobs:
       - name: Test eBPF host adapter
         run: cargo +nightly test --locked -p sigmacatch-input-ebpf --features ebpf
 
-  # winevt + winevt-evtx share one target/ dir: the evtx build is incremental
-  # (only walkdir joins the dep tree).
+  # The Windows job builds the Event Log (sysmon) and native ETW/driver
+  # flavours; they share one target/ dir, so the second build is incremental.
   windows:
     name: Windows (sysmon, etw+driver)
     needs: lint
