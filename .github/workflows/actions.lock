@@ -31,7 +31,7 @@ workflows:
         - 'swatinem/rust-cache@v2.9.3'
     '.github/workflows/lint-docs.yml':
         - 'actions/checkout@v7.0.1'
-        - 'davidanson/markdownlint-cli2-action@v25.0.0'
+        - 'davidanson/markdownlint-cli2-action@v25.1.0'
     '.github/workflows/lint-yml.yml':
         - 'actions/checkout@v7.0.1'
     '.github/workflows/release.yml':
@@ -94,9 +94,9 @@ dependencies:
         repo_id: 496012378
         uses:
             - 'actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f'
-    'davidanson/markdownlint-cli2-action@v25.0.0':
-        ref: 'v25.0.0'
-        commit: 'sha1-696eb3f2509270d7b882d2aa68347bc676e7af34'
+    'davidanson/markdownlint-cli2-action@v25.1.0':
+        ref: 'v25.1.0'
+        commit: 'sha1-3ce8f712b5d8f31acd8e201be6d97e3d2bb23eb7'
         owner_id: 1828270
         repo_id: 329203602
     'dorny/paths-filter@v4.0.3':
