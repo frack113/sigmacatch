@@ -190,7 +190,7 @@ jobs:
             echo "::error::Tag v${tag} does not match sigmacatch version ${version}"
             exit 1
           fi
-      - uses: taiki-e/install-action@v2.90.7
+      - uses: taiki-e/install-action@v2.90.8
         with:
           tool: git-cliff@2.14.2
       - run: git-cliff --latest -o docs/changelog.md
