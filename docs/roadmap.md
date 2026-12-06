@@ -27,6 +27,83 @@ not a commitment, just the current intent.
   `SIGMA_SPEC_TYPES` list the validator documents
   ([`regression_data/validation.md`](regression_data/validation.md)), whose code
   counterpart is `logtype::SIGMA_SPEC_TYPES`.
+- Reconcile the spec-side regression schema with the `rules`/`test_cases`
+  rewrite. [sigma-specification#217](https://github.com/SigmaHQ/sigma-specification/pull/217)
+  adds the regression-data JSON schema and spec page, but codifies the pre-#6471
+  shape (`rule_metadata`/`regression_tests_info`, `<rule-id>.<ext>` sample
+  naming, rule-side `regression_tests_path`, `additionalProperties: false`) and
+  the lenient `match_count` of the runner on `main` today (a minimum; excess
+  only warns), while sigmacatch follows #6471 (strict `match_count`, arbitrary
+  sample names, rules referenced by `id` only). The spec's `v2.2.0` branch
+  already carries `sigmahq/sigmahq-regression-convention.md` describing the same
+  pre-#6471 shape. Until schema and #6471 agree, sigmacatch `info.yml` files
+  fail the schema and `log`/`raw` cannot join the `type` enum.
+- Apply per-test-case `pipelines`/`filters` during JSON replay.
+  `regressiondata-check` validates those files exist but replays every JSON
+  sample through the single engine built with the embedded pipelines; a test
+  case that declares a field-mapping pipeline or a Sigma filter is never
+  replayed with them, so it cannot be replayed faithfully. See also the
+  global-filter item under [Sigma specification](#sigma-specification).
+
+## Sigma specification
+
+Rule parsing and evaluation delegate to `rsigma` 0.28.0, which covers the full
+v2.1.0 detection surface: every modifier (`neq`, `fieldref`, `base64offset`,
+the time modifiers, the `utf16`/`utf16le`/`wide`/`utf16be` family), keyword
+search, quantifiers (`1 of selection*`), and placeholders — a rule whose
+`|expand` placeholders no pipeline resolves is rejected at load time, as the
+specification requires. Rule validity is enforced through rsigma's diagnostics
+rather than the upstream JSON schemas; no action planned there. v2.1.0 is still
+the current release (2025-09-12) and has not changed normatively since — only
+typo fixes — so the specification reference stays valid. The gaps below are
+what remains to be spec-complete.
+
+- Make dropped `correlation:` documents visible. The loader reads
+  `SigmaCollection::rules` only: correlation documents are dropped with no
+  counter and no warning — the same silent coverage loss `rules_parse_failed`
+  exists to prevent. The SigmaHQ corpus ships none today, so nothing is lost
+  yet; the first step is to count and warn like the other drop categories.
+- Integrate the correlation engine. `rsigma-eval` 0.28.0 already ships a
+  `CorrelationEngine` (event_count, value_count, temporal, temporal_ordered
+  and the metric operators, timespan windows, bloom prefilter). Wiring it into
+  the continuous runner means per-rule stateful event buffers and lifecycle
+  management; design it together with the upstream v2.2.0 correlation changes
+  ([#196](https://github.com/SigmaHQ/sigma-specification/pull/196),
+  [#205](https://github.com/SigmaHQ/sigma-specification/pull/205)) so
+  sigmacatch does not build against a shape that is about to move.
+  `detection.timeframe` (v1.x aggregation) stays ignored until then.
+- Surface global filter rules. `filter:` documents are dropped like
+  correlations (zero in the corpus today). The regression-data side is the
+  practical hook — see the per-test-case `filters` item under
+  [Regression data](#regression-data). v2.2.0 adds `filter.rules: any`.
+- Route the generic `network` logsource category. v2.1.0 added a product-less
+  `category: network` (services `connection`, `dns`) with its own generic field
+  vocabulary. No corpus rule uses it yet and sigmacatch has no network
+  telemetry collector; when rules land, decide whether they are out of scope
+  (and say so in the resolver warnings) or need a new input.
+- Fix v2.1.0 tag handling. The tags appendix added the `d3fend` namespace and
+  `attack.ds*`/`attack.m*`/`attack.a*` (data sources, mitigations, assets).
+  `attack_techniques()` classifies `ds*` as a tactical group and the ART link
+  builder mangles the result; one corpus rule already carries `attack.ds0005`.
+  The remaining namespaces (`car`, `cve`, `stp`, `tlp`, `detection`) are
+  metadata-only for sigmacatch.
+- Watch the v2.2.0 branch (unreleased). Adoption candidates when it lands:
+  `output_fields` replacing `fields`
+  ([#225](https://github.com/SigmaHQ/sigma-specification/pull/225) — sigmacatch
+  does not consume `fields` today, so impact is limited to the regression
+  writers); the MITRE ATLAS tag namespace
+  ([#223](https://github.com/SigmaHQ/sigma-specification/pull/223)); macOS ESF
+  categories/fields
+  ([#204](https://github.com/SigmaHQ/sigma-specification/pull/204)) and the
+  macOS Unified Log logsource
+  ([#230](https://github.com/SigmaHQ/sigma-specification/pull/230)), to align
+  with the macOS collector's field vocabulary; scalar values in lists/maps and
+  the `re`/`fieldref`/`neq` clarifications (rsigma 0.28.0 already matches).
+  YAML anchors/aliases
+  ([#224](https://github.com/SigmaHQ/sigma-specification/pull/224)) work
+  through serde_yaml with no change; the taxonomy split
+  ([#226](https://github.com/SigmaHQ/sigma-specification/pull/226)) is
+  documentation-only.
 
 ## Codebase organization
 
