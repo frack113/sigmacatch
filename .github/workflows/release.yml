@@ -203,7 +203,7 @@ jobs:
       # `.bundle` (signature + certificate + Rekor timestamp) is published
       # next to its archive so users can verify with
       # `cosign verify-blob --bundle <archive>.bundle <archive>`.
-      - uses: sigstore/cosign-installer@v4.1.3
+      - uses: sigstore/cosign-installer@v4.1.4
       - name: Sign release archives (Sigstore keyless)
         run: |
           set -euo pipefail
