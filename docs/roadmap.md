@@ -14,6 +14,34 @@ not a commitment, just the current intent.
   `typos`, `zizmor`, markdownlint and `cargo deny`. Scope and concrete
   improvements still to define.
 
+## Collectors
+
+- Resolve the disabled `init_module` eBPF tracepoints. Attaching
+  `sys_enter_init_module`/`sys_exit_init_module` caused a startup segfault on
+  the AlmaLinux test VM; the attachments are commented out in
+  `collector/ebpf/src/ebpf.rs` while the probe handlers remain in the BPF
+  object. The investigation is pending and the gap is tracked nowhere else —
+  either fix the attach path, or drop the handlers and state that legacy
+  `init_module` loads are not captured (`finit_module` and `delete_module`
+  still are).
+- Decide the kernel-driver distribution story. The release zip ships the
+  `driver`-feature client binary but not the driver itself, a distributable
+  build needs an EV certificate, and the test VM runs test-signed
+  ([Driver](dev/windows/driver.md)). Choose one: ship a test-signed
+  `sigmacatch.sys` with the test-signing instructions, keep the driver
+  CI-only and document the local build as the supported path, or pursue the
+  certificate.
+
+## Git transport
+
+- Enforce the configured git timeouts. `git.clone_timeout_secs` and
+  `git.fetch_timeout_secs` are accepted and range-checked but never applied:
+  the clone path sets no deadline and fetch/push run with
+  `CancelToken::never()`, so a hung remote blocks the run indefinitely
+  ([Configuration](user/config.md) documents the gap). Wire both values into
+  the grit-lib cancel tokens and decide whether push gets a deadline of its
+  own (no config key today).
+
 ## Regression data
 
 - Upstream the `log` and `raw` test types into the SigmaHQ regression
