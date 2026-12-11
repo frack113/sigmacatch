@@ -13,6 +13,11 @@ not a commitment, just the current intent.
   (`cargo xwin build --release --target x86_64-pc-windows-msvc`), plus
   `typos`, `zizmor`, markdownlint and `cargo deny`. Scope and concrete
   improvements still to define.
+- Gate the declared MSRV. The workspace sets `rust-version = "1.97.1"`
+  (inherited by every member) but no CI job builds with it — all jobs run
+  `toolchain: stable`, and the guarantee rests on a manual check recorded in
+  `Cargo.toml`. Add a CI job that builds and tests with exactly 1.97.1 so the
+  declared MSRV stays true; bump both together when rsigma raises its own.
 
 ## Collectors
 
