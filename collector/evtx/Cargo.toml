@@ -16,7 +16,7 @@ doctest = false
 anyhow = "1.0.105"
 sigmacatch-core = { path = "../../common/core" }
 sigmacatch-runner = { path = "../../runner" }
-walkdir = "2.5.1"
+walkdir = "3.1.0"
 
 [dev-dependencies]
 tempfile = "3.27.0"

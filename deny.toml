@@ -7,7 +7,7 @@
 [advisories]
 yanked = "warn"
 # chrono v0.4.45 is unmaintained (RUSTSEC-2026-0543): we depend on it directly and
-# rsigma-eval v0.28.0 pulls it too. Replacing it with jiff/time is a separate task.
+# rsigma-eval v0.30.0 pulls it too. Replacing it with jiff/time is a separate task.
 ignore = ["RUSTSEC-2026-0543"]
 
 [licenses]
@@ -45,20 +45,21 @@ highlight = "all"
 skip = [
     # Keep the newest version of each duplicated transitive dep; the rest are
     # pinned by third-party crates.
-    { name = "bitflags", version = "1.3.2" },
-    { name = "block-buffer", version = "0.10.4" },
-    { name = "cpufeatures", version = "0.2.17" },
-    { name = "crypto-common", version = "0.1.7" },
-    { name = "digest", version = "0.10.7" },
     { name = "foldhash", version = "0.1.5" },
     { name = "getrandom", version = "0.2.17" },
     { name = "hashbrown", version = "0.15.5" },
     # object 0.39 is pinned by ar_archive_writer via the psm build-dependency;
     # the `--all-features` `ebpf` build pulls aya 0.16, which needs 0.40.
     { name = "object", version = "0.39.1" },
-    { name = "sha2", version = "0.10.9" },
-    { name = "syn", version = "1.0.109" },
     { name = "syn", version = "2.0.119" },
-    { name = "thiserror", version = "1.0.69" },
-    { name = "thiserror-impl", version = "1.0.69" },
+    # The old windows bindings arrive via iana-time-zone-haiku (chrono); our
+    # direct dependency is 0.101.0. Remove these skips when chrono drops the
+    # legacy chain.
+    { name = "windows-core", version = "0.62.2" },
+    { name = "windows-implement", version = "0.60.2" },
+    { name = "windows-interface", version = "0.59.3" },
+    { name = "windows-link", version = "0.2.1" },
+    { name = "windows-result", version = "0.4.1" },
+    { name = "windows-strings", version = "0.5.1" },
+    { name = "windows-sys", version = "0.61.2" },
 ]

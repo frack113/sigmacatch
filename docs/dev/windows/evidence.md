@@ -10,7 +10,7 @@ driver was verified on the Windows 11 test VM. Read [ETW](etw.md) and
 Measured with `logman`/`tracerpt` in file mode and with a Rust ETW probe
 (feature `etw`) in realtime mode.
 
-**Surface.** `windows` 0.62.2 exposes everything the design needs
+**Surface.** `windows` 0.101.0 exposes everything the design needs
 (`Win32_System_Diagnostics_Etw` + `Win32_System_Time`): `StartTraceW`,
 `EnableTraceEx2`, `OpenTraceW`, `ProcessTrace`, `ControlTraceW`, `CloseTrace`,
 `TdhGetEventInformation`, `TdhGetProperty(Size)`. The WinRM session on the test

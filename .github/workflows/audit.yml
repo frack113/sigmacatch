@@ -33,9 +33,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@v1
         with:
           toolchain: stable
-      - uses: taiki-e/install-action@v2.90.7
+      - uses: taiki-e/install-action@v2.90.19
         with:
-          tool: cargo-deny@0.22.0
+          tool: cargo-deny@0.22.3
       - run: cargo deny --all-features check advisories sources licenses bans
 
   lockfile:

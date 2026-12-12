@@ -44,9 +44,9 @@ distributable build is a separate signing effort. See
 
 ### No ferrisetw
 
-The crate pins `windows` 0.61 against our 0.62, and its manifest decode is
+The crate pins `windows` 0.57 against our 0.101, and its manifest decode is
 re-implementable on the `windows` crate we already depend on. Sigmacatch
-hand-rolls on `windows` 0.62.2 (`Win32_System_Diagnostics_Etw`:
+hand-rolls on `windows` 0.101.0 (`Win32_System_Diagnostics_Etw`:
 `StartTraceW`, `EnableTraceEx2`, `OpenTraceW`, `ProcessTrace`; TDH:
 `TdhGetEventInformation`, `TdhGetPropertySize`, `TdhGetProperty`).
 
