@@ -405,7 +405,7 @@ impl EventCollector {
     /// True when `e` carries the given Win32 error code.
     #[cfg(windows)]
     fn is_win32_error(e: &windows::core::Error, code: u32) -> bool {
-        e.code() == windows::core::HRESULT::from_win32(code)
+        e.code() == windows::core::HRESULT::from(windows::core::WIN32_ERROR(code))
     }
 
     /// Extract the event record id directly from the raw rendered XML as a
@@ -588,10 +588,12 @@ impl EventCollector {
 
         // Slow path: buffer too small — reallocate to the exact size the API
         // reported, then render again.
-        let insufficient_buffer = matches!(
-            result.as_ref().err(),
-            Some(e) if e.code() == windows::core::HRESULT::from_win32(ERROR_INSUFFICIENT_BUFFER.0)
-        );
+        let insufficient_code =
+            windows::core::HRESULT::from(windows::core::WIN32_ERROR(ERROR_INSUFFICIENT_BUFFER.0));
+        let insufficient_buffer = result
+            .as_ref()
+            .err()
+            .is_some_and(|e| e.code() == insufficient_code);
 
         if !insufficient_buffer || bytes_used == 0 {
             return None;

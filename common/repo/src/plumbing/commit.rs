@@ -89,8 +89,8 @@ mod tests {
 
     /// Throwaway ed25519 key generated at runtime (no private key committed).
     fn test_key() -> String {
-        use ssh_key::rand_core::OsRng;
-        let mut rng = OsRng;
+        use ssh_key::rand_core::UnwrapErr;
+        let mut rng = UnwrapErr(getrandom::SysRng);
         let key = ssh_key::PrivateKey::random(&mut rng, ssh_key::Algorithm::Ed25519).unwrap();
         let armored = key.to_openssh(ssh_key::LineEnding::LF).unwrap();
         (*armored).clone()
