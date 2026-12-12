@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- Rust 2024 edition — 1.97.1+ required by rsigma 0.28; the workspace declares
+- Rust 2024 edition — 1.97.1+ required by rsigma 0.30; the workspace declares
   `rust-version = "1.97.1"` in `[workspace.package]`, inherited by every member,
   and uses `resolver = "3"`, so `cargo` refuses an older toolchain and will not
   resolve a dependency needing one
