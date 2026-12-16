@@ -160,7 +160,9 @@ regressiondata-check --lint --path .
 `total` counts every check: one per (test case, rule) pair actually replayed,
 plus one per reference failure (`missing_rule`, `untested_rule`). The payload
 therefore satisfies `total == passed + failed_count + skipped`, and a rule that
-is both dangling and unreplayable is counted once, not twice.
+is both dangling and unreplayable is counted once, not twice. `pass_rate` is
+the share of the evaluated checks that passed — `passed / (total - skipped)` —
+so a skipped check is never scored against as if it had failed.
 
 ## CI mode
 

@@ -756,8 +756,12 @@ fn main() -> anyhow::Result<()> {
     // `total == passed + failed_count + skipped` holds for one payload.
     total += reference_failures;
 
-    let pass_rate = if total > 0 {
-        (passed as f64 / (total + skipped) as f64) * 100.0
+    // `total` already counts every skipped check (`total == passed + failed +
+    // skipped`), so the denominator is the evaluated checks only — adding
+    // `skipped` a second time would understate the rate whenever one is.
+    let evaluated = total - skipped;
+    let pass_rate = if evaluated > 0 {
+        (passed as f64 / evaluated as f64) * 100.0
     } else {
         0.0
     };
