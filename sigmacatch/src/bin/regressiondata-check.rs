@@ -573,6 +573,10 @@ fn main() -> anyhow::Result<()> {
         eprintln!("--ci-jsonl requires --ci\n\n{HELP}");
         std::process::exit(2);
     }
+    if lint && (ci || ci_jsonl.is_some()) {
+        eprintln!("--lint normalizes files and exits; it has no CI output to report\n\n{HELP}");
+        std::process::exit(2);
+    }
 
     if lint {
         let regression = SigmahqRegression::new_from_path(&sigma_path.join("regression_data"))?;
