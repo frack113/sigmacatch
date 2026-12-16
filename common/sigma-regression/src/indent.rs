@@ -10,6 +10,10 @@
 
 /// Compact structural key of a YAML line, ignoring indent and value:
 /// `(key, is_list_item)` from e.g. `    - id: x` → `("id", true)`.
+///
+/// A line without a `:` that is not a list item is a continuation of a
+/// multi-line plain scalar (a folded `description:`): it carries no structure
+/// and is skipped, so its content never has to match the canonical wrapping.
 pub fn yaml_template(line: &str) -> Option<(String, bool)> {
     let t = line.trim_start();
     if t.is_empty() || t.starts_with('#') {
@@ -21,6 +25,9 @@ pub fn yaml_template(line: &str) -> Option<(String, bool)> {
     } else {
         t
     };
+    if !is_list && !body.contains(':') {
+        return None;
+    }
     let key = body.split(':').next().unwrap_or("").trim();
     if key.is_empty() {
         return None;
@@ -151,6 +158,19 @@ mod tests {
         assert_eq!(
             yaml_template("  path: a.json"),
             Some(("path".to_string(), false))
+        );
+    }
+
+    /// A folded `description:` spans several lines; the continuation carries no
+    /// `key:` structure and must not be compared against the canonical wrapping.
+    #[test]
+    fn yaml_template_skips_plain_scalar_continuations() {
+        assert_eq!(yaml_template("  rule for both conditions"), None);
+        assert_eq!(yaml_template("  was Ann[U+202E]gepj.exe."), None);
+        // A scalar list item stays structural even without a colon.
+        assert_eq!(
+            yaml_template("      - regression_data/pipelines/other.yml"),
+            Some(("regression_data/pipelines/other.yml".to_string(), true))
         );
     }
 
