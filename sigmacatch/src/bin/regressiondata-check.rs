@@ -874,12 +874,27 @@ fn parse_json_events(raw: &[u8], provider: &str) -> Vec<Event> {
         .into_iter()
         .map(|value| {
             let raw_bytes = serde_json::to_vec(&value).unwrap_or_default();
-            let is_ebpf = value.get("Event").is_some();
+            // The declared provider wins; without one, classify the document
+            // by its own System section. A bare `Event` key is not a
+            // Windows/Linux discriminator: winevt JSON exports and the
+            // Sysmon-for-Linux tail share that wrapper, and only the provider
+            // name tells them apart.
+            let doc_provider = value
+                .pointer("/Event/System/Provider/#attributes/Name")
+                .or_else(|| value.pointer("/Event/System/Provider/Name"))
+                .and_then(JsonValue::as_str)
+                .unwrap_or("")
+                .to_string();
+            let declared: &str = if provider.is_empty() {
+                &doc_provider
+            } else {
+                provider
+            };
             let is_auditd = value.get("stamp").is_some() && value.get("fields").is_some();
             let mut event = Event::new(value.clone(), value, raw_bytes);
-            if is_ebpf || provider == "Linux-Sysmon" {
+            if matches!(declared, "Linux-Sysmon" | "sigmacatch-ebpf") {
                 event.inject_logsource_fields_for("linux", None);
-            } else if is_auditd || matches!(provider, "auditd" | "sigmacatch-ebpf") {
+            } else if declared == "auditd" || is_auditd {
                 event.inject_logsource_fields_for("linux", Some("auditd"));
             } else {
                 event.inject_logsource_fields();
@@ -1965,5 +1980,93 @@ mod tests {
         let fields = &execve_event.event_json;
         assert_eq!(fields.get("a0").and_then(|v| v.as_str()), Some("passwd"));
         assert_eq!(fields.get("type").and_then(|v| v.as_str()), Some("EXECVE"));
+    }
+
+    #[test]
+    fn json_classification_keys_on_provider_not_on_the_event_wrapper() {
+        let winevt_json = br##"{"Event":{"System":{"Provider":{"#attributes":{"Name":"Microsoft-Windows-Sysmon"}},"EventID":"1"}}}"##;
+        let ebpf_json =
+            br##"{"Event":{"System":{"Provider":{"#attributes":{"Name":"Linux-Sysmon"}}}}}"##;
+        let auditd_json = br#"{"stamp":"2026-01-01","fields":{"key":"value"}}"#;
+
+        // The wrapper alone must not classify a document: winevt JSON exports
+        // and the Sysmon-for-Linux tail share the `Event` key; only the
+        // provider name tells them apart.
+        let events = parse_json_events(winevt_json, "");
+        assert_eq!(
+            events[0]
+                .event_json
+                .get("product")
+                .unwrap()
+                .as_str()
+                .unwrap(),
+            "windows"
+        );
+        assert_eq!(
+            events[0]
+                .event_json
+                .get("service")
+                .unwrap()
+                .as_str()
+                .unwrap(),
+            "sysmon"
+        );
+
+        let events = parse_json_events(ebpf_json, "");
+        assert_eq!(
+            events[0]
+                .event_json
+                .get("product")
+                .unwrap()
+                .as_str()
+                .unwrap(),
+            "linux"
+        );
+        assert!(events[0].event_json.get("service").is_none());
+
+        // Declared provider wins over the document's own System section.
+        let events = parse_json_events(winevt_json, "sigmacatch-ebpf");
+        assert_eq!(
+            events[0]
+                .event_json
+                .get("product")
+                .unwrap()
+                .as_str()
+                .unwrap(),
+            "linux"
+        );
+
+        // auditd shape, no declared provider: stamped/fields document.
+        let events = parse_json_events(auditd_json, "");
+        assert_eq!(
+            events[0]
+                .event_json
+                .get("product")
+                .unwrap()
+                .as_str()
+                .unwrap(),
+            "linux"
+        );
+        assert_eq!(
+            events[0]
+                .event_json
+                .get("service")
+                .unwrap()
+                .as_str()
+                .unwrap(),
+            "auditd"
+        );
+
+        // A bare document with no System section reaches the windows path.
+        let events = parse_json_events(br#"{"key":"value"}"#, "");
+        assert_eq!(
+            events[0]
+                .event_json
+                .get("product")
+                .unwrap()
+                .as_str()
+                .unwrap(),
+            "windows"
+        );
     }
 }
