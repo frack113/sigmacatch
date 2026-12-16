@@ -312,8 +312,10 @@ mod tests {
                 provider: "Microsoft-Windows-Sysmon".to_string(),
             },
         );
-        info.rules
-            .push(sigma_regression::info::RuleRef { id: second });
+        info.rules.push(sigma_regression::info::RuleRef {
+            id: second,
+            title: None,
+        });
         info.save(&dir.join("info.yml")).unwrap();
         std::fs::write(dir.join("capture.evtx"), b"ElfFile\0rest").unwrap();
 
