@@ -79,10 +79,10 @@ transformations:
       ExceptionCode: Event.EventData.ExceptionCode
       FeatureName: Event.EventData.FeatureName
       FileName: Event.EventData.FileName
+      FaultingOffset: Event.EventData.FaultingOffset
       FileNameBuffer: Event.EventData.FileNameBuffer
       FilterName: Event.EventData.FilterName
       FilterOrigin: Event.EventData.FilterOrigin
-      FaultingOffset: Event.EventData.FaultingOffset
       Flags: Event.EventData.Flags
       HiveName: Event.EventData.HiveName
       ImageName: Event.EventData.ImageName
