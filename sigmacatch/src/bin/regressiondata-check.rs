@@ -22,6 +22,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use rayon::prelude::*;
 use serde::Serialize;
@@ -37,7 +38,7 @@ use sigmacatch::types::{Alert, Event};
 use sigmacatch_detection::DetectionEngine;
 use uuid::Uuid;
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 struct CheckFail {
     rule_name: String,
     error: String,
@@ -52,6 +53,9 @@ const HELP: &str = "regressiondata-check — validate regression data against lo
       --ignore      Skip invalid entries without counting them\n\
       --lint        Normalize JSON trailing newlines and info.yml indentation; exits 0\n\
       --ignore-validation  Report an uncovered test/stable rule as a warning instead of a failure\n\
+      --ci          CI mode: stream one [i/n] line per entry, then a compact summary\n\
+      --ci-jsonl <FILE>  Write a JSONL report (one object per entry + a final summary object);\n\
+                    requires --ci\n\
       --path <DIR>  Root of the sigma repository (default: ./sigma)\n\
       --help, -h    Print this help and exit\n\
     \n\
@@ -77,6 +81,55 @@ macro_rules! out {
     ($r:ident, $($arg:tt)*) => {
         $r.lines.push(format!($($arg)*))
     };
+}
+
+/// One entry's result in the `--ci-jsonl` report: `kind: "entry"`, one line
+/// per `info.yml`, emitted in entry order.
+#[derive(Serialize)]
+struct CiEntryReport {
+    kind: &'static str,
+    index: usize,
+    info_path: String,
+    rule_name: String,
+    rule_id: String,
+    /// `PASS`, `FAIL`, `IGNORE` or `SKIP` — the same tags the `[i/n]` lines use.
+    status: &'static str,
+    total: usize,
+    passed: usize,
+    ignored: usize,
+    skipped: usize,
+    /// Failure messages; absent when the entry passed or was ignored.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    errors: Vec<String>,
+}
+
+/// The JSONL report's last line: `kind: "summary"`, the whole run's totals.
+#[derive(Serialize)]
+struct CiSummaryReport {
+    kind: &'static str,
+    total: usize,
+    passed: usize,
+    failed_count: usize,
+    ignored: usize,
+    skipped: usize,
+    pass_rate: f64,
+    failed: Vec<CheckFail>,
+    warning_count: usize,
+    warnings: Vec<String>,
+}
+
+/// The tag one entry's result carries: a failure outranks everything, then a
+/// real pass, then an ignored entry, then a fully skipped one.
+fn entry_status(r: &EntryResult) -> &'static str {
+    if !r.failed.is_empty() {
+        "FAIL"
+    } else if r.passed > 0 {
+        "PASS"
+    } else if r.ignored > 0 {
+        "IGNORE"
+    } else {
+        "SKIP"
+    }
 }
 
 /// Validate one regression entry against the engine. Pure with respect to
@@ -453,6 +506,8 @@ fn main() -> anyhow::Result<()> {
     let mut ignore_invalid = false;
     let mut ignore_validation = false;
     let mut lint = false;
+    let mut ci = false;
+    let mut ci_jsonl: Option<PathBuf> = None;
     let mut sigma_path = PathBuf::from("./sigma");
     let mut i = 1;
     while i < args.len() {
@@ -463,6 +518,20 @@ fn main() -> anyhow::Result<()> {
             // passes it, because a real checkout has uncovered test/stable rules.
             "--ignore-validation" => ignore_validation = true,
             "--lint" => lint = true,
+            "--ci" => ci = true,
+            "--ci-jsonl" => {
+                if i + 1 >= args.len() {
+                    eprintln!("Missing value for --ci-jsonl\n\n{HELP}");
+                    std::process::exit(1);
+                }
+                i += 1;
+                let value = args[i].as_str();
+                if value.is_empty() || value.starts_with('-') {
+                    eprintln!("Invalid value for --ci-jsonl: expected a file path\n\n{HELP}");
+                    std::process::exit(1);
+                }
+                ci_jsonl = Some(PathBuf::from(value));
+            }
             "--path" => {
                 if i + 1 >= args.len() {
                     eprintln!("Missing value for --path\n\n{HELP}");
@@ -494,11 +563,27 @@ fn main() -> anyhow::Result<()> {
         i += 1;
     }
 
+    if ci && json_output {
+        eprintln!(
+            "--ci and --json are mutually exclusive: --ci already ends with a machine-readable summary\n\n{HELP}"
+        );
+        std::process::exit(2);
+    }
+    if !ci && ci_jsonl.is_some() {
+        eprintln!("--ci-jsonl requires --ci\n\n{HELP}");
+        std::process::exit(2);
+    }
+
     if lint {
         let regression = SigmahqRegression::new_from_path(&sigma_path.join("regression_data"))?;
         lint_and_normalize(&regression)?;
         return Ok(());
     }
+
+    // In CI mode the per-entry `[i/n]` lines carry the result; the detailed
+    // `[PASS]`/`[FAIL]` console lines (and the reference warnings) would only
+    // duplicate them in the log.
+    let quiet = json_output || ci;
 
     let rules = SigmahqRules::new_from_path(&sigma_path)?;
 
@@ -525,7 +610,7 @@ fn main() -> anyhow::Result<()> {
     //   direction 1 — every `rules[].id` must resolve to a loaded rule;
     //   direction 2 — every rule with status `test`/`stable` must be named by
     //                 some `info.yml`.
-    let references = validate_references(&rules, &regression, json_output, ignore_validation);
+    let references = validate_references(&rules, &regression, quiet, ignore_validation);
     let missing_rule = references.missing_rule.len();
     let untested_rule = references.untested_rule.len();
 
@@ -540,7 +625,7 @@ fn main() -> anyhow::Result<()> {
                 entry.rule_id,
                 entry.rule_id.get_version_num()
             );
-            if !json_output {
+            if !quiet {
                 eprintln!("[WARN] {msg}");
             }
             warnings.push(msg);
@@ -555,7 +640,7 @@ fn main() -> anyhow::Result<()> {
              SigmaHQ regression spec ({}); the upstream runner skips them",
             SIGMA_SPEC_TYPES.join("/")
         );
-        if !json_output {
+        if !quiet {
             eprintln!("[WARN] {msg}");
         }
         warnings.push(msg);
@@ -569,7 +654,7 @@ fn main() -> anyhow::Result<()> {
             failed_rules.len(),
             failed_rules.iter().map(|(i, _)| *i).collect::<Vec<_>>()
         );
-        if !json_output {
+        if !quiet {
             eprintln!("[WARN] {msg}");
         }
         warnings.push(msg);
@@ -607,28 +692,63 @@ fn main() -> anyhow::Result<()> {
         .filter_map(|rule| rule.id.as_deref().and_then(|id| Uuid::parse_str(id).ok()))
         .collect();
 
-    let results: Vec<EntryResult> = (0..regression.len())
+    let n_entries = regression.len();
+    // The `[i/n]` counter and the stdout lock inside `println!` make the CI
+    // stream safe from parallel closures; entries themselves stay in index
+    // order (rayon's indexed par-iter collects ordered).
+    let progress = AtomicUsize::new(0);
+    let results: Vec<(usize, EntryResult)> = (0..n_entries)
         .into_par_iter()
         .map(|idx| {
-            check_entry(
-                idx,
-                &regression,
-                &engine,
-                &loaded,
-                json_output,
-                ignore_invalid,
-            )
+            let r = check_entry(idx, &regression, &engine, &loaded, quiet, ignore_invalid);
+            if ci {
+                let n = progress.fetch_add(1, Ordering::SeqCst) + 1;
+                let name = regression
+                    .get_entry(idx)
+                    .map(|e| e.rule_name.clone())
+                    .unwrap_or_else(|| format!("entry {idx}"));
+                let status = entry_status(&r);
+                let line = match r.failed.first() {
+                    Some(fail) => format!("[{n}/{n_entries}] {status} {name} — {}", fail.error),
+                    None => format!("[{n}/{n_entries}] {status} {name}"),
+                };
+                println!("{line}");
+            }
+            (idx, r)
         })
         .collect();
-    for r in results {
-        for line in &r.lines {
-            println!("{line}");
+
+    let mut entry_reports: Vec<CiEntryReport> = Vec::new();
+    for (idx, r) in results {
+        if !quiet {
+            for line in &r.lines {
+                println!("{line}");
+            }
         }
         total += r.total;
         passed += r.passed;
         skipped += r.skipped;
         ignored += r.ignored;
         dropped_audit_lines += r.dropped_audit_lines;
+        if ci {
+            let entry = regression.get_entry(idx);
+            entry_reports.push(CiEntryReport {
+                kind: "entry",
+                index: idx,
+                info_path: regression
+                    .get_info_path(idx)
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default(),
+                rule_name: entry.map(|e| e.rule_name.clone()).unwrap_or_default(),
+                rule_id: entry.map(|e| e.rule_id.to_string()).unwrap_or_default(),
+                status: entry_status(&r),
+                total: r.total,
+                passed: r.passed,
+                ignored: r.ignored,
+                skipped: r.skipped,
+                errors: r.failed.iter().map(|f| f.error.clone()).collect(),
+            });
+        }
         failed.extend(r.failed);
     }
 
@@ -641,6 +761,37 @@ fn main() -> anyhow::Result<()> {
     } else {
         0.0
     };
+
+    // The JSONL report is written before the console summary: a failed write
+    // must not leave a half-written file behind a green-looking run.
+    if let Some(path) = &ci_jsonl {
+        let mut report = String::new();
+        for entry in &entry_reports {
+            report.push_str(
+                &serde_json::to_string(entry).expect("CiEntryReport serialization is infallible"),
+            );
+            report.push('\n');
+        }
+        let summary = CiSummaryReport {
+            kind: "summary",
+            total,
+            passed,
+            failed_count: failed.len(),
+            ignored,
+            skipped,
+            pass_rate,
+            failed: failed.clone(),
+            warning_count: warnings.len(),
+            warnings: warnings.clone(),
+        };
+        report.push_str(
+            &serde_json::to_string(&summary).expect("CiSummaryReport serialization is infallible"),
+        );
+        report.push('\n');
+        std::fs::write(path, report).map_err(|e| {
+            anyhow::anyhow!("cannot write the JSONL report to {}: {e}", path.display())
+        })?;
+    }
 
     if json_output {
         let output = serde_json::json!({
@@ -661,6 +812,29 @@ fn main() -> anyhow::Result<()> {
             serde_json::to_string_pretty(&output)
                 .expect("serde_json Value serialization is infallible")
         );
+    } else if ci {
+        println!("\n{}", "=".repeat(60));
+        println!(
+            "  {} passed, {} failed, {} ignored, {} skipped — pass rate {:.1}%",
+            passed,
+            failed.len(),
+            ignored,
+            skipped,
+            pass_rate
+        );
+        if !warnings.is_empty() {
+            println!("  Warnings:        {}", warnings.len());
+        }
+        println!("{}", "=".repeat(60));
+        if !failed.is_empty() {
+            println!("\nFailed rules:");
+            for f in &failed {
+                println!("  FAIL {} — {}", f.rule_name, f.error);
+            }
+        }
+        if let Some(path) = &ci_jsonl {
+            println!("\nJSONL report: {}", path.display());
+        }
     } else {
         println!("\n{}", "=".repeat(60));
         println!("  VALIDATION SUMMARY");
