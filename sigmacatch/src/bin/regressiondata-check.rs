@@ -139,7 +139,7 @@ fn check_entry(
     regression: &SigmahqRegression,
     engine: &DetectionEngine,
     loaded: &HashSet<Uuid>,
-    json_output: bool,
+    quiet: bool,
     ignore_invalid: bool,
 ) -> EntryResult {
     let mut r = EntryResult::default();
@@ -148,12 +148,12 @@ fn check_entry(
         None => {
             if ignore_invalid {
                 r.ignored += 1;
-                if !json_output {
+                if !quiet {
                     out!(r, "[IGNORE] No entry");
                 }
             } else {
                 r.total += 1;
-                if !json_output {
+                if !quiet {
                     out!(r, "[FAIL] No entry");
                 }
             }
@@ -178,7 +178,7 @@ fn check_entry(
             rule_name: entry.rule_name.clone(),
             error: json_err,
         });
-        if !json_output {
+        if !quiet {
             out!(r, "[FAIL] JSON — {}", entry.rule_name);
         }
         return r;
@@ -191,7 +191,7 @@ fn check_entry(
             rule_name: entry.rule_name.clone(),
             error: indent_err,
         });
-        if !json_output {
+        if !quiet {
             out!(r, "[FAIL] YAML indentation — {}", entry.rule_name);
         }
         return r;
@@ -205,7 +205,7 @@ fn check_entry(
         let msg = "invalid info.yml — empty or missing test_cases";
         if ignore_invalid {
             r.ignored += 1;
-            if !json_output {
+            if !quiet {
                 out!(r, "[IGNORE] {msg} — {}", entry.rule_name);
             }
         } else {
@@ -214,7 +214,7 @@ fn check_entry(
                 rule_name: entry.rule_name.clone(),
                 error: msg.to_string(),
             });
-            if !json_output {
+            if !quiet {
                 out!(r, "[FAIL] {msg} — {}", entry.rule_name);
             }
         }
@@ -227,7 +227,7 @@ fn check_entry(
             rule_name: entry.rule_name.clone(),
             error: "no parsed info.yml".to_string(),
         });
-        if !json_output {
+        if !quiet {
             out!(r, "[FAIL] no parsed info.yml — {}", entry.rule_name);
         }
         return r;
@@ -238,7 +238,7 @@ fn check_entry(
             rule_name: entry.rule_name.clone(),
             error: "info.yml has no parent directory".to_string(),
         });
-        if !json_output {
+        if !quiet {
             out!(r, "[FAIL] info.yml has no parent directory");
         }
         return r;
@@ -251,7 +251,7 @@ fn check_entry(
         let msg = errs.join("; ");
         if ignore_invalid {
             r.ignored += 1;
-            if !json_output {
+            if !quiet {
                 out!(r, "[IGNORE] {msg} — {}", entry.rule_name);
             }
         } else {
@@ -260,7 +260,7 @@ fn check_entry(
                 rule_name: entry.rule_name.clone(),
                 error: msg.clone(),
             });
-            if !json_output {
+            if !quiet {
                 out!(r, "[FAIL] {msg} — {}", entry.rule_name);
             }
         }
@@ -285,7 +285,7 @@ fn check_entry(
                 rule_name: entry.rule_name.clone(),
                 error: format!("{label}: path not found: {}", case.path),
             });
-            if !json_output {
+            if !quiet {
                 out!(r, "[FAIL] {label}: path not found: {}", case.path);
             }
             continue;
@@ -302,7 +302,7 @@ fn check_entry(
                 rule_name: entry.rule_name.clone(),
                 error: format!("{label}: {problem}"),
             });
-            if !json_output {
+            if !quiet {
                 out!(r, "[FAIL] {label}: {problem}");
             }
             continue;
@@ -317,7 +317,7 @@ fn check_entry(
                 rule_name: entry.rule_name.clone(),
                 error: format!("{label}: {err}"),
             });
-            if !json_output {
+            if !quiet {
                 out!(r, "[FAIL] {label}: {err}");
             }
             continue;
@@ -331,7 +331,7 @@ fn check_entry(
                     rule_name: entry.rule_name.clone(),
                     error: format!("{label}: cannot read {}: {e}", data_path.display()),
                 });
-                if !json_output {
+                if !quiet {
                     out!(r, "[FAIL] {label}: cannot read {}", data_path.display());
                 }
                 continue;
@@ -347,7 +347,7 @@ fn check_entry(
                         rule_name: entry.rule_name.clone(),
                         error: format!("{label}: EVTX parse error: {e}"),
                     });
-                    if !json_output {
+                    if !quiet {
                         out!(r, "[FAIL] {label}: EVTX parse error: {e}");
                     }
                     continue;
@@ -358,7 +358,7 @@ fn check_entry(
             LogType::Raw => {
                 r.skipped += 1;
                 r.total += 1;
-                if !json_output {
+                if !quiet {
                     out!(r, "[SKIP] {label}: raw logtype — skipped");
                 }
                 continue;
@@ -370,7 +370,7 @@ fn check_entry(
             let msg = format!("{label}: EMPTY — no events produced from {}", case.path);
             if ignore_invalid {
                 r.ignored += 1;
-                if !json_output {
+                if !quiet {
                     out!(r, "[IGNORE] {msg}");
                 }
             } else {
@@ -379,7 +379,7 @@ fn check_entry(
                     rule_name: entry.rule_name.clone(),
                     error: msg.clone(),
                 });
-                if !json_output {
+                if !quiet {
                     out!(r, "[FAIL] {msg}");
                 }
             }
@@ -400,7 +400,7 @@ fn check_entry(
             let expected = case.match_count;
             if expected.map_or(hits > 0, |n| hits == n) {
                 r.passed += 1;
-                if !json_output {
+                if !quiet {
                     out!(
                         r,
                         "[PASS] {hits} alert(s), rule {} matched — {label}",
@@ -427,7 +427,7 @@ fn check_entry(
                     expected.unwrap_or(1)
                 )
             };
-            if !json_output {
+            if !quiet {
                 out!(r, "[FAIL] {error} — {}", entry.rule_name);
             }
             r.failed.push(CheckFail {
@@ -904,7 +904,7 @@ struct ReferenceValidation {
 fn validate_references(
     rules: &SigmahqRules,
     regression: &SigmahqRegression,
-    json_output: bool,
+    quiet: bool,
     ignore_validation: bool,
 ) -> ReferenceValidation {
     let mut missing_rule = Vec::new();
@@ -921,7 +921,7 @@ fn validate_references(
                 rule_ref.id,
                 info_path.display()
             );
-            if !json_output {
+            if !quiet {
                 eprintln!("[FAIL] {error}");
             }
             missing_rule.push(CheckFail {
@@ -945,7 +945,7 @@ fn validate_references(
                 "rule '{}' has status {status} but no id a test entry could reference",
                 rule.title
             );
-            if !json_output {
+            if !quiet {
                 eprintln!("[FAIL] {error}");
             }
             untested_rule.push(CheckFail {
@@ -958,7 +958,7 @@ fn validate_references(
             continue;
         }
         let error = format!("rule {id} (status {status}) has no test entry naming it");
-        if !json_output {
+        if !quiet {
             let tag = if ignore_validation { "WARN" } else { "FAIL" };
             eprintln!("[{tag}] {error}");
         }
