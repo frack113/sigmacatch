@@ -200,7 +200,9 @@ jobs:
     runs-on: ubuntu-latest
     env:
       # One line to update: the pinned release tag of the validator binary.
-      SIGMACATCH_VERSION: v0.1.0
+      # Replace the placeholder with the first release carrying CI mode —
+      # no tag published before this feature existed can run `--ci`.
+      SIGMACATCH_VERSION: vX.Y.Z
     steps:
       - uses: actions/checkout@v4
         with:
