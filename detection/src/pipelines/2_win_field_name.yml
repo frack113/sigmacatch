@@ -46,6 +46,9 @@ transformations:
       AllowedToDelegateTo: Event.EventData.AllowedToDelegateTo
       AppID: Event.EventData.AppID
       AppName: Event.EventData.AppName
+      AppPath: Event.EventData.AppPath
+      AppTimeStamp: Event.EventData.AppTimeStamp
+      AppVersion: Event.EventData.AppVersion
       Application: Event.EventData.Application
       AttributeLDAPDisplayName: Event.EventData.AttributeLDAPDisplayName
       AttributeValue: Event.EventData.AttributeValue
@@ -79,6 +82,7 @@ transformations:
       FileNameBuffer: Event.EventData.FileNameBuffer
       FilterName: Event.EventData.FilterName
       FilterOrigin: Event.EventData.FilterOrigin
+      FaultingOffset: Event.EventData.FaultingOffset
       Flags: Event.EventData.Flags
       HiveName: Event.EventData.HiveName
       ImageName: Event.EventData.ImageName
@@ -90,6 +94,10 @@ transformations:
       LogonId: Event.EventData.LogonId
       LogonProcessName: Event.EventData.LogonProcessName
       Message: Event.EventData.Message
+      ModuleName: Event.EventData.ModuleName
+      ModulePath: Event.EventData.ModulePath
+      ModuleTimeStamp: Event.EventData.ModuleTimeStamp
+      ModuleVersion: Event.EventData.ModuleVersion
       Name: Event.EventData.Name
       NewTargetUserName: Event.EventData.NewTargetUserName
       NewTemplateContent: Event.EventData.NewTemplateContent
@@ -105,12 +113,14 @@ transformations:
       Origin: Event.EventData.Origin
       PackageFullName: Event.EventData.PackageFullName
       PackagePath: Event.EventData.PackagePath
+      PackageRelativeAppId: Event.EventData.PackageRelativeAppId
       PackageSourceUri: Event.EventData.PackageSourceUri
       ParentProcessGuid: Event.EventData.ParentProcessGuid
       ParentUser: Event.EventData.ParentUser
       Payload: Event.EventData.Payload
       PreAuthType: Event.EventData.PreAuthType
       PrivilegeList: Event.EventData.PrivilegeList
+      ProcessCreationTime: Event.EventData.ProcessCreationTime
       ProcessGuid: Event.EventData.ProcessGuid
       ProcessId: Event.EventData.ProcessId
       ProcessNameBuffer: Event.EventData.ProcessNameBuffer
@@ -210,6 +220,7 @@ transformations:
       Imphash: Event.EventData.Imphash
       IntegrityLevel: Event.EventData.IntegrityLevel
       Initiated: Event.EventData.Initiated
+      IntegratorReportId: Event.EventData.IntegratorReportId
       IpAddress: Event.EventData.IpAddress
       IpPort: Event.EventData.IpPort
       LogonGuid: Event.EventData.LogonGuid
