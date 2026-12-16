@@ -11,8 +11,10 @@
 /// Compact structural key of a YAML line, ignoring indent and value:
 /// `(key, is_list_item)` from e.g. `    - id: x` → `("id", true)`.
 ///
-/// A line without a `:` that is not a list item is a continuation of a
-/// multi-line plain scalar (a folded `description:`): it carries no structure
+/// A non-list line is structural only when its first colon is followed by a
+/// space or ends the line — YAML's own rule for a mapping key. Anything else
+/// (no colon, or a colon glued to its value as in `https://…`) is a
+/// continuation of a folded multi-line plain scalar: it carries no structure
 /// and is skipped, so its content never has to match the canonical wrapping.
 pub fn yaml_template(line: &str) -> Option<(String, bool)> {
     let t = line.trim_start();
@@ -25,8 +27,21 @@ pub fn yaml_template(line: &str) -> Option<(String, bool)> {
     } else {
         t
     };
-    if !is_list && !body.contains(':') {
-        return None;
+    if !is_list {
+        // YAML's own rule for a mapping key: its colon must be followed by a
+        // space or end the line. A colon glued to its value (`https://…`) is a
+        // plain scalar — the continuation of a folded multi-line value — and
+        // carries no structure.
+        let colon = body.find(':')?;
+        // A colon glued to the next character (an `https://` URL) is not a
+        // key separator; a colon at end of line still is.
+        if body[colon + 1..]
+            .chars()
+            .next()
+            .is_some_and(|next| !next.is_whitespace())
+        {
+            return None;
+        }
     }
     let key = body.split(':').next().unwrap_or("").trim();
     if key.is_empty() {
@@ -171,6 +186,22 @@ mod tests {
         assert_eq!(
             yaml_template("      - regression_data/pipelines/other.yml"),
             Some(("regression_data/pipelines/other.yml".to_string(), true))
+        );
+    }
+
+    /// A folded scalar mentioning a URL is still a continuation: its colon is
+    /// glued to the value (`https://`), which YAML never reads as a key.
+    #[test]
+    fn yaml_template_skips_continuations_whose_colon_is_not_a_key_separator() {
+        assert_eq!(
+            yaml_template("  see https://example.com for the report"),
+            None
+        );
+        // A colon followed by a space still opens a key, even when the value
+        // carries further colons.
+        assert_eq!(
+            yaml_template("  description: match process: foo"),
+            Some(("description".to_string(), false))
         );
     }
 
