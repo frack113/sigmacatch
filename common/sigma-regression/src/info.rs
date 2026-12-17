@@ -19,6 +19,17 @@ use std::io::Write;
 use std::path::Path;
 use uuid::Uuid;
 
+/// Today's date as `YYYY-MM-DD` in UTC — the `InfoYml.date` field.
+fn utc_today() -> String {
+    let today = time::OffsetDateTime::now_utc();
+    format!(
+        "{:04}-{:02}-{:02}",
+        today.year(),
+        today.month() as u8,
+        today.day()
+    )
+}
+
 /// Deserialize a rule id. Hard-fails on unparsable values only; warns but
 /// accepts ids that are not UUID v4 or not in lowercase canonical 8-4-4-4-12
 /// form — upstream SigmaHQ ships such ids and the regression workflow must
@@ -136,7 +147,7 @@ impl InfoYml {
         Self {
             id: Uuid::new_v4(),
             description: description.to_string(),
-            date: chrono::Utc::now().format("%Y-%m-%d").to_string(),
+            date: utc_today(),
             modified: None,
             author: author.to_string(),
             pipelines: Vec::new(),

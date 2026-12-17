@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- Dependencies: sigmacatch drops its direct `chrono` dependency — every use was mechanical (unix timestamps, RFC 3339 formatting, FILETIME/SYSTEMTIME decoding, local dates) and moves to `time` (already in the graph via grit-lib) or `std::time`. The rendered strings are byte-identical (fixed-precision RFC 3339 with nine or six fractional digits, `YYYY-MM-DD HH:MM:SS.mmm` Sysmon `UtcTime`, `YYYY-MM-DD` regression dates), pinned by unit tests. `chrono` stays in the lockfile because rsigma-eval (0.30 and 0.31) requires it non-optional, so the `RUSTSEC-2026-0543` ignore in `deny.toml` stays until upstream rsigma drops it — the comment now says exactly that. Patch bumps: `tokio` 1.54.1 → 1.54.2, `roxmltree` 0.21.2 → 0.21.3, `tracing-appender` 0.2.5 → 0.2.6, `walkdir` 3.1.0 → 3.1.1.
+
 ## [0.9.0] - 2026-12-17
 
 ### Added

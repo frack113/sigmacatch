@@ -246,8 +246,8 @@ impl Mapper {
     }
 
     /// Event time from the kernel record, falling back to "now".
-    fn event_time(event: &SensorEvent) -> chrono::DateTime<chrono::Utc> {
-        filetime_to_utc(event.timestamp as i64).unwrap_or_else(chrono::Utc::now)
+    fn event_time(event: &SensorEvent) -> time::OffsetDateTime {
+        filetime_to_utc(event.timestamp as i64).unwrap_or_else(time::OffsetDateTime::now_utc)
     }
 
     /// `Hashes` of an image path, computed once per path.
@@ -840,7 +840,7 @@ impl sigmacatch_core::types::EventProducer for EventCollector {
                         let xml = event_xml(
                             &computer,
                             29,
-                            chrono::Utc::now(),
+                            time::OffsetDateTime::now_utc(),
                             pid,
                             image.as_deref(),
                             &fields,

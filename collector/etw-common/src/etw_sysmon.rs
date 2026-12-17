@@ -10,6 +10,26 @@
 //! always better than an approximated one for committed regression data.
 
 use crate::etw_process::ProcessFacts;
+use time::OffsetDateTime;
+
+/// RFC 3339 UTC with fixed nanosecond precision (`YYYY-MM-DDTHH:MM:SS` plus
+/// nine fractional digits and `Z`) — the `TimeCreated`/`UtcTime` rendering the
+/// Sysmon-schema events carry. Built by hand instead of a format description
+/// so the output keeps exactly nine fractional digits (the `Rfc3339`
+/// well-known format truncates trailing zeros) and the ETW callback path never
+/// formats through a panicking formatter.
+fn rfc3339_nanos(at: OffsetDateTime) -> String {
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:09}Z",
+        at.year(),
+        at.month() as u8,
+        at.day(),
+        at.hour(),
+        at.minute(),
+        at.second(),
+        at.nanosecond()
+    )
+}
 
 /// `sigmacatch` provider id. The events are Sysmon-*schema* (same EventIDs
 /// and field names) but are produced by sigmacatch, not Sysmon, so they are
@@ -28,7 +48,7 @@ const SIGMACATCH_CHANNEL: &str = "sigmacatch/Operational";
 pub fn event_xml(
     computer: &str,
     event_id: u16,
-    at: chrono::DateTime<chrono::Utc>,
+    at: OffsetDateTime,
     process_id: u32,
     process_image: Option<&str>,
     fields: &[(&str, &str)],
@@ -57,7 +77,7 @@ pub fn event_xml(
          </System>\
          <EventData>{data}</EventData>\
          </Event>",
-        escape(&at.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true)),
+        escape(&rfc3339_nanos(at)),
         escape(computer)
     )
 }
@@ -65,7 +85,7 @@ pub fn event_xml(
 /// Render a Sysmon **EID 11 (FileCreate)** event.
 pub fn file_create_xml(
     computer: &str,
-    at: chrono::DateTime<chrono::Utc>,
+    at: OffsetDateTime,
     process_id: u32,
     process_image: Option<&str>,
     target_filename: &str,
@@ -96,7 +116,7 @@ pub fn file_create_xml(
          </System>\
          <EventData>{data}</EventData>\
          </Event>",
-        escape(&at.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true)),
+        escape(&rfc3339_nanos(at)),
         escape(computer)
     )
 }
@@ -130,7 +150,7 @@ pub struct NetworkFields<'a> {
 pub fn network_xml(
     computer: &str,
     event_id: u16,
-    at: chrono::DateTime<chrono::Utc>,
+    at: OffsetDateTime,
     process_id: u32,
     process_image: Option<&str>,
     fields: &NetworkFields<'_>,
@@ -185,7 +205,7 @@ pub fn network_xml(
          </System>\
          <EventData>{data}</EventData>\
          </Event>",
-        escape(&at.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true)),
+        escape(&rfc3339_nanos(at)),
         escape(computer)
     )
 }
@@ -244,7 +264,7 @@ fn image_facts(data: &mut String, hashes: Option<&str>, signature: Option<&Signa
 #[allow(clippy::too_many_arguments)] // One argument per Sysmon EID 7 field.
 pub fn image_load_xml(
     computer: &str,
-    at: chrono::DateTime<chrono::Utc>,
+    at: OffsetDateTime,
     process_id: u32,
     process_image: Option<&str>,
     image_loaded: &str,
@@ -280,7 +300,7 @@ pub fn image_load_xml(
          </System>\
          <EventData>{data}</EventData>\
          </Event>",
-        escape(&at.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true)),
+        escape(&rfc3339_nanos(at)),
         escape(computer)
     )
 }
@@ -288,7 +308,7 @@ pub fn image_load_xml(
 /// Render a Sysmon **EID 6 (DriverLoad)** event.
 pub fn driver_load_xml(
     computer: &str,
-    at: chrono::DateTime<chrono::Utc>,
+    at: OffsetDateTime,
     image_loaded: &str,
     hashes: Option<&str>,
     signature: Option<&SignatureFields<'_>>,
@@ -312,7 +332,7 @@ pub fn driver_load_xml(
          </System>\
          <EventData>{data}</EventData>\
          </Event>",
-        escape(&at.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true)),
+        escape(&rfc3339_nanos(at)),
         escape(computer)
     )
 }
@@ -325,7 +345,7 @@ pub fn process_access_xml(
     target_pid: u32,
     target_image: Option<&str>,
     granted: u32,
-    at: chrono::DateTime<chrono::Utc>,
+    at: OffsetDateTime,
 ) -> String {
     let mut data = String::new();
     field(&mut data, "RuleName", "");
@@ -354,17 +374,13 @@ pub fn process_access_xml(
          </System>\
          <EventData>{data}</EventData>\
          </Event>",
-        escape(&at.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true)),
+        escape(&rfc3339_nanos(at)),
         escape(computer)
     )
 }
 
 /// Render a Sysmon **EID 5 (ProcessTerminate)** event.
-pub fn process_terminate_xml(
-    computer: &str,
-    facts: &ProcessFacts,
-    at: chrono::DateTime<chrono::Utc>,
-) -> String {
+pub fn process_terminate_xml(computer: &str, facts: &ProcessFacts, at: OffsetDateTime) -> String {
     let mut data = String::new();
     field(&mut data, "RuleName", "");
     field(&mut data, "UtcTime", &sysmon_utc(at));
@@ -376,7 +392,7 @@ pub fn process_terminate_xml(
         field(&mut data, "User", user);
     }
 
-    let time = at.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true);
+    let time = rfc3339_nanos(at);
     format!(
         "<Event xmlns=\"http://schemas.microsoft.com/win/2004/08/events/event\">\
          <System>\
@@ -445,10 +461,7 @@ pub fn process_start_xml(
         field(&mut data, "ParentProcessId", &facts.parent_pid.to_string());
     }
 
-    let time = facts
-        .created
-        .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true))
-        .unwrap_or_default();
+    let time = facts.created.map(rfc3339_nanos).unwrap_or_default();
     format!(
         "<Event xmlns=\"http://schemas.microsoft.com/win/2004/08/events/event\">\
          <System>\
@@ -471,14 +484,18 @@ pub fn process_start_xml(
 
 /// Sysmon's `UtcTime` format: `YYYY-MM-DD HH:MM:SS.mmm`.
 ///
-/// Built by hand: a `chrono` format string round-trips through
-/// `DelayedFormat::to_string`, which panics on a formatting error — inside the
-/// ETW callback that would cost the whole capture.
-pub fn sysmon_utc(time: chrono::DateTime<chrono::Utc>) -> String {
+/// Built by hand: no format-description machinery runs inside the ETW
+/// callback, so a formatting failure cannot cost the whole capture.
+pub fn sysmon_utc(time: OffsetDateTime) -> String {
     format!(
-        "{}.{:03}",
-        time.format("%Y-%m-%d %H:%M:%S"),
-        time.timestamp_subsec_millis()
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:03}",
+        time.year(),
+        time.month() as u8,
+        time.day(),
+        time.hour(),
+        time.minute(),
+        time.second(),
+        time.nanosecond() / 1_000_000
     )
 }
 
@@ -509,7 +526,6 @@ fn escape(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
 
     fn facts() -> ProcessFacts {
         ProcessFacts {
@@ -520,13 +536,17 @@ mod tests {
             user: Some("MACHINE\\user".into()),
             user_sid: Some("S-1-5-21-1".into()),
             integrity: Some("High".into()),
-            created: Some(
-                chrono::Utc
-                    .with_ymd_and_hms(2026, 11, 14, 9, 2, 12)
-                    .unwrap(),
-            ),
+            created: Some(utc_at(2026, 11, 14, 9, 2, 12)),
             hashes: None,
         }
+    }
+
+    /// A UTC instant from calendar parts, as the kernel FILETIMEs decode to.
+    fn utc_at(year: i32, month: u8, day: u8, hour: u8, minute: u8, second: u8) -> OffsetDateTime {
+        let date = time::Date::from_calendar_date(year, time::Month::try_from(month).unwrap(), day)
+            .unwrap();
+        let time_of_day = time::Time::from_hms(hour, minute, second).unwrap();
+        time::PrimitiveDateTime::new(date, time_of_day).assume_utc()
     }
 
     #[test]
@@ -556,5 +576,27 @@ mod tests {
         let xml = process_start_xml("VM", &bare, None);
         assert!(!xml.contains("CommandLine"));
         assert!(!xml.contains("Image"));
+    }
+
+    #[test]
+    fn rfc3339_keeps_nine_fractional_digits() {
+        // Byte-identical to chrono's `to_rfc3339_opts(SecondsFormat::Nanos, true)`.
+        let at = OffsetDateTime::from_unix_timestamp_nanos(1_768_490_000_123_456_789_i128)
+            .expect("valid instant");
+        assert_eq!(rfc3339_nanos(at), "2026-01-15T15:13:20.123456789Z");
+        // Zero subsecond keeps the nine digits, never truncates.
+        let exact = OffsetDateTime::from_unix_timestamp_nanos(1_768_490_000_000_000_000_i128)
+            .expect("valid instant");
+        assert_eq!(rfc3339_nanos(exact), "2026-01-15T15:13:20.000000000Z");
+    }
+
+    #[test]
+    fn sysmon_utc_millisecond_format() {
+        let at = OffsetDateTime::from_unix_timestamp_nanos(1_768_490_000_123_456_789_i128)
+            .expect("valid instant");
+        assert_eq!(sysmon_utc(at), "2026-01-15 15:13:20.123");
+        let exact = OffsetDateTime::from_unix_timestamp_nanos(1_768_490_000_000_000_000_i128)
+            .expect("valid instant");
+        assert_eq!(sysmon_utc(exact), "2026-01-15 15:13:20.000");
     }
 }

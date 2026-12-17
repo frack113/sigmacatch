@@ -15,7 +15,7 @@ doctest = false
 [dependencies]
 async-trait = "0.1.92"
 sigmacatch-core = { path = "../../common/core" }
-tokio = { version = "1.54.1", features = ["rt", "sync"] }
+tokio = { version = "1.54.2", features = ["rt", "sync"] }
 tracing.workspace = true
 
 # The Win32 tail is compiled only on Windows; off Windows the crate still

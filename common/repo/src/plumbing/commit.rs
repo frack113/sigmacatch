@@ -7,9 +7,20 @@ use crate::{RepoError, Result};
 use grit_lib::objects::odb::Odb;
 use grit_lib::objects::{ObjectId, ObjectKind};
 use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 use tracing::info;
 
 use crate::plumbing::refs::{resolve_head, symbolic_ref_target, write_direct_ref};
+
+/// Unix seconds for the current time, as git commit timestamps are written.
+/// A system clock before the Unix epoch is a broken host, not a runtime
+/// condition.
+fn unix_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("system clock is before the Unix epoch")
+        .as_secs() as i64
+}
 
 /// Write a new commit object pointing at `tree_oid` with HEAD as its parent,
 /// then advance the ref currently pointed to by HEAD (or detach HEAD if it is
@@ -32,7 +43,7 @@ pub(crate) fn commit_tree(
     signing_key: Option<&Path>,
 ) -> Result<()> {
     let parent_oid = resolve_head(git_dir)?;
-    let now = chrono::Utc::now().timestamp();
+    let now = unix_now();
     let author_line = format!("{} <{}> {} +0000", author, email, now);
     let committer_line = author_line.clone();
     let message = format!("{}\n", message.trim_end_matches('\n'));
@@ -271,7 +282,7 @@ mod tests {
 
         // Capture grit's output for comparison.
         let parent_oid = resolve_head(&git_dir).unwrap();
-        let now = chrono::Utc::now().timestamp();
+        let now = unix_now();
         let author_line = "testuser <test@example.com> ".to_string() + &now.to_string();
         let commit_data = CommitData {
             tree,

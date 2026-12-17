@@ -13,10 +13,10 @@ license.workspace = true
 doctest = false
 
 [dependencies]
-chrono = "0.4.45"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_yaml = { package = "yaml_serde", version = "0.10.7" }
 thiserror.workspace = true
+time = "0.3.55"
 tracing.workspace = true
 uuid = { version = "1.29.3", features = ["v4", "serde"] }
 

@@ -2011,9 +2011,9 @@ dependencies = [
 
 [[package]]
 name = "roxmltree"
-version = "0.21.2"
+version = "0.21.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9da7f59328b09405b181fee1018925fad50f157afb43c0c0f5c522c256dd5907"
+checksum = "4a9cd7b33b8883867a277a43930e18c9ba8a6e0c4950fddc95e4bab50609787a"
 dependencies = [
  "memchr",
 ]
@@ -2326,10 +2326,10 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 name = "sigma-regression"
 version = "0.9.0"
 dependencies = [
- "chrono",
  "serde",
  "tempfile",
  "thiserror",
+ "time",
  "tracing",
  "uuid",
  "yaml_serde",
@@ -2437,12 +2437,12 @@ dependencies = [
  "async-trait",
  "aya",
  "bytemuck",
- "chrono",
  "hex",
  "serde_json",
  "sha2",
  "sigmacatch-core",
  "tempfile",
+ "time",
  "tokio",
  "tracing",
  "uuid",
@@ -2454,9 +2454,9 @@ version = "0.9.0"
 dependencies = [
  "anyhow",
  "async-trait",
- "chrono",
  "sigmacatch-core",
  "sigmacatch-input-etw-common",
+ "time",
  "tokio",
  "tracing",
  "windows",
@@ -2466,10 +2466,10 @@ dependencies = [
 name = "sigmacatch-input-etw-common"
 version = "0.9.0"
 dependencies = [
- "chrono",
  "md-5",
  "sha1",
  "sha2",
+ "time",
  "windows",
 ]
 
@@ -2479,11 +2479,11 @@ version = "0.9.0"
 dependencies = [
  "anyhow",
  "async-trait",
- "chrono",
  "sha1",
  "sigmacatch-core",
  "sigmacatch-driver-protocol",
  "sigmacatch-input-etw-common",
+ "time",
  "tokio",
  "tracing",
  "windows",
@@ -2507,12 +2507,12 @@ version = "0.9.0"
 dependencies = [
  "anyhow",
  "async-trait",
- "chrono",
  "endpoint-sec",
  "libc",
  "serde_json",
  "sigmacatch-core",
  "sigmacatch-runner",
+ "time",
  "tokio",
  "tracing",
 ]
@@ -2570,7 +2570,6 @@ dependencies = [
 name = "sigmacatch-output-evtx"
 version = "0.9.0"
 dependencies = [
- "chrono",
  "crc32fast",
  "evtx",
  "roxmltree",
@@ -2578,6 +2577,7 @@ dependencies = [
  "sigmacatch-core",
  "tempfile",
  "thiserror",
+ "time",
  "tracing",
  "windows",
 ]
@@ -2603,7 +2603,6 @@ name = "sigmacatch-repo"
 version = "0.9.0"
 dependencies = [
  "anyhow",
- "chrono",
  "crc32fast",
  "flate2",
  "getrandom 0.4.4",
@@ -2626,10 +2625,10 @@ version = "0.9.0"
 dependencies = [
  "anyhow",
  "async-trait",
- "chrono",
  "sigmacatch-core",
  "sigmacatch-detection",
  "tempfile",
+ "time",
  "tokio",
  "tracing",
  "uuid",
@@ -3034,9 +3033,9 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "tokio"
-version = "1.54.1"
+version = "1.54.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b52fd3255258d26fac7264ab5a76b53c13367136dc011d3d6ad4f8ed070396a3"
+checksum = "f7702d3d4e86c25d85d951165f46c3ca888d603a63ed730268bec62f60d67312"
 dependencies = [
  "bytes",
  "libc",
@@ -3112,9 +3111,9 @@ dependencies = [
 
 [[package]]
 name = "tracing-appender"
-version = "0.2.5"
+version = "0.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "050686193eb999b4bb3bc2acfa891a13da00f79734704c4b8b4ef1a10b368a3c"
+checksum = "56e3fe0775abb70cbc66b077673efaa6dcaaf562728ff553d61e82537737a554"
 dependencies = [
  "crossbeam-channel",
  "symlink",
@@ -3348,9 +3347,9 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "walkdir"
-version = "3.1.0"
+version = "3.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6897e18abc193f58aec41069822e567ed64bd0a906f9fcf8165cc6e64c0f4ed7"
+checksum = "d99cfc326f8bdfc7d9b8db9c2f02873a493eb56853f75a568893b4a9eaa843c2"
 dependencies = [
  "cc",
  "libc",

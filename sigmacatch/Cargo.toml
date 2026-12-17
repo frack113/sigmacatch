@@ -60,7 +60,7 @@ sigmacatch-output-regression = { path = "../persist/regression" }
 sigmacatch-input-evtx = { path = "../collector/evtx", optional = true }
 sigmacatch-input-macos = { path = "../collector/macos", optional = true }
 sigmacatch-input-winevt = { path = "../collector/winevt", optional = true }
-tokio = { version = "1.54.1", features = [
+tokio = { version = "1.54.2", features = [
   "rt",
   "rt-multi-thread",
   "macros",

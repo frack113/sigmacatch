@@ -14,7 +14,7 @@
 
 use std::net::{Ipv4Addr, Ipv6Addr};
 
-use chrono::{DateTime, Utc};
+use time::OffsetDateTime;
 use windows::Win32::Foundation::ERROR_SUCCESS;
 use windows::Win32::System::Diagnostics::Etw::{
     EVENT_PROPERTY_INFO, EVENT_RECORD, PROPERTY_DATA_DESCRIPTOR, TDH_INTYPE_ANSISTRING,
@@ -86,7 +86,7 @@ impl DecodedEvent {
     }
 
     /// Timestamp as UTC.
-    pub fn utc(&self) -> Option<DateTime<Utc>> {
+    pub fn utc(&self) -> Option<OffsetDateTime> {
         filetime_to_utc(self.timestamp)
     }
 }
@@ -460,31 +460,34 @@ fn sid(bytes: &[u8]) -> Option<String> {
     Some(out)
 }
 
-fn systemtime(bytes: &[u8]) -> Option<DateTime<Utc>> {
+fn systemtime(bytes: &[u8]) -> Option<OffsetDateTime> {
     if bytes.len() < 16 {
         return None;
     }
     let field = |i: usize| u16::from_le_bytes([bytes[i * 2], bytes[i * 2 + 1]]);
     let (year, month, day) = (field(0), field(1), field(3));
     let (hour, minute, second, millis) = (field(4), field(5), field(6), field(7));
-    let date = chrono::NaiveDate::from_ymd_opt(i32::from(year), u32::from(month), u32::from(day))?;
-    let time = chrono::NaiveTime::from_hms_milli_opt(
-        u32::from(hour),
-        u32::from(minute),
-        u32::from(second),
-        u32::from(millis),
-    )?;
-    Some(DateTime::<Utc>::from_naive_utc_and_offset(
-        date.and_time(time),
-        Utc,
-    ))
+    let date = time::Date::from_calendar_date(
+        i32::from(year),
+        time::Month::try_from(u8::try_from(month).ok()?).ok()?,
+        u8::try_from(day).ok()?,
+    )
+    .ok()?;
+    let time_of_day = time::Time::from_hms_milli(
+        u8::try_from(hour).ok()?,
+        u8::try_from(minute).ok()?,
+        u8::try_from(second).ok()?,
+        u16::try_from(millis).ok()?,
+    )
+    .ok()?;
+    Some(time::PrimitiveDateTime::new(date, time_of_day).assume_utc())
 }
 
 /// FILETIME ticks → UTC.
-pub fn filetime_to_utc(ticks: i64) -> Option<DateTime<Utc>> {
+pub fn filetime_to_utc(ticks: i64) -> Option<OffsetDateTime> {
     let unix_100ns = ticks.checked_sub(FILETIME_UNIX_EPOCH)?;
     let nanos = unix_100ns.checked_mul(100)?;
-    DateTime::from_timestamp(nanos / 1_000_000_000, (nanos % 1_000_000_000) as u32)
+    OffsetDateTime::from_unix_timestamp_nanos(i128::from(nanos)).ok()
 }
 
 fn hex(bytes: &[u8]) -> String {

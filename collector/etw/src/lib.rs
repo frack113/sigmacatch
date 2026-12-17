@@ -921,7 +921,7 @@ impl MainRouter {
         let Some(decoded) = sigmacatch_input_etw_common::etw_event::decode(record) else {
             return Vec::new();
         };
-        let at = decoded.utc().unwrap_or_else(chrono::Utc::now);
+        let at = decoded.utc().unwrap_or_else(time::OffsetDateTime::now_utc);
         self.decoded(&decoded, at)
     }
 
@@ -934,7 +934,7 @@ impl MainRouter {
     fn decoded(
         &self,
         decoded: &sigmacatch_input_etw_common::etw_event::DecodedEvent,
-        at: chrono::DateTime<chrono::Utc>,
+        at: time::OffsetDateTime,
     ) -> Vec<sigmacatch_core::types::Event> {
         match (decoded.provider.as_str(), decoded.event_id) {
             (KERNEL_NETWORK_NAME, NET_TCP_CONNECT) => {
@@ -1009,7 +1009,7 @@ impl MainRouter {
     fn connection(
         &self,
         decoded: &sigmacatch_input_etw_common::etw_event::DecodedEvent,
-        at: chrono::DateTime<chrono::Utc>,
+        at: time::OffsetDateTime,
         protocol: &str,
         initiated: bool,
     ) -> Option<sigmacatch_core::types::Event> {
@@ -1046,7 +1046,7 @@ impl MainRouter {
     fn listen(
         &self,
         decoded: &sigmacatch_input_etw_common::etw_event::DecodedEvent,
-        at: chrono::DateTime<chrono::Utc>,
+        at: time::OffsetDateTime,
     ) -> Option<sigmacatch_core::types::Event> {
         let pid = decoded.uint("PID")? as u32;
         let (source_ip, source_port) = (decoded.ip("saddr")?, decoded.uint("sport")?);
@@ -1083,7 +1083,7 @@ impl MainRouter {
     fn dns(
         &self,
         decoded: &sigmacatch_input_etw_common::etw_event::DecodedEvent,
-        at: chrono::DateTime<chrono::Utc>,
+        at: time::OffsetDateTime,
     ) -> Option<sigmacatch_core::types::Event> {
         let pid = decoded.process_id;
         let query_name = decoded.str("QueryName")?;
@@ -1114,7 +1114,7 @@ impl MainRouter {
     fn registry_event(
         &self,
         decoded: &sigmacatch_input_etw_common::etw_event::DecodedEvent,
-        at: chrono::DateTime<chrono::Utc>,
+        at: time::OffsetDateTime,
     ) -> Option<sigmacatch_core::types::Event> {
         let event = self
             .registry
@@ -1145,7 +1145,7 @@ impl MainRouter {
     fn wmi(
         &self,
         decoded: &sigmacatch_input_etw_common::etw_event::DecodedEvent,
-        at: chrono::DateTime<chrono::Utc>,
+        at: time::OffsetDateTime,
     ) -> Option<sigmacatch_core::types::Event> {
         let parsed =
             sigmacatch_input_etw_common::wmi_format::parse_operation(decoded.str("Operation")?)?;
@@ -1190,7 +1190,7 @@ impl MainRouter {
     fn module_unload(
         &self,
         decoded: &sigmacatch_input_etw_common::etw_event::DecodedEvent,
-        at: chrono::DateTime<chrono::Utc>,
+        at: time::OffsetDateTime,
     ) -> Vec<sigmacatch_core::types::Event> {
         let Some(module) = decoded.str("ImageName") else {
             return Vec::new();

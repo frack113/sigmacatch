@@ -17,7 +17,7 @@
 use std::ffi::c_void;
 use std::mem::size_of;
 
-use chrono::{DateTime, Utc};
+use time::OffsetDateTime;
 use windows::Wdk::System::Threading::{
     NtQueryInformationProcess, ProcessBasicInformation, ProcessCommandLineInformation,
 };
@@ -54,7 +54,7 @@ pub struct ProcessFacts {
     /// Mandatory label name, e.g. `High` (Sysmon's `IntegrityLevel`).
     pub integrity: Option<String>,
     /// Process creation time, from `GetProcessTimes`.
-    pub created: Option<DateTime<Utc>>,
+    pub created: Option<OffsetDateTime>,
     /// `Hashes` of the process image (`SHA1=...,SHA256=...,MD5=...`), filled
     /// by the mappers from the image on disk. Absent when the file cannot be
     /// read.
@@ -220,7 +220,7 @@ fn parent_pid(handle: HANDLE) -> Option<u32> {
 }
 
 /// Creation time, from the process kernel object.
-fn created(handle: HANDLE) -> Option<DateTime<Utc>> {
+fn created(handle: HANDLE) -> Option<OffsetDateTime> {
     let mut creation = FILETIME::default();
     let mut exit = FILETIME::default();
     let mut kernel = FILETIME::default();
@@ -412,7 +412,7 @@ impl ImageCache {
 /// invented. The facts cache also supplies `ParentImage`/`ParentCommandLine`.
 #[derive(Debug)]
 pub struct ProcessTracker {
-    started: DateTime<Utc>,
+    started: OffsetDateTime,
     seen: std::collections::HashSet<u32>,
     facts: std::collections::HashMap<u32, ProcessFacts>,
 }
@@ -428,7 +428,7 @@ impl ProcessTracker {
     /// before the session attached.
     pub fn new() -> Self {
         Self {
-            started: Utc::now() - chrono::Duration::seconds(2),
+            started: OffsetDateTime::now_utc() - time::Duration::seconds(2),
             seen: std::collections::HashSet::new(),
             facts: std::collections::HashMap::new(),
         }

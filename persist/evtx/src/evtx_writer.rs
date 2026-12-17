@@ -14,7 +14,7 @@
 //! crate.
 //!
 //! The encoder is self-contained: it depends on no sibling module of the crate
-//! — only on the external crates `thiserror`, `chrono`, `crc32fast` and
+//! — only on the external crates `thiserror`, `crc32fast` and
 //! `roxmltree`. Consumed through [`crate::write_evtx`].
 
 use std::collections::{HashMap, HashSet};
@@ -563,10 +563,21 @@ mod tests {
     }
 
     fn expected_filetime(y: i32, mo: u32, d: u32, h: u32, mi: u32, s: u32, ns: u64) -> u64 {
-        let unix = chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, y, mo, d, h, mi, s)
-            .unwrap()
-            .timestamp_nanos_opt()
-            .unwrap() as i128;
+        let date = time::Date::from_calendar_date(
+            y,
+            time::Month::try_from(u8::try_from(mo).unwrap()).unwrap(),
+            u8::try_from(d).unwrap(),
+        )
+        .unwrap();
+        let time_of_day = time::Time::from_hms(
+            u8::try_from(h).unwrap(),
+            u8::try_from(mi).unwrap(),
+            u8::try_from(s).unwrap(),
+        )
+        .unwrap();
+        let unix = time::PrimitiveDateTime::new(date, time_of_day)
+            .assume_utc()
+            .unix_timestamp_nanos();
         ((unix + i128::from(ns) + super::UNIX_TO_FILETIME_NS).div_euclid(100)) as u64
     }
 
