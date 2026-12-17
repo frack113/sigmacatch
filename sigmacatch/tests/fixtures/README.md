@@ -16,4 +16,5 @@ consumers and regeneration.
   The `linux` job derives the negative and malformed variants in
   `$RUNNER_TEMP` from this tree: it removes the Windows rule for the negative
   case, and strips the JSON trailing newline plus the canonical `info.yml`
-  indentation for the `--lint` case. No duplicate trees are committed.
+  indentation for the malformed case — the run must fail and leave the tree
+  byte-identical. No duplicate trees are committed.

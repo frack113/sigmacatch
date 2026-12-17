@@ -33,12 +33,12 @@ the `--evtx` writer.
 
 ## Derived variants
 
-The `linux` CI job (`.github/workflows/build.yml`) copies this tree into
+The `linux` CI job (`.github/workflows/ci.yml`) copies this tree into
 `$RUNNER_TEMP` and derives the negative and malformed cases there, so no
 duplicate trees are committed:
 
 - negative — the mimikatz `rules/` file is removed from the copy ; the job
   asserts non-zero exit, with and without `--ignore`.
 - malformed — the mimikatz `.json` loses its trailing newline and its
-  `info.yml` is reindented to 2 spaces ; the job asserts `--lint` restores
-  this canonical tree byte-for-byte and leaves the committed tree untouched.
+  `info.yml` is reindented to 2 spaces ; the job asserts the run fails and
+  the copy stays byte-for-byte identical — validation never rewrites the tree.

@@ -283,26 +283,6 @@ impl InfoYml {
     }
 }
 
-/// Rewrite `path` with canonical indentation when its layout differs from
-/// `canonical`. Returns `true` when the file was written. Values and comments
-/// come from `original`; only leading indentation changes.
-pub fn write_canonical_indent(path: &Path, original: &str, canonical: &str) -> crate::Result<bool> {
-    let original = original.trim_end_matches('\n');
-    // A document holding a line the canonical form cannot place (an unknown or
-    // pre-6471 key) is left byte-identical: normalizing it would move content
-    // somewhere plausible and report success.
-    if !crate::indent::is_fixable(original, canonical) {
-        return Ok(false);
-    }
-    if !crate::indent::needs_reindent(original, canonical) {
-        return Ok(false);
-    }
-    let mut content = crate::indent::reindent_yaml(original, canonical);
-    content.push('\n');
-    std::fs::write(path, content)?;
-    Ok(true)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

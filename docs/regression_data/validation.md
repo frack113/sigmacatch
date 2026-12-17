@@ -85,5 +85,5 @@ they cannot fall out of the skip set unnoticed.
 
 - The parent directory name is **never** validated against the rule_id
 - Nothing is filtered by file name: a file nobody references is simply never
-  opened. `--lint` is the exception — it normalizes every `.json` inside an entry
-  directory, referenced or not.
+  opened — the run is read-only, so nothing outside the references is ever
+  touched either.

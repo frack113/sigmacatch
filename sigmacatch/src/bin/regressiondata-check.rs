@@ -7,14 +7,21 @@
 //! the detection engine, and reports whether the expected rule still matches.
 //! Works on both Linux and Windows — no platform-specific collectors required.
 //!
+//! The default output is shaped for a log or a CI: one `[i/n]` line per
+//! `info.yml` entry as it completes, then a compact summary. `--json` replaces
+//! the console output with one JSON payload. The tool is read-only: it reports
+//! every finding, it never rewrites a rule, an `info.yml` or a sample —
+//! formatting problems are failures to fix in the data, not something the run
+//! repairs.
+//!
 //! # Example
 //!
 //! ```bash
 //! # Validate all regression data in a SigmaHQ clone
-//! regressiondata-check --path ./sigma --json
+//! regressiondata-check --path ./sigma
 //!
-//! # Normalize trailing newlines and YAML indentation
-//! regressiondata-check --path ./sigma --lint
+//! # The same run as one JSON payload
+//! regressiondata-check --path ./sigma --json
 //!
 //! # Skip invalid entries (e.g., experimental rules with no test data)
 //! regressiondata-check --path ./sigma --ignore
@@ -28,7 +35,6 @@ use rayon::prelude::*;
 use serde::Serialize;
 use serde_json::Value as JsonValue;
 use sigma_regression::indent::{canonical_indent, yaml_lines};
-use sigma_regression::info::write_canonical_indent;
 use sigmacatch::regression::DataFormat;
 use sigmacatch::regression::SigmahqRegression;
 use sigmacatch::regression::info::InfoYml;
@@ -49,17 +55,16 @@ const HELP: &str = "regressiondata-check — validate regression data against lo
     Usage: regressiondata-check [OPTIONS]\n\
     \n\
     Options:\n\
-      --json        Output results as JSON\n\
-      --ignore      Skip invalid entries without counting them\n\
-      --lint        Normalize JSON trailing newlines and info.yml indentation; exits 0\n\
+      --json               Output one JSON payload instead of the [i/n] console stream\n\
+      --ignore             Skip invalid entries without counting them\n\
       --ignore-validation  Report an uncovered test/stable rule as a warning instead of a failure\n\
-      --ci          CI mode: stream one [i/n] line per entry, then a compact summary\n\
-      --ci-jsonl <FILE>  Write a JSONL report (one object per entry + a final summary object);\n\
-                    requires --ci\n\
-      --path <DIR>  Root of the sigma repository (default: ./sigma)\n\
-      --help, -h    Print this help and exit\n\
+      --path <DIR>         Root of the sigma repository (default: ./sigma)\n\
+      --help, -h           Print this help and exit\n\
     \n\
     Notes:\n\
+      The default output is CI-shaped: one [i/n] line per entry, then a compact\n\
+      summary and the failed-rules list.\n\
+      The run is read-only: it reports findings, it never rewrites rules or data.\n\
       JSON/NDJSON data and auxiliary .json files accept one document or one object per line.";
 
 /// Counters and output of one regression entry, so entries can be evaluated in
@@ -70,52 +75,7 @@ struct EntryResult {
     passed: usize,
     skipped: usize,
     ignored: usize,
-    dropped_audit_lines: usize,
     failed: Vec<CheckFail>,
-    /// Console lines for this entry (text mode only).
-    lines: Vec<String>,
-}
-
-/// Queue one console line on an [`EntryResult`].
-macro_rules! out {
-    ($r:ident, $($arg:tt)*) => {
-        $r.lines.push(format!($($arg)*))
-    };
-}
-
-/// One entry's result in the `--ci-jsonl` report: `kind: "entry"`, one line
-/// per `info.yml`, emitted in entry order.
-#[derive(Serialize)]
-struct CiEntryReport {
-    kind: &'static str,
-    index: usize,
-    info_path: String,
-    rule_name: String,
-    rule_id: String,
-    /// `PASS`, `FAIL`, `IGNORE` or `SKIP` — the same tags the `[i/n]` lines use.
-    status: &'static str,
-    total: usize,
-    passed: usize,
-    ignored: usize,
-    skipped: usize,
-    /// Failure messages; absent when the entry passed or was ignored.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    errors: Vec<String>,
-}
-
-/// The JSONL report's last line: `kind: "summary"`, the whole run's totals.
-#[derive(Serialize)]
-struct CiSummaryReport {
-    kind: &'static str,
-    total: usize,
-    passed: usize,
-    failed_count: usize,
-    ignored: usize,
-    skipped: usize,
-    pass_rate: f64,
-    failed: Vec<CheckFail>,
-    warning_count: usize,
-    warnings: Vec<String>,
 }
 
 /// The tag one entry's result carries: a failure outranks everything, then a
@@ -139,7 +99,6 @@ fn check_entry(
     regression: &SigmahqRegression,
     engine: &DetectionEngine,
     loaded: &HashSet<Uuid>,
-    quiet: bool,
     ignore_invalid: bool,
 ) -> EntryResult {
     let mut r = EntryResult::default();
@@ -148,14 +107,8 @@ fn check_entry(
         None => {
             if ignore_invalid {
                 r.ignored += 1;
-                if !quiet {
-                    out!(r, "[IGNORE] No entry");
-                }
             } else {
                 r.total += 1;
-                if !quiet {
-                    out!(r, "[FAIL] No entry");
-                }
             }
             return r;
         }
@@ -178,9 +131,6 @@ fn check_entry(
             rule_name: entry.rule_name.clone(),
             error: json_err,
         });
-        if !quiet {
-            out!(r, "[FAIL] JSON — {}", entry.rule_name);
-        }
         return r;
     }
 
@@ -191,9 +141,6 @@ fn check_entry(
             rule_name: entry.rule_name.clone(),
             error: indent_err,
         });
-        if !quiet {
-            out!(r, "[FAIL] YAML indentation — {}", entry.rule_name);
-        }
         return r;
     }
 
@@ -205,18 +152,12 @@ fn check_entry(
         let msg = "invalid info.yml — empty or missing test_cases";
         if ignore_invalid {
             r.ignored += 1;
-            if !quiet {
-                out!(r, "[IGNORE] {msg} — {}", entry.rule_name);
-            }
         } else {
             r.total += 1;
             r.failed.push(CheckFail {
                 rule_name: entry.rule_name.clone(),
                 error: msg.to_string(),
             });
-            if !quiet {
-                out!(r, "[FAIL] {msg} — {}", entry.rule_name);
-            }
         }
         return r;
     }
@@ -227,9 +168,6 @@ fn check_entry(
             rule_name: entry.rule_name.clone(),
             error: "no parsed info.yml".to_string(),
         });
-        if !quiet {
-            out!(r, "[FAIL] no parsed info.yml — {}", entry.rule_name);
-        }
         return r;
     };
     let Some(info_dir) = regression.get_info_path(idx).and_then(Path::parent) else {
@@ -238,9 +176,6 @@ fn check_entry(
             rule_name: entry.rule_name.clone(),
             error: "info.yml has no parent directory".to_string(),
         });
-        if !quiet {
-            out!(r, "[FAIL] info.yml has no parent directory");
-        }
         return r;
     };
 
@@ -251,18 +186,12 @@ fn check_entry(
         let msg = errs.join("; ");
         if ignore_invalid {
             r.ignored += 1;
-            if !quiet {
-                out!(r, "[IGNORE] {msg} — {}", entry.rule_name);
-            }
         } else {
             r.total += 1;
             r.failed.push(CheckFail {
                 rule_name: entry.rule_name.clone(),
                 error: msg.clone(),
             });
-            if !quiet {
-                out!(r, "[FAIL] {msg} — {}", entry.rule_name);
-            }
         }
         return r;
     }
@@ -285,9 +214,6 @@ fn check_entry(
                 rule_name: entry.rule_name.clone(),
                 error: format!("{label}: path not found: {}", case.path),
             });
-            if !quiet {
-                out!(r, "[FAIL] {label}: path not found: {}", case.path);
-            }
             continue;
         };
 
@@ -302,9 +228,6 @@ fn check_entry(
                 rule_name: entry.rule_name.clone(),
                 error: format!("{label}: {problem}"),
             });
-            if !quiet {
-                out!(r, "[FAIL] {label}: {problem}");
-            }
             continue;
         }
 
@@ -317,9 +240,6 @@ fn check_entry(
                 rule_name: entry.rule_name.clone(),
                 error: format!("{label}: {err}"),
             });
-            if !quiet {
-                out!(r, "[FAIL] {label}: {err}");
-            }
             continue;
         }
 
@@ -331,14 +251,11 @@ fn check_entry(
                     rule_name: entry.rule_name.clone(),
                     error: format!("{label}: cannot read {}: {e}", data_path.display()),
                 });
-                if !quiet {
-                    out!(r, "[FAIL] {label}: cannot read {}", data_path.display());
-                }
                 continue;
             }
         };
 
-        let (events, dropped) = match logtype {
+        let (events, _) = match logtype {
             LogType::Evtx => match sigmacatch::evtx_reader::parse_evtx_bytes(&raw) {
                 Ok(events) => (events, 0),
                 Err(e) => {
@@ -347,9 +264,6 @@ fn check_entry(
                         rule_name: entry.rule_name.clone(),
                         error: format!("{label}: EVTX parse error: {e}"),
                     });
-                    if !quiet {
-                        out!(r, "[FAIL] {label}: EVTX parse error: {e}");
-                    }
                     continue;
                 }
             },
@@ -358,30 +272,20 @@ fn check_entry(
             LogType::Raw => {
                 r.skipped += 1;
                 r.total += 1;
-                if !quiet {
-                    out!(r, "[SKIP] {label}: raw logtype — skipped");
-                }
                 continue;
             }
         };
-        r.dropped_audit_lines += dropped;
 
         if events.is_empty() {
             let msg = format!("{label}: EMPTY — no events produced from {}", case.path);
             if ignore_invalid {
                 r.ignored += 1;
-                if !quiet {
-                    out!(r, "[IGNORE] {msg}");
-                }
             } else {
                 r.total += 1;
                 r.failed.push(CheckFail {
                     rule_name: entry.rule_name.clone(),
                     error: msg.clone(),
                 });
-                if !quiet {
-                    out!(r, "[FAIL] {msg}");
-                }
             }
             continue;
         }
@@ -400,13 +304,6 @@ fn check_entry(
             let expected = case.match_count;
             if expected.map_or(hits > 0, |n| hits == n) {
                 r.passed += 1;
-                if !quiet {
-                    out!(
-                        r,
-                        "[PASS] {hits} alert(s), rule {} matched — {label}",
-                        rule.id
-                    );
-                }
                 continue;
             }
             let error = if hits == 0 {
@@ -427,9 +324,6 @@ fn check_entry(
                     expected.unwrap_or(1)
                 )
             };
-            if !quiet {
-                out!(r, "[FAIL] {error} — {}", entry.rule_name);
-            }
             r.failed.push(CheckFail {
                 rule_name: entry.rule_name.clone(),
                 error,
@@ -505,9 +399,6 @@ fn main() -> anyhow::Result<()> {
     let mut json_output = false;
     let mut ignore_invalid = false;
     let mut ignore_validation = false;
-    let mut lint = false;
-    let mut ci = false;
-    let mut ci_jsonl: Option<PathBuf> = None;
     let mut sigma_path = PathBuf::from("./sigma");
     let mut i = 1;
     while i < args.len() {
@@ -517,21 +408,6 @@ fn main() -> anyhow::Result<()> {
             // Same flag, same meaning as the upstream runner's: its own CI
             // passes it, because a real checkout has uncovered test/stable rules.
             "--ignore-validation" => ignore_validation = true,
-            "--lint" => lint = true,
-            "--ci" => ci = true,
-            "--ci-jsonl" => {
-                if i + 1 >= args.len() {
-                    eprintln!("Missing value for --ci-jsonl\n\n{HELP}");
-                    std::process::exit(1);
-                }
-                i += 1;
-                let value = args[i].as_str();
-                if value.is_empty() || value.starts_with('-') {
-                    eprintln!("Invalid value for --ci-jsonl: expected a file path\n\n{HELP}");
-                    std::process::exit(1);
-                }
-                ci_jsonl = Some(PathBuf::from(value));
-            }
             "--path" => {
                 if i + 1 >= args.len() {
                     eprintln!("Missing value for --path\n\n{HELP}");
@@ -549,12 +425,6 @@ fn main() -> anyhow::Result<()> {
                 println!("{HELP}");
                 return Ok(());
             }
-            "--fix" => {
-                // The old name. Succeeding silently would leave a CI step that
-                // normalizes nothing; the rename is a hard error.
-                eprintln!("--fix was renamed --lint — nothing was written\n\n{HELP}");
-                std::process::exit(2);
-            }
             other => {
                 eprintln!("Unknown argument: {other}\n\n{HELP}");
                 std::process::exit(2);
@@ -562,32 +432,6 @@ fn main() -> anyhow::Result<()> {
         }
         i += 1;
     }
-
-    if ci && json_output {
-        eprintln!(
-            "--ci and --json are mutually exclusive: --ci already ends with a machine-readable summary\n\n{HELP}"
-        );
-        std::process::exit(2);
-    }
-    if !ci && ci_jsonl.is_some() {
-        eprintln!("--ci-jsonl requires --ci\n\n{HELP}");
-        std::process::exit(2);
-    }
-    if lint && (ci || ci_jsonl.is_some()) {
-        eprintln!("--lint normalizes files and exits; it has no CI output to report\n\n{HELP}");
-        std::process::exit(2);
-    }
-
-    if lint {
-        let regression = SigmahqRegression::new_from_path(&sigma_path.join("regression_data"))?;
-        lint_and_normalize(&regression)?;
-        return Ok(());
-    }
-
-    // In CI mode the per-entry `[i/n]` lines carry the result; the detailed
-    // `[PASS]`/`[FAIL]` console lines (and the reference warnings) would only
-    // duplicate them in the log.
-    let quiet = json_output || ci;
 
     let rules = SigmahqRules::new_from_path(&sigma_path)?;
 
@@ -614,7 +458,7 @@ fn main() -> anyhow::Result<()> {
     //   direction 1 — every `rules[].id` must resolve to a loaded rule;
     //   direction 2 — every rule with status `test`/`stable` must be named by
     //                 some `info.yml`.
-    let references = validate_references(&rules, &regression, quiet, ignore_validation);
+    let references = validate_references(&rules, &regression, ignore_validation);
     let missing_rule = references.missing_rule.len();
     let untested_rule = references.untested_rule.len();
 
@@ -629,9 +473,7 @@ fn main() -> anyhow::Result<()> {
                 entry.rule_id,
                 entry.rule_id.get_version_num()
             );
-            if !quiet {
-                eprintln!("[WARN] {msg}");
-            }
+            eprintln!("[WARN] {msg}");
             warnings.push(msg);
         }
     }
@@ -644,9 +486,7 @@ fn main() -> anyhow::Result<()> {
              SigmaHQ regression spec ({}); the upstream runner skips them",
             SIGMA_SPEC_TYPES.join("/")
         );
-        if !quiet {
-            eprintln!("[WARN] {msg}");
-        }
+        eprintln!("[WARN] {msg}");
         warnings.push(msg);
     }
 
@@ -658,9 +498,7 @@ fn main() -> anyhow::Result<()> {
             failed_rules.len(),
             failed_rules.iter().map(|(i, _)| *i).collect::<Vec<_>>()
         );
-        if !quiet {
-            eprintln!("[WARN] {msg}");
-        }
+        eprintln!("[WARN] {msg}");
         warnings.push(msg);
     }
 
@@ -686,7 +524,6 @@ fn main() -> anyhow::Result<()> {
     if !ignore_validation {
         failed.extend(references.untested_rule);
     }
-    let mut dropped_audit_lines = 0usize;
     let mut ignored = 0usize;
 
     // Ids the replay can attribute a hit to. A rule named by an entry but
@@ -697,62 +534,34 @@ fn main() -> anyhow::Result<()> {
         .collect();
 
     let n_entries = regression.len();
-    // The `[i/n]` counter and the stdout lock inside `println!` make the CI
-    // stream safe from parallel closures; entries themselves stay in index
-    // order (rayon's indexed par-iter collects ordered).
+    // The `[i/n]` counter and the stdout lock inside `println!` make the stream
+    // safe from parallel closures; entries themselves stay in index order
+    // (rayon's indexed par-iter collects ordered).
     let progress = AtomicUsize::new(0);
     let results: Vec<(usize, EntryResult)> = (0..n_entries)
         .into_par_iter()
         .map(|idx| {
-            let r = check_entry(idx, &regression, &engine, &loaded, quiet, ignore_invalid);
-            if ci {
-                let n = progress.fetch_add(1, Ordering::SeqCst) + 1;
-                let name = regression
-                    .get_entry(idx)
-                    .map(|e| e.rule_name.clone())
-                    .unwrap_or_else(|| format!("entry {idx}"));
-                let status = entry_status(&r);
-                let line = match r.failed.first() {
-                    Some(fail) => format!("[{n}/{n_entries}] {status} {name} — {}", fail.error),
-                    None => format!("[{n}/{n_entries}] {status} {name}"),
-                };
-                println!("{line}");
-            }
+            let r = check_entry(idx, &regression, &engine, &loaded, ignore_invalid);
+            let n = progress.fetch_add(1, Ordering::SeqCst) + 1;
+            let name = regression
+                .get_entry(idx)
+                .map(|e| e.rule_name.clone())
+                .unwrap_or_else(|| format!("entry {idx}"));
+            let status = entry_status(&r);
+            let line = match r.failed.first() {
+                Some(fail) => format!("[{n}/{n_entries}] {status} {name} — {}", fail.error),
+                None => format!("[{n}/{n_entries}] {status} {name}"),
+            };
+            println!("{line}");
             (idx, r)
         })
         .collect();
 
-    let mut entry_reports: Vec<CiEntryReport> = Vec::new();
-    for (idx, r) in results {
-        if !quiet {
-            for line in &r.lines {
-                println!("{line}");
-            }
-        }
+    for (_, r) in results {
         total += r.total;
         passed += r.passed;
         skipped += r.skipped;
         ignored += r.ignored;
-        dropped_audit_lines += r.dropped_audit_lines;
-        if ci {
-            let entry = regression.get_entry(idx);
-            entry_reports.push(CiEntryReport {
-                kind: "entry",
-                index: idx,
-                info_path: regression
-                    .get_info_path(idx)
-                    .map(|p| p.display().to_string())
-                    .unwrap_or_default(),
-                rule_name: entry.map(|e| e.rule_name.clone()).unwrap_or_default(),
-                rule_id: entry.map(|e| e.rule_id.to_string()).unwrap_or_default(),
-                status: entry_status(&r),
-                total: r.total,
-                passed: r.passed,
-                ignored: r.ignored,
-                skipped: r.skipped,
-                errors: r.failed.iter().map(|f| f.error.clone()).collect(),
-            });
-        }
         failed.extend(r.failed);
     }
 
@@ -769,37 +578,6 @@ fn main() -> anyhow::Result<()> {
     } else {
         0.0
     };
-
-    // The JSONL report is written before the console summary: a failed write
-    // must not leave a half-written file behind a green-looking run.
-    if let Some(path) = &ci_jsonl {
-        let mut report = String::new();
-        for entry in &entry_reports {
-            report.push_str(
-                &serde_json::to_string(entry).expect("CiEntryReport serialization is infallible"),
-            );
-            report.push('\n');
-        }
-        let summary = CiSummaryReport {
-            kind: "summary",
-            total,
-            passed,
-            failed_count: failed.len(),
-            ignored,
-            skipped,
-            pass_rate,
-            failed: failed.clone(),
-            warning_count: warnings.len(),
-            warnings: warnings.clone(),
-        };
-        report.push_str(
-            &serde_json::to_string(&summary).expect("CiSummaryReport serialization is infallible"),
-        );
-        report.push('\n');
-        std::fs::write(path, report).map_err(|e| {
-            anyhow::anyhow!("cannot write the JSONL report to {}: {e}", path.display())
-        })?;
-    }
 
     if json_output {
         let output = serde_json::json!({
@@ -820,7 +598,7 @@ fn main() -> anyhow::Result<()> {
             serde_json::to_string_pretty(&output)
                 .expect("serde_json Value serialization is infallible")
         );
-    } else if ci {
+    } else {
         println!("\n{}", "=".repeat(60));
         println!(
             "  {} passed, {} failed, {} ignored, {} skipped — pass rate {:.1}%",
@@ -833,42 +611,6 @@ fn main() -> anyhow::Result<()> {
         if !warnings.is_empty() {
             println!("  Warnings:        {}", warnings.len());
         }
-        println!("{}", "=".repeat(60));
-        if !failed.is_empty() {
-            println!("\nFailed rules:");
-            for f in &failed {
-                println!("  FAIL {} — {}", f.rule_name, f.error);
-            }
-        }
-        if let Some(path) = &ci_jsonl {
-            println!("\nJSONL report: {}", path.display());
-        }
-    } else {
-        println!("\n{}", "=".repeat(60));
-        println!("  VALIDATION SUMMARY");
-        println!("{}", "=".repeat(60));
-        println!("  Total checks:    {}", total);
-        println!("  Passed:          {}", passed);
-        println!("  Failed:          {}", failed.len());
-        if missing_rule > 0 {
-            println!("  Missing rules:   {}", missing_rule);
-        }
-        if untested_rule > 0 {
-            println!("  Untested rules:  {}", untested_rule);
-        }
-        if ignored > 0 {
-            println!("  Ignored:         {}", ignored);
-        }
-        if skipped > 0 {
-            println!("  Skipped:         {}", skipped);
-        }
-        if dropped_audit_lines > 0 {
-            println!("  Dropped lines:   {}", dropped_audit_lines);
-        }
-        if !warnings.is_empty() {
-            println!("  Warnings:        {}", warnings.len());
-        }
-        println!("  Pass rate:       {:.1}%", pass_rate);
         println!("{}", "=".repeat(60));
         if !failed.is_empty() {
             println!("\nFailed rules:");
@@ -904,7 +646,6 @@ struct ReferenceValidation {
 fn validate_references(
     rules: &SigmahqRules,
     regression: &SigmahqRegression,
-    quiet: bool,
     ignore_validation: bool,
 ) -> ReferenceValidation {
     let mut missing_rule = Vec::new();
@@ -921,9 +662,7 @@ fn validate_references(
                 rule_ref.id,
                 info_path.display()
             );
-            if !quiet {
-                eprintln!("[FAIL] {error}");
-            }
+            eprintln!("[FAIL] {error}");
             missing_rule.push(CheckFail {
                 rule_name: rule_ref.id.to_string(),
                 error,
@@ -945,9 +684,7 @@ fn validate_references(
                 "rule '{}' has status {status} but no id a test entry could reference",
                 rule.title
             );
-            if !quiet {
-                eprintln!("[FAIL] {error}");
-            }
+            eprintln!("[FAIL] {error}");
             untested_rule.push(CheckFail {
                 rule_name: rule.title.clone(),
                 error,
@@ -958,10 +695,8 @@ fn validate_references(
             continue;
         }
         let error = format!("rule {id} (status {status}) has no test entry naming it");
-        if !quiet {
-            let tag = if ignore_validation { "WARN" } else { "FAIL" };
-            eprintln!("[{tag}] {error}");
-        }
+        let tag = if ignore_validation { "WARN" } else { "FAIL" };
+        eprintln!("[{tag}] {error}");
         untested_rule.push(CheckFail {
             rule_name: rule.title.clone(),
             error,
@@ -1185,133 +920,6 @@ fn validate_yaml_indentation(idx: usize, regression: &SigmahqRegression) -> Opti
     None
 }
 
-/// `--lint`: normalize the formatting the validator rejects — a JSON file's
-/// trailing newline and an `info.yml`'s indentation — and report every change.
-///
-/// It repairs what it reports (the CI round-trip gate diffs the tree against
-/// the committed fixture) and exits 0; it is not a substitute for the
-/// validation pass, which is what a bare run does.
-///
-/// A file it cannot fully place — unparsable YAML, a key the canonical document
-/// does not know — is left byte-identical and reported on stderr. Rewriting a
-/// document it did not understand would move content somewhere plausible and
-/// call it normalization.
-fn lint_and_normalize(regression: &SigmahqRegression) -> anyhow::Result<()> {
-    let root = regression.path().to_path_buf();
-    if !root.exists() {
-        anyhow::bail!("Regression data directory not found: {}", root.display());
-    }
-
-    let mut newlines = 0usize;
-    let mut total = 0usize;
-    let mut yml_indents = 0usize;
-
-    // Only touch files that belong to known regression entries; unrelated
-    // .json artifacts are left alone.
-    let mut dirs: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
-    for idx in 0..regression.len() {
-        if let Some(info_path) = regression.get_info_path(idx)
-            && let Some(parent) = info_path.parent()
-        {
-            dirs.insert(parent.to_path_buf());
-        }
-    }
-
-    for dir in dirs {
-        let entries = match std::fs::read_dir(&dir) {
-            Ok(e) => e,
-            Err(e) => {
-                eprintln!("  [ERROR] Cannot read directory {}: {e}", dir.display());
-                continue;
-            }
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let fname = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or_default();
-            if path.is_dir() {
-                continue;
-            }
-            let is_json = path
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("json"));
-            let is_info_yml = fname.eq_ignore_ascii_case("info.yml");
-            if is_json {
-                total += 1;
-                let bytes = match std::fs::read(&path) {
-                    Ok(b) => b,
-                    Err(e) => {
-                        eprintln!("  [ERROR] Cannot read {}: {e}", path.display());
-                        continue;
-                    }
-                };
-                if bytes.is_empty() {
-                    continue;
-                }
-                let finding = if bytes.last() != Some(&b'\n') {
-                    Some("missing trailing newline")
-                } else if bytes.len() >= 2 && bytes[bytes.len() - 2] == b'\n' {
-                    Some("multiple trailing newlines")
-                } else {
-                    None
-                };
-                if let Some(reason) = finding {
-                    match sigma_regression::normalize_trailing_newline(&path, &bytes) {
-                        Ok(true) => {
-                            newlines += 1;
-                            println!("[LINT] {} ({reason}) — normalized", path.display());
-                        }
-                        Ok(false) => {}
-                        Err(e) => {
-                            eprintln!("  [ERROR] Cannot write {}: {e}", path.display());
-                        }
-                    }
-                }
-            } else if is_info_yml {
-                let original = match std::fs::read_to_string(&path) {
-                    Ok(s) => s,
-                    Err(e) => {
-                        eprintln!("  [ERROR] Cannot read {}: {e}", path.display());
-                        continue;
-                    }
-                };
-                match sigmacatch::regression::info::InfoYml::load(&path) {
-                    Ok(info) => match info.canonical_yaml() {
-                        Ok(canonical) => {
-                            match write_canonical_indent(&path, &original, &canonical) {
-                                Ok(true) => {
-                                    yml_indents += 1;
-                                    println!(
-                                        "[LINT] {} (indentation) — normalized",
-                                        path.display()
-                                    );
-                                }
-                                Ok(false) => {}
-                                Err(e) => {
-                                    eprintln!("  [ERROR] Cannot write {}: {e}", path.display());
-                                }
-                            }
-                        }
-                        Err(e) => {
-                            eprintln!("  [ERROR] Cannot canonicalize {}: {e}", path.display());
-                        }
-                    },
-                    Err(e) => {
-                        eprintln!("  [ERROR] Cannot parse {}: {e}", path.display());
-                    }
-                }
-            }
-        }
-    }
-
-    println!(
-        "\nScanned {total} JSON file(s), normalized {newlines} newline(s) and {yml_indents} info.yml indentation(s)."
-    );
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1356,7 +964,7 @@ mod tests {
         let rules = SigmahqRules::new_from_path(&tmp.join("sigma")).unwrap();
         let regression = SigmahqRegression::new_from_path(&reg_dir).unwrap();
 
-        let rv = validate_references(&rules, &regression, true, false);
+        let rv = validate_references(&rules, &regression, false);
         assert_eq!(rv.missing_rule.len(), 1, "dangling id must be reported");
         assert!(
             rv.missing_rule[0]
@@ -1406,7 +1014,7 @@ mod tests {
         let rules = SigmahqRules::new_from_path(&tmp.join("sigma")).unwrap();
         let regression = SigmahqRegression::new_from_path(&reg_dir).unwrap();
 
-        let rv = validate_references(&rules, &regression, true, false);
+        let rv = validate_references(&rules, &regression, false);
         assert!(rv.missing_rule.is_empty(), "{:?}", rv.missing_rule);
         assert!(
             rv.untested_rule.is_empty(),
@@ -1474,15 +1082,14 @@ mod tests {
         alerts.iter().filter(|a| a.rule_id == entry.rule_id).count()
     }
 
-    /// Run the whole entry check the way `main` does, with JSON output enabled
-    /// so no console lines are queued.
-    fn check_entry_quiet(rules: &SigmahqRules, regression: &SigmahqRegression) -> EntryResult {
+    /// Run the whole entry check the way `main` does.
+    fn run_entry_check(rules: &SigmahqRules, regression: &SigmahqRegression) -> EntryResult {
         let engine = DetectionEngine::new(rules).expect("engine builds");
         let loaded: HashSet<Uuid> = rules
             .iter()
             .filter_map(|rule| rule.id.as_deref().and_then(|id| Uuid::parse_str(id).ok()))
             .collect();
-        check_entry(0, regression, &engine, &loaded, true, false)
+        check_entry(0, regression, &engine, &loaded, false)
     }
 
     /// The sample decides when the spelling is ambiguous: `ndjson` over an
@@ -1527,7 +1134,7 @@ mod tests {
         let (rules, regression) = setup_match_count(&tmp, Some(1));
         assert_eq!(detect_hits(&rules, &regression), 1, "one matching event");
 
-        let r = check_entry_quiet(&rules, &regression);
+        let r = run_entry_check(&rules, &regression);
         assert_eq!((r.total, r.passed), (1, 1), "1 hit == match_count 1");
         assert!(r.failed.is_empty(), "{:?}", r.failed);
 
@@ -1546,7 +1153,7 @@ mod tests {
             let (rules, regression) = setup_match_count(&tmp, Some(declared));
             assert_eq!(detect_hits(&rules, &regression), 1, "one matching event");
 
-            let r = check_entry_quiet(&rules, &regression);
+            let r = run_entry_check(&rules, &regression);
             assert_eq!(r.total, 1);
             assert_eq!(r.passed, 0, "match_count {declared} vs 1 hit must fail");
             assert_eq!(r.failed.len(), 1, "{:?}", r.failed);
@@ -1568,7 +1175,7 @@ mod tests {
         let _ = fs::remove_dir_all(&tmp);
 
         let (rules, regression) = setup_match_count(&tmp, None);
-        let r = check_entry_quiet(&rules, &regression);
+        let r = run_entry_check(&rules, &regression);
         assert_eq!((r.total, r.passed), (1, 1), "one hit is enough");
         assert!(r.failed.is_empty(), "{:?}", r.failed);
 
@@ -1583,48 +1190,9 @@ mod tests {
         );
         let regression =
             SigmahqRegression::new_from_path(&tmp.join("sigma").join("regression_data")).unwrap();
-        let r = check_entry_quiet(&rules, &regression);
+        let r = run_entry_check(&rules, &regression);
         assert_eq!(r.passed, 0, "no hit must fail without a declared count");
         assert_eq!(r.failed.len(), 1, "{:?}", r.failed);
-
-        fs::remove_dir_all(&tmp).unwrap();
-    }
-
-    #[test]
-    fn lint_adds_missing_newline_and_leaves_valid_files_untouched() {
-        let tmp = std::env::temp_dir().join("regressiondata-check-test-fix-json");
-        let _ = fs::remove_dir_all(&tmp);
-
-        let reg_dir = tmp.join("sigma").join("regression_data");
-        let json_dir = reg_dir.join("rules").join("test");
-        fs::create_dir_all(&json_dir).unwrap();
-
-        // One info.yml so the dir is a known regression entry dir.
-        write_file(
-            &json_dir.join("info.yml"),
-            "id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\ndescription: test\ndate: 2026-01-01\nauthor: test\nrules:\n    - id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\ntest_cases:\n  - name: test\n    type: json\n    path: dummy.json\n",
-        );
-        write_evtx(&json_dir, "aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa");
-
-        let no_nl_path = json_dir.join("aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa.json");
-        let has_nl_path = json_dir.join("bbbbbbbb-bbbb-4bbb-9bbb-bbbbbbbbbbbb.json");
-        let multi_nl_path = json_dir.join("cccccccc-cccc-4ccc-9ccc-cccccccccccc.json");
-        let unrelated_path = json_dir.join("unrelated.json");
-        fs::write(&no_nl_path, b"{\"k\":\"v\"}").unwrap();
-        fs::write(&has_nl_path, b"{\"k\":\"v\"}\n").unwrap();
-        fs::write(&multi_nl_path, b"{\"k\":\"v\"}\n\n\n").unwrap();
-        fs::write(&unrelated_path, b"{\"k\":\"v\"}").unwrap();
-
-        let regression = SigmahqRegression::new_from_path(&reg_dir).unwrap();
-        lint_and_normalize(&regression).unwrap();
-
-        let expected = b"{\"k\":\"v\"}\n".to_vec();
-        assert_eq!(fs::read(&no_nl_path).unwrap(), expected);
-        assert_eq!(fs::read(&has_nl_path).unwrap(), expected);
-        assert_eq!(fs::read(&multi_nl_path).unwrap(), expected);
-        // Unrelated file within a known entry dir is still a JSON file whose
-        // trailing newline is normalized (only files outside known dirs are skipped).
-        assert_eq!(fs::read(&unrelated_path).unwrap(), expected);
 
         fs::remove_dir_all(&tmp).unwrap();
     }
@@ -1917,44 +1485,6 @@ mod tests {
         fs::remove_dir_all(&tmp).unwrap();
     }
 
-    #[test]
-    fn lint_moves_a_pipelines_sequence_to_four_columns_under_its_key() {
-        let tmp = fresh_tmp("regressiondata-check-test-fix-pipelines");
-        let (_, _, dir) = setup_entry(
-            &tmp,
-            &info_with_pipelines(
-                DASH_ZERO,
-                "regression_data/pipelines/x.yml",
-                "regression_data/pipelines/x.yml",
-            ),
-            &[&format!("{ENTRY_ID}.json")],
-        );
-        let reg_dir = tmp.join("sigma").join("regression_data");
-        let info_path = dir.join("info.yml");
-
-        let regression = SigmahqRegression::new_from_path(&reg_dir).unwrap();
-        lint_and_normalize(&regression).unwrap();
-        let fixed = fs::read_to_string(&info_path).unwrap();
-        assert!(
-            fixed.contains("\n          - regression_data/pipelines/x.yml\n"),
-            "pipelines item must land at +4:\n{fixed}"
-        );
-        assert!(
-            fixed.contains("\n      pipelines:\n"),
-            "the key itself stays at 6:\n{fixed}"
-        );
-
-        // Idempotent: a second pass is a no-op.
-        let regression = SigmahqRegression::new_from_path(&reg_dir).unwrap();
-        lint_and_normalize(&regression).unwrap();
-        assert_eq!(fs::read_to_string(&info_path).unwrap(), fixed);
-
-        // And the fixed form now passes the blocking indentation check.
-        let regression = SigmahqRegression::new_from_path(&reg_dir).unwrap();
-        assert_eq!(validate_yaml_indentation(0, &regression), None);
-        fs::remove_dir_all(&tmp).unwrap();
-    }
-
     /// The structural check the writer and the validator share: an EVTX sample
     /// without its header, or a sample over the 64 MiB bound, is rejected before
     /// it is read; text and JSON samples are checked for their prefix.
@@ -2097,21 +1627,6 @@ mod tests {
         assert!(err.contains("indentation"), "got: {err}");
 
         fs::remove_dir_all(&tmp).unwrap();
-    }
-
-    #[test]
-    fn reindent_yaml_preserves_comments() {
-        let raw = "# top comment\nid: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\nrules:\n- id: bbbbbbbb-bbbb-4bbb-9bbb-bbbbbbbbbbbb\n";
-        let canonical = "id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\nrules:\n    - id: bbbbbbbb-bbbb-4bbb-9bbb-bbbbbbbbbbbb\n";
-        let out = sigma_regression::indent::reindent_yaml(raw, canonical);
-        assert!(
-            out.starts_with("# top comment\n"),
-            "comment preserved, got: {out}"
-        );
-        assert!(
-            out.contains("    - id: bbbbbbbb-"),
-            "list re-indented, got: {out}"
-        );
     }
 
     #[test]

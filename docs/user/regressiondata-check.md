@@ -20,31 +20,21 @@ cargo xwin build --release --target x86_64-pc-windows-msvc -p sigmacatch --bin r
 ## Usage
 
 ```text
-regressiondata-check [--json] [--ignore] [--ignore-validation] [--lint] [--ci] [--ci-jsonl <FILE>] [--path <DIR>]
+regressiondata-check [--json] [--ignore] [--ignore-validation] [--path <DIR>]
 ```
 
-- `--json` — outputs JSON instead of human-readable text.
+- `--json` — output one JSON payload instead of the console stream.
 - `--ignore` — skip invalid entries (missing entry/raw data, empty events)
   without counting them as failures.
 - `--ignore-validation` — report an uncovered `test`/`stable` rule as a warning
   instead of a failure. The upstream runner has the same flag and its own CI
   passes it: a real SigmaHQ checkout has uncovered rules, so use it for the
   documented `--path .` run.
-- `--lint` — report and normalize JSON trailing newlines and `info.yml` indentation
-  (it repairs what it reports, then exits 0; a bare run does the actual validation).
-  A file it cannot fully place — unparsable YAML, an unknown key — is left
-  byte-identical and reported as an error: it never rewrites a document it did not
-  understand.
-- `--ci` — CI mode: one `[i/n]` line per `info.yml` entry as it completes, then
-  a compact summary (and the `Failed rules` list). Mutually exclusive with
-  `--json`; the `[i/n]` lines replace the per-check console output.
-- `--ci-jsonl <FILE>` — write a JSONL report next to the CI run: one object per
-  entry (index, `info.yml` path, rule id, status, counts, errors) plus a final
-  summary object. Requires `--ci`.
 - `--path <DIR>` — root of the sigma repository (default: `./sigma`).
 - `--help`, `-h` — print usage and exit.
-- An unknown flag, including the old `--fix`, exits 2 with the usage text: a step that
-  normalizes nothing must not report success.
+- An unknown or removed flag (`--fix`, `--lint`, `--ci`, `--ci-jsonl`) exits 2
+  with the usage text: the tool is read-only, and a step that normalizes
+  nothing must not report success.
 
 ## What it validates
 
@@ -84,34 +74,38 @@ logtype is skipped.
    - Evaluates events and counts the hits for each named rule
    - Validates: `match_count` must be exact — fewer hits *or* more hits fail. An
      omitted `match_count` means "at least one hit"
-7. Reports pass/fail per (test case, rule) pair + summary (exit 1 on any detection,
-   reference or coverage failure)
+7. Streams one `[i/n] <STATUS> <rule> [— error]` line per `info.yml` entry as
+   it completes, then a compact summary and the `Failed rules` list (exit 1 on
+   any detection, reference or coverage failure)
 
 ## Output
 
+The console output is shaped for a log or a CI: one `[i/n] <STATUS> <rule>
+[— error]` line per `info.yml` entry, streamed as entries complete (entries
+are evaluated in parallel, so the counter is the only order guarantee), then a
+compact summary and the failed-rules list:
+
 ```text
-[PASS] 1 alert(s), rule ca94a6db-8106-4737-9ed2-3e3bb826af0a matched — test[0] Positive Detection Test
+[1/476] PASS registry_event_add_local_hidden_user
+[2/476] FAIL cisco_cli_dot1x_disabled — test[0] Positive Detection Test: EMPTY — no events produced from regression_data/...
+[3/476] PASS win_alert_mimikatz_keywords
 ...
-[FAIL] test[0] Positive Detection Test: EMPTY — no events produced from regression_data/...
-[PASS] 1 alert(s), rule 06d71506-7beb-4f22-8888-e2e5e2ca7fd8 matched — test[0] Positive Detection Test
-...
-[FAIL] test[0] Positive Detection Test: RULE NOT MATCHED — expected '460479f3-80b7-42da-9c43-2cc1d54dbccd', 0 alert(s) produced
 
 ============================================================
-  VALIDATION SUMMARY
+  474 passed, 2 failed, 0 ignored, 0 skipped — pass rate 99.6%
 ============================================================
-  Total checks:    202
-  Passed:          200
-  Failed:          2
-  Pass rate:       99.0%
-============================================================
+
+Failed rules:
+  FAIL cisco_cli_dot1x_disabled — test[0] Positive Detection Test: EMPTY — no events produced from regression_data/...
+  FAIL win_alert_mimikatz_keywords — test[0] Positive Detection Test: MATCH COUNT MISMATCH — expected 2 hit(s), got 1
 ```
 
-The summary also reports, when non-zero: `Missing rules`, `Untested rules`,
-`Ignored`, `Skipped`, `Dropped lines` and `Warnings`, followed by the
-`Failed rules` list (`FAIL <rule_name> — <error>`) when anything failed. A
-failing summary exits 1 (detection failures, dangling rule references or — unless
-`--ignore-validation` — uncovered `test`/`stable` rules).
+Statuses are `PASS`, `FAIL`, `IGNORE` or `SKIP`. The summary also counts
+`Warnings` when any are present (non-v4 rule ids, rules that failed to compile
+in lenient mode, out-of-spec test types), followed by the `Failed rules` list
+(`FAIL <rule_name> — <error>`) when anything failed. A failing summary exits 1
+(detection failures, dangling rule references or — unless `--ignore-validation`
+— uncovered `test`/`stable` rules). Colors are left to the log consumer.
 
 **Example:**
 
@@ -120,7 +114,6 @@ regressiondata-check
 regressiondata-check --json --ignore
 # from the root of a sigma repository checkout (e.g. CI/CD on SigmaHQ/sigma):
 regressiondata-check --ignore-validation --path .
-regressiondata-check --lint --path .
 ```
 
 ### JSON output
@@ -164,28 +157,7 @@ is both dangling and unreplayable is counted once, not twice. `pass_rate` is
 the share of the evaluated checks that passed — `passed / (total - skipped)` —
 so a skipped check is never scored against as if it had failed.
 
-## CI mode
-
-`--ci` is shaped for a workflow log: one `[i/n] <STATUS> <rule> [— error]`
-line per `info.yml` entry, streamed as entries complete (entries are evaluated
-in parallel, so the counter is the only order guarantee — the JSONL report
-keeps index order), then a compact summary and the failed-rules list. Colors
-are left to the workflow (GitHub Actions prints them from the annotations, or
-pipe through `awk`/`tput` if wanted).
-
-`--ci-jsonl <FILE>` writes the machine-readable report in the same run: one
-JSON object per entry —
-
-```json
-{"kind":"entry","index":0,"info_path":"sigma/regression_data/rules/.../info.yml","rule_name":"cisco_cli_dot1x_disabled","rule_id":"ef0ff092-...","status":"FAIL","total":1,"passed":0,"ignored":0,"skipped":0,"errors":["invalid info.yml — empty or missing test_cases"]}
-```
-
-— and a final `kind: "summary"` object carrying the whole run's totals, the
-`failed` list and the `warnings`. Statuses are `PASS`, `FAIL`, `IGNORE` or
-`SKIP`. The file is written before the console summary: a failed write errors
-the run instead of leaving a green-looking log without a report.
-
-### Running it from SigmaHQ's regression workflow
+## Running it from SigmaHQ's regression workflow
 
 Upstream's `regression-tests.yml` pins the Python toolchain (`evtx-sigma-checker`,
 `json_checker`, `sigma convert`). A sigmacatch-based step replaces all three
@@ -200,8 +172,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       # One line to update: the pinned release tag of the validator binary.
-      # Replace the placeholder with the first release carrying CI mode —
-      # no tag published before this feature existed can run `--ci`.
+      # Replace the placeholder with the first release carrying this workflow.
       SIGMACATCH_VERSION: vX.Y.Z
     steps:
       - uses: actions/checkout@v4
@@ -218,17 +189,11 @@ jobs:
           chmod +x dist/regressiondata-check
       - name: Replay regression data
         working-directory: sigma
-        run: |
-          ../dist/regressiondata-check --path . --ignore-validation \
-            --ci --ci-jsonl regression-report.jsonl
-      - name: Upload report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: regression-report
-          path: sigma/regression-report.jsonl
+        run: ../dist/regressiondata-check --path . --ignore-validation
 ```
 
 The exit code carries the verdict (1 on any detection, reference or coverage
-failure), so the step fails the job without parsing the output; the JSONL
-report is there for post-hoc analysis, per-entry triage and dashboards.
+failure), so the step fails the job without parsing the output; the `[i/n]`
+stream in the log is there for post-hoc analysis and per-entry triage. For a
+machine-readable payload in the same run, add `--json` — but note it replaces
+the console stream rather than extending it.
