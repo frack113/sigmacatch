@@ -29,9 +29,10 @@ use sigmacatch_input_etw_common::etw_event::filetime_to_utc;
 use sigmacatch_input_etw_common::etw_process::{ImageCache, ProcessFacts, enrich};
 use sigmacatch_input_etw_common::etw_sysmon::{
     SignatureFields, driver_load_xml, event_xml, file_create_xml, image_load_xml,
-    process_access_xml, process_start_xml, process_terminate_xml, sysmon_utc,
+    process_access_xml, process_start_xml, process_terminate_xml,
 };
 use sigmacatch_input_etw_common::signature::Signature;
+use sigmacatch_input_etw_common::sysmon_format::sysmon_utc;
 
 pub use sigmacatch_driver_protocol::{
     IOCTL_GET_VERSION, IOCTL_READ_EVENTS, RING_CAPACITY, SIGMACATCH_PROTOCOL_VERSION, SensorEvent,

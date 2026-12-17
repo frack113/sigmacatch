@@ -7,10 +7,10 @@
 [advisories]
 yanked = "warn"
 # chrono v0.4.46 is unmaintained (RUSTSEC-2026-0543). sigmacatch no longer
-# depends on it directly — the last direct user was replaced with `time` in
-# 0.9.1 — but rsigma-eval (0.30 and 0.31) requires chrono ^0.4 non-optional,
-# so it stays in the graph until upstream rsigma drops it. The ignore can only
-# be removed when a rsigma release no longer depends on chrono.
+# depends on it directly — the last direct user was replaced with `time` — but
+# rsigma-eval (0.30 and 0.31) requires chrono ^0.4 non-optional, so it stays in
+# the graph until upstream rsigma drops it. The ignore can only be removed when
+# a rsigma release no longer depends on chrono.
 ignore = ["RUSTSEC-2026-0543"]
 
 [licenses]

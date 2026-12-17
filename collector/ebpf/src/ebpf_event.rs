@@ -1538,9 +1538,61 @@ mod tests {
             FAKE_PID.to_string()
         );
         assert_eq!(event.event_json["Event"]["EventData"]["User"], "root");
+        // Timestamp shape contract: SystemTime is RFC 3339 with a `+00:00`
+        // offset (chrono's AutoSi `to_rfc3339()` shape), UtcTime is the fixed
+        // `YYYY-MM-DD HH:MM:SS.mmm` Sysmon shape. The instant is "now", so pin
+        // the shape, not the value.
+        let system_time =
+            event.event_json["Event"]["System"]["TimeCreated"]["#attributes"]["SystemTime"]
+                .as_str()
+                .expect("SystemTime");
+        assert!(system_time.contains('T'), "got {system_time}");
+        assert!(system_time.ends_with("+00:00"), "got {system_time}");
+        let utc = event.event_json["Event"]["EventData"]["UtcTime"]
+            .as_str()
+            .expect("UtcTime");
+        assert_eq!(utc.len(), 23, "got {utc}");
+        assert_eq!(&utc[4..5], "-");
+        assert_eq!(&utc[10..11], " ");
+        assert_eq!(&utc[13..14], ":");
+        assert_eq!(&utc[16..17], ":");
+        assert_eq!(&utc[19..20], ".");
         let raw: serde_json::Value = serde_json::from_slice(&event.event_raw).unwrap();
         assert_eq!(raw["Event"]["EventData"]["Image"], "/usr/bin/id");
         assert_eq!(raw["Event"]["System"]["EventID"], 1);
+    }
+
+    /// The hand-rolled renderers must keep chrono's exact output shapes:
+    /// `rfc3339_auto` reproduces `to_rfc3339()`'s AutoSi subsecond ladder
+    /// (none / 3 / 6 / 9 digits) with a `+00:00` offset, `utc_time` the fixed
+    /// millisecond Sysmon `UtcTime`. Pinned byte-for-byte so a refactor of the
+    /// precision ladder cannot silently change the committed event shape.
+    #[test]
+    fn rfc3339_auto_and_utc_time_keep_chrono_shapes() {
+        let at = |nanos: i128| {
+            OffsetDateTime::from_unix_timestamp_nanos(1_768_490_000_000_000_000_i128 + nanos)
+                .expect("valid instant")
+        };
+        // Whole second: no fractional part.
+        assert_eq!(rfc3339_auto(&at(0)), "2026-01-15T15:13:20+00:00");
+        // Millisecond: three digits.
+        assert_eq!(
+            rfc3339_auto(&at(123_000_000)),
+            "2026-01-15T15:13:20.123+00:00"
+        );
+        // Microsecond: six digits.
+        assert_eq!(
+            rfc3339_auto(&at(123_456_000)),
+            "2026-01-15T15:13:20.123456+00:00"
+        );
+        // Nanosecond: nine digits.
+        assert_eq!(
+            rfc3339_auto(&at(123_456_789)),
+            "2026-01-15T15:13:20.123456789+00:00"
+        );
+        // UtcTime always carries exactly three fractional digits.
+        assert_eq!(utc_time(&at(123_456_789)), "2026-01-15 15:13:20.123");
+        assert_eq!(utc_time(&at(0)), "2026-01-15 15:13:20.000");
     }
 
     #[test]

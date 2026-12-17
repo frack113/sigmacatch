@@ -10,26 +10,8 @@
 //! always better than an approximated one for committed regression data.
 
 use crate::etw_process::ProcessFacts;
+use crate::sysmon_format::{rfc3339_nanos, sysmon_utc};
 use time::OffsetDateTime;
-
-/// RFC 3339 UTC with fixed nanosecond precision (`YYYY-MM-DDTHH:MM:SS` plus
-/// nine fractional digits and `Z`) — the `TimeCreated`/`UtcTime` rendering the
-/// Sysmon-schema events carry. Built by hand instead of a format description
-/// so the output keeps exactly nine fractional digits (the `Rfc3339`
-/// well-known format truncates trailing zeros) and the ETW callback path never
-/// formats through a panicking formatter.
-fn rfc3339_nanos(at: OffsetDateTime) -> String {
-    format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:09}Z",
-        at.year(),
-        at.month() as u8,
-        at.day(),
-        at.hour(),
-        at.minute(),
-        at.second(),
-        at.nanosecond()
-    )
-}
 
 /// `sigmacatch` provider id. The events are Sysmon-*schema* (same EventIDs
 /// and field names) but are produced by sigmacatch, not Sysmon, so they are
@@ -482,23 +464,6 @@ pub fn process_start_xml(
     )
 }
 
-/// Sysmon's `UtcTime` format: `YYYY-MM-DD HH:MM:SS.mmm`.
-///
-/// Built by hand: no format-description machinery runs inside the ETW
-/// callback, so a formatting failure cannot cost the whole capture.
-pub fn sysmon_utc(time: OffsetDateTime) -> String {
-    format!(
-        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:03}",
-        time.year(),
-        time.month() as u8,
-        time.day(),
-        time.hour(),
-        time.minute(),
-        time.second(),
-        time.nanosecond() / 1_000_000
-    )
-}
-
 /// Append one `EventData` field, escaping it for XML text content.
 fn field(out: &mut String, name: &str, value: &str) {
     out.push_str("<Data Name=\"");
@@ -576,27 +541,5 @@ mod tests {
         let xml = process_start_xml("VM", &bare, None);
         assert!(!xml.contains("CommandLine"));
         assert!(!xml.contains("Image"));
-    }
-
-    #[test]
-    fn rfc3339_keeps_nine_fractional_digits() {
-        // Byte-identical to chrono's `to_rfc3339_opts(SecondsFormat::Nanos, true)`.
-        let at = OffsetDateTime::from_unix_timestamp_nanos(1_768_490_000_123_456_789_i128)
-            .expect("valid instant");
-        assert_eq!(rfc3339_nanos(at), "2026-01-15T15:13:20.123456789Z");
-        // Zero subsecond keeps the nine digits, never truncates.
-        let exact = OffsetDateTime::from_unix_timestamp_nanos(1_768_490_000_000_000_000_i128)
-            .expect("valid instant");
-        assert_eq!(rfc3339_nanos(exact), "2026-01-15T15:13:20.000000000Z");
-    }
-
-    #[test]
-    fn sysmon_utc_millisecond_format() {
-        let at = OffsetDateTime::from_unix_timestamp_nanos(1_768_490_000_123_456_789_i128)
-            .expect("valid instant");
-        assert_eq!(sysmon_utc(at), "2026-01-15 15:13:20.123");
-        let exact = OffsetDateTime::from_unix_timestamp_nanos(1_768_490_000_000_000_000_i128)
-            .expect("valid instant");
-        assert_eq!(sysmon_utc(exact), "2026-01-15 15:13:20.000");
     }
 }

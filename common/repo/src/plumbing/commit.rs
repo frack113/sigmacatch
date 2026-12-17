@@ -13,13 +13,15 @@ use tracing::info;
 use crate::plumbing::refs::{resolve_head, symbolic_ref_target, write_direct_ref};
 
 /// Unix seconds for the current time, as git commit timestamps are written.
-/// A system clock before the Unix epoch is a broken host, not a runtime
-/// condition.
-fn unix_now() -> i64 {
-    SystemTime::now()
+/// A system clock before the Unix epoch (or past `i64::MAX` seconds) is a
+/// broken host; surface it as an error rather than panicking, so the commit
+/// batch fails cleanly instead of taking the process down.
+fn unix_now() -> Result<i64> {
+    let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .expect("system clock is before the Unix epoch")
-        .as_secs() as i64
+        .map_err(|e| RepoError::State(format!("system clock is before the Unix epoch: {e}")))?
+        .as_secs();
+    i64::try_from(secs).map_err(|e| RepoError::State(format!("system clock out of range: {e}")))
 }
 
 /// Write a new commit object pointing at `tree_oid` with HEAD as its parent,
@@ -43,7 +45,7 @@ pub(crate) fn commit_tree(
     signing_key: Option<&Path>,
 ) -> Result<()> {
     let parent_oid = resolve_head(git_dir)?;
-    let now = unix_now();
+    let now = unix_now()?;
     let author_line = format!("{} <{}> {} +0000", author, email, now);
     let committer_line = author_line.clone();
     let message = format!("{}\n", message.trim_end_matches('\n'));
@@ -282,7 +284,7 @@ mod tests {
 
         // Capture grit's output for comparison.
         let parent_oid = resolve_head(&git_dir).unwrap();
-        let now = unix_now();
+        let now = unix_now().unwrap();
         let author_line = "testuser <test@example.com> ".to_string() + &now.to_string();
         let commit_data = CommitData {
             tree,
