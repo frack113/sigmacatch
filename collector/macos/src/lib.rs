@@ -906,8 +906,10 @@ mod es {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos();
-        let datetime = time::OffsetDateTime::from_unix_timestamp_nanos(i128::from(nanos))
-            .unwrap_or(time::OffsetDateTime::UNIX_EPOCH);
+        let datetime = time::OffsetDateTime::from_unix_timestamp_nanos(
+            i128::try_from(nanos).unwrap_or_default(),
+        )
+        .unwrap_or(time::OffsetDateTime::UNIX_EPOCH);
         format!(
             "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:06}Z",
             datetime.year(),
