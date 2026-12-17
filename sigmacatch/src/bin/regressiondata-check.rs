@@ -526,12 +526,17 @@ fn main() -> anyhow::Result<()> {
                 .get_entry(idx)
                 .map(|e| e.rule_name.clone())
                 .unwrap_or_else(|| format!("entry {idx}"));
-            let status = entry_status(&r);
-            let line = match r.failed.first() {
-                Some(fail) => format!("[{n}/{n_entries}] {status} {name} — {}", fail.error),
-                None => format!("[{n}/{n_entries}] {status} {name}"),
-            };
-            println!("{line}");
+            // `--json` replaces the console stream: the payload on stdout is
+            // the only console output, so a consumer piping stdout into `jq`
+            // must never see the `[i/n]` lines mixed in.
+            if !json_output {
+                let status = entry_status(&r);
+                let line = match r.failed.first() {
+                    Some(fail) => format!("[{n}/{n_entries}] {status} {name} — {}", fail.error),
+                    None => format!("[{n}/{n_entries}] {status} {name}"),
+                };
+                println!("{line}");
+            }
             (idx, r)
         })
         .collect();

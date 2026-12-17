@@ -179,6 +179,47 @@ fn ignore_covers_a_missing_sample() {
     let _ = fs::remove_dir_all(&tmp);
 }
 
+/// `--json` replaces the console stream: stdout carries the JSON payload
+/// alone, so a CI step can pipe it straight into `jq` without stripping the
+/// `[i/n]` lines or the summary first.
+#[test]
+fn json_mode_outputs_pure_json_on_stdout() {
+    let tmp = std::env::temp_dir().join("regressiondata-check-cli-json-purity");
+    let _ = fs::remove_dir_all(&tmp);
+    let sigma = tmp.join("sigma");
+    fs::create_dir_all(sigma.join("rules")).unwrap();
+    fs::write(
+        sigma.join("rules").join("fixture_rule.yml"),
+        "title: Fixture Rule\nid: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\nstatus: test\nlevel: low\nlogsource:\n  product: windows\ndetection:\n  selection:\n    event_id: 1\n  condition: selection\n",
+    )
+    .unwrap();
+    let info_dir = sigma.join("regression_data").join("rules").join("fixture");
+    fs::create_dir_all(&info_dir).unwrap();
+    fs::write(
+        info_dir.join("info.yml"),
+        "id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\ndescription: test\ndate: 2026-01-01\nauthor: test\nrules:\n    - id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\ntest_cases:\n    - name: test\n      type: json\n      path: fixture.json\n",
+    )
+    .unwrap();
+    fs::write(info_dir.join("fixture.json"), "{\"event_id\": 1}\n").unwrap();
+
+    let out = run(&["--json", "--path", sigma.to_str().unwrap()]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "the fixture must pass, stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        stdout.trim_start().starts_with('{'),
+        "stdout must be the JSON payload alone, got:\n{stdout}"
+    );
+    assert!(
+        !stdout.contains("[1/") && !stdout.contains("===="),
+        "no console stream or summary may mix into --json stdout, got:\n{stdout}"
+    );
+    let _ = fs::remove_dir_all(&tmp);
+}
+
 /// Coverage is out of scope: the tool validates the entries that exist, it
 /// does not hunt for the `test`/`stable` rules no entry names. An uncovered
 /// stable rule must not fail the run.
