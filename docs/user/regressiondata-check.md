@@ -20,25 +20,17 @@ cargo xwin build --release --target x86_64-pc-windows-msvc -p sigmacatch --bin r
 ## Usage
 
 ```text
-regressiondata-check [--json] [--ignore] [--ignore-validation] [--lint] [--path <DIR>]
+regressiondata-check [--json] [--ignore] [--path <DIR>]
 ```
 
-- `--json` — outputs JSON instead of human-readable text.
+- `--json` — output one JSON payload instead of the console stream.
 - `--ignore` — skip invalid entries (missing entry/raw data, empty events)
   without counting them as failures.
-- `--ignore-validation` — report an uncovered `test`/`stable` rule as a warning
-  instead of a failure. The upstream runner has the same flag and its own CI
-  passes it: a real SigmaHQ checkout has uncovered rules, so use it for the
-  documented `--path .` run.
-- `--lint` — report and normalize JSON trailing newlines and `info.yml` indentation
-  (it repairs what it reports, then exits 0; a bare run does the actual validation).
-  A file it cannot fully place — unparsable YAML, an unknown key — is left
-  byte-identical and reported as an error: it never rewrites a document it did not
-  understand.
 - `--path <DIR>` — root of the sigma repository (default: `./sigma`).
 - `--help`, `-h` — print usage and exit.
-- An unknown flag, including the old `--fix`, exits 2 with the usage text: a step that
-  normalizes nothing must not report success.
+- An unknown or removed flag (`--fix`, `--lint`, `--ci`, `--ci-jsonl`,
+  `--ignore-validation`) exits 2 with the usage text: the tool is read-only,
+  and a step that normalizes nothing must not report success.
 
 ## What it validates
 
@@ -55,12 +47,12 @@ logtype is skipped.
 2. Builds the `DetectionEngine` once in **lenient** mode (`new_lenient`): rules that fail
    to compile are skipped with a warning, never a failure
 3. Loads regression entries from `<DIR>/regression_data`
-4. Id-reference validation, in the two directions that replaced
-   `regression_tests_path` (SigmaHQ/sigma#6471):
-   - every `rules[].id` in an `info.yml` must resolve to a loaded rule (`Missing rules`)
-   - every rule with status `test` or `stable` should be named by some `info.yml`
-     (`Untested rules`); `--ignore-validation` downgrades that direction to a
-     warning, as upstream's CI does
+4. Id-reference validation for the id references that replaced
+   `regression_tests_path` (SigmaHQ/sigma#6471): every `rules[].id` in an
+   `info.yml` must resolve to a loaded rule (`missing_rule`). The reverse
+   direction — which `test`/`stable` rules no entry names — is a coverage
+   audit of the corpus, out of scope: this tool validates the entries that
+   exist, it does not hunt for the ones missing
 5. Non-blocking warnings: rule ids that are not UUID v4 (upstream SigmaHQ ships some;
    warned, never failed) and rules that failed to compile (lenient mode)
 6. For each `info.yml` entry, for every test case in it, against every rule it names:
@@ -78,34 +70,38 @@ logtype is skipped.
    - Evaluates events and counts the hits for each named rule
    - Validates: `match_count` must be exact — fewer hits *or* more hits fail. An
      omitted `match_count` means "at least one hit"
-7. Reports pass/fail per (test case, rule) pair + summary (exit 1 on any detection,
-   reference or coverage failure)
+7. Streams one `[i/n] <STATUS> <rule> [— error]` line per `info.yml` entry as
+   it completes, then a compact summary and the `Failed rules` list (exit 1 on
+   any detection or dangling-reference failure)
 
 ## Output
 
+The console output is shaped for a log or a CI: one `[i/n] <STATUS> <rule>
+[— error]` line per `info.yml` entry, streamed as entries complete (entries
+are evaluated in parallel, so the counter is the only order guarantee), then a
+compact summary and the failed-rules list:
+
 ```text
-[PASS] 1 alert(s), rule ca94a6db-8106-4737-9ed2-3e3bb826af0a matched — test[0] Positive Detection Test
+[1/476] PASS registry_event_add_local_hidden_user
+[2/476] FAIL cisco_cli_dot1x_disabled — test[0] Positive Detection Test: EMPTY — no events produced from regression_data/...
+[3/476] PASS win_alert_mimikatz_keywords
 ...
-[FAIL] test[0] Positive Detection Test: EMPTY — no events produced from regression_data/...
-[PASS] 1 alert(s), rule 06d71506-7beb-4f22-8888-e2e5e2ca7fd8 matched — test[0] Positive Detection Test
-...
-[FAIL] test[0] Positive Detection Test: RULE NOT MATCHED — expected '460479f3-80b7-42da-9c43-2cc1d54dbccd', 0 alert(s) produced
 
 ============================================================
-  VALIDATION SUMMARY
+  474 passed, 2 failed, 0 ignored, 0 skipped — pass rate 99.6%
 ============================================================
-  Total checks:    202
-  Passed:          200
-  Failed:          2
-  Pass rate:       99.0%
-============================================================
+
+Failed rules:
+  FAIL cisco_cli_dot1x_disabled — test[0] Positive Detection Test: EMPTY — no events produced from regression_data/...
+  FAIL win_alert_mimikatz_keywords — test[0] Positive Detection Test: MATCH COUNT MISMATCH — expected 2 hit(s), got 1
 ```
 
-The summary also reports, when non-zero: `Missing rules`, `Untested rules`,
-`Ignored`, `Skipped`, `Dropped lines` and `Warnings`, followed by the
-`Failed rules` list (`FAIL <rule_name> — <error>`) when anything failed. A
-failing summary exits 1 (detection failures, dangling rule references or — unless
-`--ignore-validation` — uncovered `test`/`stable` rules).
+Statuses are `PASS`, `FAIL`, `IGNORE` or `SKIP`. The summary also counts
+`Warnings` when any are present (non-v4 rule ids, rules that failed to compile
+in lenient mode, out-of-spec test types), followed by the `Failed rules` list
+(`FAIL <rule_name> — <error>`) when anything failed. A failing summary exits 1
+(detection failures or dangling rule references). Colors are left to the log
+consumer.
 
 **Example:**
 
@@ -113,8 +109,7 @@ failing summary exits 1 (detection failures, dangling rule references or — unl
 regressiondata-check
 regressiondata-check --json --ignore
 # from the root of a sigma repository checkout (e.g. CI/CD on SigmaHQ/sigma):
-regressiondata-check --ignore-validation --path .
-regressiondata-check --lint --path .
+regressiondata-check --path .
 ```
 
 ### JSON output
@@ -128,7 +123,6 @@ regressiondata-check --lint --path .
   "skipped": 0,
   "ignored": 0,
   "missing_rule": 0,
-  "untested_rule": 0,
   "failed_count": 2,
   "pass_rate": 99.0,
   "failed": [
@@ -152,6 +146,49 @@ regressiondata-check --lint --path .
 (lenient mode); they never trigger exit 1.
 
 `total` counts every check: one per (test case, rule) pair actually replayed,
-plus one per reference failure (`missing_rule`, `untested_rule`). The payload
-therefore satisfies `total == passed + failed_count + skipped`, and a rule that
-is both dangling and unreplayable is counted once, not twice.
+plus one per dangling reference (`missing_rule`). The payload therefore
+satisfies `total == passed + failed_count + skipped`, and a rule that is both
+dangling and unreplayable is counted once, not twice. `pass_rate` is the share
+of the evaluated checks that passed — `passed / (total - skipped)` — so a
+skipped check is never scored against as if it had failed.
+
+## Running it from SigmaHQ's regression workflow
+
+Upstream's `regression-tests.yml` pins the Python toolchain (`evtx-sigma-checker`,
+`json_checker`, `sigma convert`). A sigmacatch-based step replaces all three
+with one pinned binary download — updating is a one-line `env:` bump:
+
+```yaml
+name: Regression tests (sigmacatch)
+on: [pull_request]
+
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    env:
+      # One line to update: the pinned release tag of the validator binary.
+      # Replace the placeholder with the first release carrying this workflow.
+      SIGMACATCH_VERSION: vX.Y.Z
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: sigma
+      - name: Download regressiondata-check
+        run: |
+          curl -sSfL -o dist.tar.gz \
+            "https://github.com/frack113/sigmacatch/releases/download/${SIGMACATCH_VERSION}/sigmacatch-linux-x86_64.tar.gz"
+          mkdir -p dist
+          # Release tarballs store members with a `./` prefix; the pattern
+          # must carry it, and only the validator is extracted.
+          tar -xzf dist.tar.gz -C dist ./regressiondata-check
+          chmod +x dist/regressiondata-check
+      - name: Replay regression data
+        working-directory: sigma
+        run: ../dist/regressiondata-check --path .
+```
+
+The exit code carries the verdict (1 on any detection or dangling-reference
+failure), so the step fails the job without parsing the output; the `[i/n]`
+stream in the log is there for post-hoc analysis and per-entry triage. For a
+machine-readable payload in the same run, add `--json` — but note it replaces
+the console stream rather than extending it.

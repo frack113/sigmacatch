@@ -81,29 +81,8 @@ fn path_option_missing_value_flag_rejected() {
     );
 }
 
-#[test]
-fn lint_with_path_normalizes_files_in_given_root() {
-    let tmp = std::env::temp_dir().join("regressiondata-check-cli-fixpath");
-    let _ = fs::remove_dir_all(&tmp);
-    let sigma = make_sigma_root(&tmp);
-    let json_dir = sigma.join("regression_data").join("rules").join("fixture");
-    let json_path = json_dir.join("aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa.json");
-    fs::write(&json_path, b"{\"k\":\"v\"}").unwrap(); // no trailing newline
-
-    let out = run(&["--lint", "--path", sigma.to_str().unwrap()]);
-    assert!(
-        out.status.success(),
-        "stderr: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let bytes = fs::read(&json_path).unwrap();
-    assert_eq!(bytes, b"{\"k\":\"v\"}\n", "expected trailing newline added");
-    let _ = fs::remove_dir_all(&tmp);
-}
-
-/// A pre-6471 entry is invalid, not converted: the run names the unknown key and
-/// `--lint` leaves the file byte-identical instead of "normalizing" a structure
-/// it cannot place.
+/// A pre-6471 entry is invalid, not converted: the run names the unknown key,
+/// fails, and — the tool is read-only — leaves the file byte-identical.
 #[test]
 fn legacy_info_yml_is_invalid_and_never_rewritten() {
     let tmp = std::env::temp_dir().join("regressiondata-check-cli-legacy");
@@ -121,47 +100,44 @@ fn legacy_info_yml_is_invalid_and_never_rewritten() {
     let info = info_dir.join("info.yml");
     fs::write(&info, legacy).unwrap();
 
-    let out = run(&["--lint", "--path", sigma.to_str().unwrap()]);
+    let out = run(&["--path", sigma.to_str().unwrap()]);
     assert_eq!(
         fs::read_to_string(&info).unwrap(),
         legacy,
-        "--lint must not touch an entry it cannot parse"
+        "a validation run must never rewrite an entry"
     );
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr.contains("invalid info.yml") && stderr.contains("unknown field `rule_metadata`"),
-        "expected the parse error to name the unknown field, got: {stderr}"
-    );
-
-    // The validation run reports the rule as without tests rather than silently
-    // skipping the entry.
-    let out = run(&["--path", sigma.to_str().unwrap()]);
     assert!(!out.status.success(), "an invalid entry must fail the run");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
         stderr.contains("invalid info.yml")
             && stderr.contains("unknown field `rule_metadata`")
             && stderr.contains("No regression entries found"),
-        "got: {stderr}"
+        "the error must name the unknown field, got: {stderr}"
     );
     let _ = fs::remove_dir_all(&tmp);
 }
 
-/// The removed flag and any typo must fail, not "succeed" while normalizing
-/// nothing.
+/// Every removed or misspelled flag must fail, not "succeed" while doing
+/// nothing: the lint/normalization flags are gone, the run is read-only, and
+/// the CI output is the default rather than an opt-in.
 #[test]
-fn unknown_and_renamed_flags_exit_non_zero() {
-    let out = run(&["--fix"]);
-    assert_eq!(out.status.code(), Some(2), "--fix must not exit 0");
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        err.contains("renamed --lint"),
-        "the error must name the replacement, got: {err}"
-    );
-
-    let out = run(&["--lnit"]);
-    assert_eq!(out.status.code(), Some(2), "a typo must not exit 0");
-    assert!(String::from_utf8_lossy(&out.stderr).contains("Unknown argument: --lnit"));
+fn unknown_and_removed_flags_exit_non_zero() {
+    for flag in [
+        "--fix",
+        "--lint",
+        "--ci",
+        "--ci-jsonl",
+        "--ignore-validation",
+        "--lnit",
+    ] {
+        let out = run(&[flag]);
+        assert_eq!(out.status.code(), Some(2), "{flag} must not exit 0");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            err.contains(&format!("Unknown argument: {flag}")),
+            "{flag} must be rejected as unknown, got: {err}"
+        );
+    }
 }
 
 /// `--ignore` still covers the case it documents: an entry whose sample is not
@@ -196,24 +172,66 @@ fn ignore_covers_a_missing_sample() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(
-        String::from_utf8_lossy(&out.stdout).contains("[IGNORE]"),
-        "got: {}",
+        String::from_utf8_lossy(&out.stdout).contains(" IGNORE "),
+        "the [i/n] stream must report the entry as IGNORE, got: {}",
         String::from_utf8_lossy(&out.stdout)
     );
     let _ = fs::remove_dir_all(&tmp);
 }
 
-/// The upstream runner's flag, with the upstream meaning: its CI passes
-/// `--ignore-validation`, because a real checkout has uncovered `test`/`stable`
-/// rules. A dangling id stays a failure under the flag.
+/// `--json` replaces the console stream: stdout carries the JSON payload
+/// alone, so a CI step can pipe it straight into `jq` without stripping the
+/// `[i/n]` lines or the summary first.
 #[test]
-fn ignore_validation_downgrades_coverage_to_a_warning() {
+fn json_mode_outputs_pure_json_on_stdout() {
+    let tmp = std::env::temp_dir().join("regressiondata-check-cli-json-purity");
+    let _ = fs::remove_dir_all(&tmp);
+    let sigma = tmp.join("sigma");
+    fs::create_dir_all(sigma.join("rules")).unwrap();
+    fs::write(
+        sigma.join("rules").join("fixture_rule.yml"),
+        "title: Fixture Rule\nid: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\nstatus: test\nlevel: low\nlogsource:\n  product: windows\ndetection:\n  selection:\n    event_id: 1\n  condition: selection\n",
+    )
+    .unwrap();
+    let info_dir = sigma.join("regression_data").join("rules").join("fixture");
+    fs::create_dir_all(&info_dir).unwrap();
+    fs::write(
+        info_dir.join("info.yml"),
+        "id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\ndescription: test\ndate: 2026-01-01\nauthor: test\nrules:\n    - id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\ntest_cases:\n    - name: test\n      type: json\n      path: fixture.json\n",
+    )
+    .unwrap();
+    fs::write(info_dir.join("fixture.json"), "{\"event_id\": 1}\n").unwrap();
+
+    let out = run(&["--json", "--path", sigma.to_str().unwrap()]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "the fixture must pass, stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        stdout.trim_start().starts_with('{'),
+        "stdout must be the JSON payload alone, got:\n{stdout}"
+    );
+    assert!(
+        !stdout.contains("[1/") && !stdout.contains("===="),
+        "no console stream or summary may mix into --json stdout, got:\n{stdout}"
+    );
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+/// Coverage is out of scope: the tool validates the entries that exist, it
+/// does not hunt for the `test`/`stable` rules no entry names. An uncovered
+/// stable rule must not fail the run.
+#[test]
+fn an_uncovered_stable_rule_does_not_fail_the_run() {
     let tmp = std::env::temp_dir().join("regressiondata-check-cli-coverage");
     let _ = fs::remove_dir_all(&tmp);
     let sigma = make_sigma_root(&tmp);
     fs::create_dir_all(sigma.join("rules")).unwrap();
-    // The entry's own sample is ignored below, so only the coverage check is in
-    // play: one referenced rule, one `stable` rule nothing names.
+    // The entry's own sample is ignored below, so nothing fails: the entry
+    // names one rule, and a second `stable` rule nothing names is simply not
+    // this tool's business.
     fs::write(
         sigma.join("rules").join("covered.yml"),
         "title: Covered\nid: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\nstatus: test\nlevel: low\nlogsource:\n  product: windows\ndetection:\n  selection:\n    EventID: 1\n  condition: selection\n",
@@ -227,30 +245,13 @@ fn ignore_validation_downgrades_coverage_to_a_warning() {
 
     let out = run(&["--ignore", "--path", sigma.to_str().unwrap()]);
     assert!(
-        !out.status.success(),
-        "an uncovered stable rule fails by default: {}",
-        String::from_utf8_lossy(&out.stdout)
-    );
-    assert!(String::from_utf8_lossy(&out.stderr).contains("[FAIL] rule bbbbbbbb"));
-
-    let out = run(&[
-        "--ignore",
-        "--ignore-validation",
-        "--path",
-        sigma.to_str().unwrap(),
-    ]);
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
         out.status.success(),
-        "the flag must clear the coverage failure; stderr: {stderr}"
+        "an uncovered stable rule must not fail the run: {}",
+        String::from_utf8_lossy(&out.stderr)
     );
     assert!(
-        stderr.contains("[WARN] rule bbbbbbbb"),
-        "the uncovered rule must still be reported, got: {stderr}"
-    );
-    assert!(
-        String::from_utf8_lossy(&out.stdout).contains("Warnings:        1"),
-        "the warning is counted in the summary: {}",
+        !String::from_utf8_lossy(&out.stdout).contains("bbbbbbbb"),
+        "coverage must not appear in the output at all: {}",
         String::from_utf8_lossy(&out.stdout)
     );
     let _ = fs::remove_dir_all(&tmp);

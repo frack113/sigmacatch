@@ -32,12 +32,11 @@ one object per line) and exactly one trailing newline. For an EVTX/log data set,
 
 ## Coverage
 
-A rule whose status is `test` or `stable` should be named by some `info.yml`.
-`regressiondata-check` reports an uncovered rule as a failure, and
-`--ignore-validation` downgrades it to a warning — the upstream runner's flag,
-which its own CI passes because a real checkout still has uncovered rules.
-`experimental`, `deprecated` and `unsupported` rules are never required to be
-covered.
+Out of scope for `regressiondata-check`: whether every `test`/`stable` rule is
+named by some `info.yml` is a coverage audit of the corpus, not a validation of
+the entries present. The tool validates every `info.yml` it finds — dangling
+`rules[].id` references fail — and never reports a rule simply because no entry
+tests it.
 
 ## `type` must describe the data file
 
@@ -76,7 +75,7 @@ For an `info.yml` to be valid:
 2. The `rules` field must be a non-empty sequence
 3. `rules[].id` must be a parseable UUID; a hard error is raised only on unparsable values. Non-v4 or non-lowercase-canonical (`8-4-4-4-12`) ids are accepted with a warning — upstream SigmaHQ ships such ids and their regression entries must not be dropped
 4. The root `id` in the YAML (instance ID) is ignored for rule_id validation
-5. Pre-6471 key names (`rule_metadata`, `regression_tests_info`, a per-rule `title`) are unknown fields: the document is rejected with an error naming the key, never converted. The entry has to be rewritten
+5. Pre-6471 key names (`rule_metadata`, `regression_tests_info`) are unknown fields: the document is rejected with an error naming the key, never converted. The entry has to be rewritten. `rules[].title` is the exception — upstream's migrated entries still carry it, so it is accepted as informational and never trusted over the rule's own title
 
 Unparsable `info.yml` files are skipped with a warning (never silently) so
 they cannot fall out of the skip set unnoticed.
@@ -85,5 +84,5 @@ they cannot fall out of the skip set unnoticed.
 
 - The parent directory name is **never** validated against the rule_id
 - Nothing is filtered by file name: a file nobody references is simply never
-  opened. `--lint` is the exception — it normalizes every `.json` inside an entry
-  directory, referenced or not.
+  opened — the run is read-only, so nothing outside the references is ever
+  touched either.

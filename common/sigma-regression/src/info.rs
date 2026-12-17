@@ -6,11 +6,13 @@
 //! The schema follows SigmaHQ/sigma#6471: an `info.yml` names the rule(s) it
 //! tests by `id` under `rules`, and describes its samples under `test_cases`.
 //!
-//! The pre-6471 shape (`rule_metadata`, `regression_tests_info`, a per-rule
-//! `title`) is **rejected**, not converted: unknown keys are refused by serde,
-//! so an old entry is reported invalid and has to be rewritten. Silently
-//! reading one shape and writing another is how a validator ends up rewriting
-//! a document it never understood.
+//! The pre-6471 shape (`rule_metadata`, `regression_tests_info`) is
+//! **rejected**, not converted: unknown keys are refused by serde, so an old
+//! entry is reported invalid and has to be rewritten. Silently reading one
+//! shape and writing another is how a validator ends up rewriting a document
+//! it never understood. Two keys are accepted as informational because
+//! upstream ships them and its runner ignores them: `rules[].title` (kept
+//! during the migration) and the top-level `modified` date.
 
 use serde::{Deserialize, Serialize};
 use std::io::Write;
@@ -41,14 +43,18 @@ where
 }
 
 /// Reference to a Sigma rule under test, resolved by `id` against the loaded
-/// rule set. A pre-6471 `title:` key is an unknown field, so the entry is
-/// rejected: a stored title drifts from the rule, and the runner never reads it.
+/// rule set. The optional `title` is kept for readability during the 6471
+/// migration (upstream's runner ignores it and binds by `id` only); it is
+/// never trusted to override the rule's own title.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RuleRef {
     /// Rule UUID (v4 lowercase canonical expected; other forms warn).
     #[serde(deserialize_with = "deserialize_rule_id")]
     pub id: Uuid,
+    /// Display title, optional and informational only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 /// A single regression test entry declared in `info.yml`.
@@ -100,6 +106,10 @@ pub struct InfoYml {
     pub description: String,
     /// ISO date string (`YYYY-MM-DD`).
     pub date: String,
+    /// Last-modified date (`YYYY-MM-DD`), accepted as informational: upstream
+    /// ships it in some `info.yml` files and its runner ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modified: Option<String>,
     /// Author name.
     pub author: String,
     /// Pipelines applied to every test case that declares none (JSON tests).
@@ -127,9 +137,13 @@ impl InfoYml {
             id: Uuid::new_v4(),
             description: description.to_string(),
             date: chrono::Utc::now().format("%Y-%m-%d").to_string(),
+            modified: None,
             author: author.to_string(),
             pipelines: Vec::new(),
-            rules: vec![RuleRef { id: *rule_id }],
+            rules: vec![RuleRef {
+                id: *rule_id,
+                title: None,
+            }],
             test_cases: vec![TestCase {
                 name: "Positive Detection Test".to_string(),
                 test_type: test_config.test_type.clone(),
@@ -269,26 +283,6 @@ impl InfoYml {
     }
 }
 
-/// Rewrite `path` with canonical indentation when its layout differs from
-/// `canonical`. Returns `true` when the file was written. Values and comments
-/// come from `original`; only leading indentation changes.
-pub fn write_canonical_indent(path: &Path, original: &str, canonical: &str) -> crate::Result<bool> {
-    let original = original.trim_end_matches('\n');
-    // A document holding a line the canonical form cannot place (an unknown or
-    // pre-6471 key) is left byte-identical: normalizing it would move content
-    // somewhere plausible and report success.
-    if !crate::indent::is_fixable(original, canonical) {
-        return Ok(false);
-    }
-    if !crate::indent::needs_reindent(original, canonical) {
-        return Ok(false);
-    }
-    let mut content = crate::indent::reindent_yaml(original, canonical);
-    content.push('\n');
-    std::fs::write(path, content)?;
-    Ok(true)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -395,8 +389,10 @@ mod tests {
         );
     }
 
-    /// The 6471 key names are what sigmacatch writes — no `title`, no
-    /// `rule_metadata`, no `regression_tests_info`, no `regression_tests_path`.
+    /// The 6471 key names are what sigmacatch writes — no `rule_metadata`, no
+    /// `regression_tests_info`, no `regression_tests_path`. A written document
+    /// carries no `title` either: sigmacatch cannot know the rule's title, and
+    /// the upstream runner binds by `id` only.
     #[test]
     fn saved_document_uses_the_6471_key_names() {
         let info = InfoYml::new(
@@ -451,10 +447,10 @@ mod tests {
         }
     }
 
-    /// The per-rule `title` the 6471 schema dropped is an unknown field too, so
-    /// an entry that still carries it cannot be mistaken for a current one.
+    /// The optional `rules[].title` is accepted and kept as informational:
+    /// upstream keeps it during the migration and the runner binds by `id`.
     #[test]
-    fn load_rejects_a_rule_title() {
+    fn load_accepts_a_rule_title() {
         let content = r#"
 id: a1b2c3d4-e5f6-7890-abcd-ef1234567890
 description: N/A
@@ -468,11 +464,47 @@ rules:
         let path = tmp.path().join("info.yml");
         std::fs::write(&path, content).unwrap();
 
-        let err = InfoYml::load(&path).unwrap_err().to_string();
-        assert!(
-            err.contains("unknown field") && err.contains("title"),
-            "got: {err}"
+        let info = InfoYml::load(&path).unwrap();
+        assert_eq!(
+            info.rules[0].title.as_deref(),
+            Some("Some Cisco Rule"),
+            "the carried-over title must round-trip"
         );
+    }
+
+    /// Upstream ships a top-level `modified` date in some `info.yml` files
+    /// (its runner ignores it); the model accepts it as informational instead
+    /// of rejecting the whole entry over an unknown key.
+    #[test]
+    fn load_accepts_a_modified_date() {
+        let content = r#"
+id: a1b2c3d4-e5f6-7890-abcd-ef1234567890
+description: N/A
+date: 2024-01-15
+modified: 2026-11-17
+author: sigmacatch
+rules:
+  - id: d059842b-6b9d-4ed1-b5c3-5b89143c6ede
+"#;
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("info.yml");
+        std::fs::write(&path, content).unwrap();
+
+        let info = InfoYml::load(&path).unwrap();
+        assert_eq!(info.modified.as_deref(), Some("2026-11-17"));
+        // The key round-trips when present...
+        assert!(
+            info.canonical_yaml()
+                .unwrap()
+                .contains("modified: 2026-11-17")
+        );
+        // ...and is never invented when absent.
+        let without = content.replace("modified: 2026-11-17\n", "");
+        let other = tmp.path().join("other.yml");
+        std::fs::write(&other, &without).unwrap();
+        let info = InfoYml::load(&other).unwrap();
+        assert_eq!(info.modified, None);
+        assert!(!info.canonical_yaml().unwrap().contains("modified"));
     }
 
     #[test]

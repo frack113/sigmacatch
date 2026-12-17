@@ -22,12 +22,14 @@ each sample gets an entry under `test_cases`.
 |-------|------|-------------|
 | `pipelines` | sequence | Pipelines applied to every test case that declares none (JSON tests only) |
 | `test_cases` | sequence | Regression test entries |
+| `modified` | string (ISO 8601) | Last-modified date (`YYYY-MM-DD`); informational — upstream ships it in some entries and its runner ignores it. Sigmacatch reads it, keeps it verbatim, and never invents it when absent |
 
 ## `rules` structure
 
 ```yaml
 rules:
     - id: <rule-UUID>           # Canonical SigmaHQ rule ID (UUID v4)
+      title: <display title>    # Optional, informational only
 ```
 
 `rules[].id` is the **canonical ID**. This UUID uniquely identifies the rule
@@ -38,9 +40,10 @@ was given. It is used for:
 - Indexing in data structures
 - Naming the data files sigmacatch generates (`regression_data/rules/<rel>/<rule_id>.<ext>`)
 
-There is no `title:` field: a stored title drifts from the rule and is not
-read. A single `info.yml` may name several rules — every listed rule is run
-against every test case.
+The optional `rules[].title` is kept because upstream's migrated entries still
+carry it: it is informational, the runner binds by `id` only, and a stored title
+is never trusted over the rule's own. A single `info.yml` may name several
+rules — every listed rule is run against every test case.
 
 ## `test_cases` structure (optional)
 
@@ -120,11 +123,12 @@ test_cases:
 
 ## A pre-6471 entry is invalid
 
-There is no compatibility mode: `rule_metadata`, `regression_tests_info` and a
-per-rule `title` are **unknown fields**, so an old entry is rejected with an
-error naming the key rather than read as if it were current. The reader refuses
-the document, `regressiondata-check` reports it as invalid, and the rule it was
-supposed to cover is reported without tests. Rewrite the entry with `rules` and
+There is no compatibility mode: `rule_metadata` and `regression_tests_info` are
+**unknown fields**, so an old entry is rejected with an error naming the key
+rather than read as if it were current. The reader refuses the document,
+`regressiondata-check` reports it as invalid, and the rule it was supposed to
+cover is reported without tests. Rewrite the entry with `rules` and
 `test_cases`; sigmacatch never converts one shape into the other, because a
 rewrite it cannot justify is how a validator corrupts the data it was asked to
-check.
+check. (`rules[].title` is the one carried-over key: upstream keeps it during
+the migration, so it is accepted as informational.)
