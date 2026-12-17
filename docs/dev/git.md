@@ -69,6 +69,17 @@ pure-Rust ed25519 (`ssh-key`); the `gpgsig` header reproduces
   commit; an unreadable repo is deleted and re-cloned (online only —
   offline uses the repo as-is without any check).
 
+The diagram below traces one network operation through the deadline watchdog
+and the retry loop: a stalled transfer is cancelled at its next cooperative
+poll, surfaces as a transient `timeout`, and is re-attempted with backoff
+instead of blocking the run forever.
+
+<!-- markdownlint-disable MD033 -->
+<iframe src="../media/interactive/git-deadline.html?embed=1" loading="lazy"
+        title="Git deadlines and retry, interactive (Flow + Live)"
+        style="display:block;width:100%;aspect-ratio:963/652;border:0;margin:0 auto"></iframe>
+<!-- markdownlint-enable MD033 -->
+
 ## Working branch
 
 The working branch name comes from `git.working_branch` in `config.yaml` or
