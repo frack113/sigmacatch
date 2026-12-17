@@ -861,7 +861,6 @@ fn validate_json_file(json_path: &Path) -> Option<String> {
         ));
     }
     // Accepts both a single JSON object and NDJSON (multiple objects).
-    // `into_iter` yields one `Result` per value in the stream.
     let mut iter = serde_json::Deserializer::from_slice(&bytes).into_iter::<serde_json::Value>();
     match iter.next() {
         None => return Some(format!("empty JSON in {}", json_path.display())),
