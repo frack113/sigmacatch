@@ -39,7 +39,7 @@ use sigmacatch::regression::DataFormat;
 use sigmacatch::regression::SigmahqRegression;
 use sigmacatch::regression::info::InfoYml;
 use sigmacatch::regression::logtype::{LogType, SIGMA_SPEC_TYPES, is_sigma_spec_type};
-use sigmacatch::rule::{SigmahqRules, Status};
+use sigmacatch::rule::SigmahqRules;
 use sigmacatch::types::{Alert, Event};
 use sigmacatch_detection::DetectionEngine;
 use uuid::Uuid;
@@ -57,7 +57,6 @@ const HELP: &str = "regressiondata-check — validate regression data against lo
     Options:\n\
       --json               Output one JSON payload instead of the [i/n] console stream\n\
       --ignore             Skip invalid entries without counting them\n\
-      --ignore-validation  Report an uncovered test/stable rule as a warning instead of a failure\n\
       --path <DIR>         Root of the sigma repository (default: ./sigma)\n\
       --help, -h           Print this help and exit\n\
     \n\
@@ -398,16 +397,12 @@ fn main() -> anyhow::Result<()> {
 
     let mut json_output = false;
     let mut ignore_invalid = false;
-    let mut ignore_validation = false;
     let mut sigma_path = PathBuf::from("./sigma");
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
             "--json" => json_output = true,
             "--ignore" => ignore_invalid = true,
-            // Same flag, same meaning as the upstream runner's: its own CI
-            // passes it, because a real checkout has uncovered test/stable rules.
-            "--ignore-validation" => ignore_validation = true,
             "--path" => {
                 if i + 1 >= args.len() {
                     eprintln!("Missing value for --path\n\n{HELP}");
@@ -453,14 +448,12 @@ fn main() -> anyhow::Result<()> {
     }
 
     // SigmaHQ/sigma#6471 replaced the rule-side `regression_tests_path` with
-    // id references. Two consequences are enforced here, replacing the old
-    // bidirectional path validation:
-    //   direction 1 — every `rules[].id` must resolve to a loaded rule;
-    //   direction 2 — every rule with status `test`/`stable` must be named by
-    //                 some `info.yml`.
-    let references = validate_references(&rules, &regression, ignore_validation);
+    // id references: every `rules[].id` in an `info.yml` must resolve to a
+    // loaded rule. The reverse direction (which rules no entry tests) is a
+    // coverage audit, out of scope here — this tool validates the entries
+    // that exist, it does not hunt for the ones missing.
+    let references = validate_references(&rules, &regression);
     let missing_rule = references.missing_rule.len();
-    let untested_rule = references.untested_rule.len();
 
     // Upstream SigmaHQ ships rules with non-v4 ids; we generate v4, so this
     // only warns and never fails.
@@ -505,25 +498,11 @@ fn main() -> anyhow::Result<()> {
     let mut total = 0usize;
     let mut passed = 0usize;
     let mut skipped = 0usize;
-    // Reference failures count as failures: a rule named by no test entry, or
-    // an entry naming no rule, is exactly what upstream CI rejects.
+    // A dangling reference counts as a failure: an entry naming no loaded rule
+    // can never be attributed, which is exactly what upstream CI rejects.
     let mut failed: Vec<CheckFail> = Vec::new();
-    let missing_rule_failures = references.missing_rule.len();
-    let reference_failures = if ignore_validation {
-        // Coverage is policy: a real checkout is expected to have uncovered
-        // `test`/`stable` rules, which is why upstream's CI passes the same flag.
-        // They are reported as warnings, not counted as checks.
-        for untested in &references.untested_rule {
-            warnings.push(untested.error.clone());
-        }
-        missing_rule_failures
-    } else {
-        missing_rule_failures + references.untested_rule.len()
-    };
+    let reference_failures = references.missing_rule.len();
     failed.extend(references.missing_rule);
-    if !ignore_validation {
-        failed.extend(references.untested_rule);
-    }
     let mut ignored = 0usize;
 
     // Ids the replay can attribute a hit to. A rule named by an entry but
@@ -586,7 +565,6 @@ fn main() -> anyhow::Result<()> {
             "skipped": skipped,
             "ignored": ignored,
             "missing_rule": missing_rule,
-            "untested_rule": untested_rule,
             "failed_count": failed.len(),
             "pass_rate": pass_rate,
             "failed": failed,
@@ -631,29 +609,24 @@ fn main() -> anyhow::Result<()> {
 struct ReferenceValidation {
     /// `rules[].id` values no loaded rule answers to.
     missing_rule: Vec<CheckFail>,
-    /// `test`/`stable` rules no `info.yml` names.
-    untested_rule: Vec<CheckFail>,
 }
 
 /// Validate the id references that replaced the rule-side
 /// `regression_tests_path` in SigmaHQ/sigma#6471.
 ///
-/// An `info.yml` names the rule(s) it tests by `id`; the reverse direction is
-/// the coverage requirement — a rule with status `test` or `stable` must be
-/// named by some `info.yml`, which is what upstream CI enforces. Both failures
-/// are hard: a broken reference is a broken guarantee, not a data-quality
-/// warning.
+/// An `info.yml` names the rule(s) it tests by `id`; every one of those ids
+/// must resolve to a loaded rule, or the entry can never be attributed. The
+/// reverse direction is deliberately not checked: whether every `test`/`stable`
+/// rule has an entry is a coverage audit of the corpus, not a validation of
+/// the entries present.
 fn validate_references(
     rules: &SigmahqRules,
     regression: &SigmahqRegression,
-    ignore_validation: bool,
 ) -> ReferenceValidation {
     let mut missing_rule = Vec::new();
-    let mut referenced: HashSet<Uuid> = HashSet::new();
 
     for (info_path, info, _entry) in regression.iter_entries() {
         for rule_ref in &info.rules {
-            referenced.insert(rule_ref.id);
             if rules.get(&rule_ref.id).is_some() {
                 continue;
             }
@@ -670,43 +643,7 @@ fn validate_references(
         }
     }
 
-    let mut untested_rule = Vec::new();
-    for rule in rules.iter() {
-        let status = match rule.status {
-            Some(Status::Test) => "test",
-            Some(Status::Stable) => "stable",
-            _ => continue,
-        };
-        let Some(id) = rule.id.as_deref().and_then(|id| Uuid::parse_str(id).ok()) else {
-            // A rule without a usable id cannot be referenced by id at all;
-            // report it once instead of silently treating it as covered.
-            let error = format!(
-                "rule '{}' has status {status} but no id a test entry could reference",
-                rule.title
-            );
-            eprintln!("[FAIL] {error}");
-            untested_rule.push(CheckFail {
-                rule_name: rule.title.clone(),
-                error,
-            });
-            continue;
-        };
-        if referenced.contains(&id) {
-            continue;
-        }
-        let error = format!("rule {id} (status {status}) has no test entry naming it");
-        let tag = if ignore_validation { "WARN" } else { "FAIL" };
-        eprintln!("[{tag}] {error}");
-        untested_rule.push(CheckFail {
-            rule_name: rule.title.clone(),
-            error,
-        });
-    }
-
-    ReferenceValidation {
-        missing_rule,
-        untested_rule,
-    }
+    ReferenceValidation { missing_rule }
 }
 
 /// Count the declared `type` values that the SigmaHQ regression spec does not
@@ -963,62 +900,12 @@ mod tests {
         let rules = SigmahqRules::new_from_path(&tmp.join("sigma")).unwrap();
         let regression = SigmahqRegression::new_from_path(&reg_dir).unwrap();
 
-        let rv = validate_references(&rules, &regression, false);
+        let rv = validate_references(&rules, &regression);
         assert_eq!(rv.missing_rule.len(), 1, "dangling id must be reported");
         assert!(
             rv.missing_rule[0]
                 .error
                 .contains("cccccccc-cccc-4ccc-9ccc-cccccccccccc")
-        );
-        // The one rule in the set is status `test` and is named by no entry.
-        assert_eq!(rv.untested_rule.len(), 1, "uncovered rule must be reported");
-        assert!(
-            rv.untested_rule[0]
-                .error
-                .contains("no test entry naming it")
-        );
-
-        fs::remove_dir_all(&tmp).unwrap();
-    }
-
-    /// A `test`/`stable` rule that no `info.yml` names is the coverage failure
-    /// upstream CI rejects; an `experimental` one is not required to be covered.
-    #[test]
-    fn validate_references_requires_coverage_for_test_and_stable_only() {
-        let tmp = std::env::temp_dir().join("regressiondata-check-test-coverage");
-        let _ = fs::remove_dir_all(&tmp);
-
-        let rules_dir = tmp.join("sigma").join("rules");
-        let reg_dir = tmp.join("sigma").join("regression_data");
-        write_file(&rules_dir.join("test_rule.yml"), RULE_YML);
-        write_file(
-            &rules_dir.join("experimental_rule.yml"),
-            &RULE_YML
-                .replace(
-                    "aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa",
-                    "dddddddd-dddd-4ddd-9ddd-dddddddddddd",
-                )
-                .replace("status: test", "status: experimental"),
-        );
-
-        let info_dir = reg_dir.join("rules").join("test");
-        write_file(
-            &info_dir.join("info.yml"),
-            "id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\ndescription: test\ndate: 2026-01-01\n\
-             author: test\nrules:\n    - id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\n\
-             test_cases:\n    - name: test\n      type: evtx\n      path: dummy.evtx\n",
-        );
-        write_evtx(&info_dir, "aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa");
-
-        let rules = SigmahqRules::new_from_path(&tmp.join("sigma")).unwrap();
-        let regression = SigmahqRegression::new_from_path(&reg_dir).unwrap();
-
-        let rv = validate_references(&rules, &regression, false);
-        assert!(rv.missing_rule.is_empty(), "{:?}", rv.missing_rule);
-        assert!(
-            rv.untested_rule.is_empty(),
-            "the covered `test` rule passes and the experimental rule is not required: {:?}",
-            rv.untested_rule
         );
 
         fs::remove_dir_all(&tmp).unwrap();

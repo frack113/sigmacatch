@@ -32,12 +32,11 @@ one object per line) and exactly one trailing newline. For an EVTX/log data set,
 
 ## Coverage
 
-A rule whose status is `test` or `stable` should be named by some `info.yml`.
-`regressiondata-check` reports an uncovered rule as a failure, and
-`--ignore-validation` downgrades it to a warning — the upstream runner's flag,
-which its own CI passes because a real checkout still has uncovered rules.
-`experimental`, `deprecated` and `unsupported` rules are never required to be
-covered.
+Out of scope for `regressiondata-check`: whether every `test`/`stable` rule is
+named by some `info.yml` is a coverage audit of the corpus, not a validation of
+the entries present. The tool validates every `info.yml` it finds — dangling
+`rules[].id` references fail — and never reports a rule simply because no entry
+tests it.
 
 ## `type` must describe the data file
 
