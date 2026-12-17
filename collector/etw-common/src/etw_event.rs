@@ -334,12 +334,12 @@ fn format_value(bytes: &[u8], in_type: u16, out_type: u16) -> PropertyValue {
         t if t == TDH_INTYPE_FILETIME.0 as u16 => {
             let ticks = i64::from_le_bytes(octet(bytes));
             match filetime_to_utc(ticks) {
-                Some(dt) => PropertyValue::FileTime(dt.to_rfc3339()),
+                Some(dt) => PropertyValue::FileTime(rfc3339_auto(&dt)),
                 None => PropertyValue::Int(ticks),
             }
         }
         t if t == TDH_INTYPE_SYSTEMTIME.0 as u16 => match systemtime(bytes) {
-            Some(dt) => PropertyValue::FileTime(dt.to_rfc3339()),
+            Some(dt) => PropertyValue::FileTime(rfc3339_auto(&dt)),
             None => PropertyValue::Bin(hex(bytes)),
         },
         t if t == TDH_INTYPE_BINARY.0 as u16 => {
@@ -490,6 +490,34 @@ pub fn filetime_to_utc(ticks: i64) -> Option<OffsetDateTime> {
     OffsetDateTime::from_unix_timestamp_nanos(i128::from(nanos)).ok()
 }
 
+/// RFC 3339 with the automatic subsecond precision chrono's `to_rfc3339()`
+/// produced (`AutoSi`): no fractional part at whole seconds, milliseconds
+/// when the nanoseconds are a whole number of milliseconds, microseconds when
+/// a whole number of microseconds, nine digits otherwise — and a `+00:00`
+/// offset, never `Z`. Built by hand so the rendered event fields keep their
+/// exact pre-migration shape.
+fn rfc3339_auto(at: &OffsetDateTime) -> String {
+    let fraction = at.nanosecond();
+    let suffix = if fraction == 0 {
+        String::new()
+    } else if fraction.is_multiple_of(1_000_000) {
+        format!(".{:03}", fraction / 1_000_000)
+    } else if fraction.is_multiple_of(1_000) {
+        format!(".{:06}", fraction / 1_000)
+    } else {
+        format!(".{fraction:09}")
+    };
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}{suffix}+00:00",
+        at.year(),
+        at.month() as u8,
+        at.day(),
+        at.hour(),
+        at.minute(),
+        at.second()
+    )
+}
+
 fn hex(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
@@ -536,7 +564,7 @@ mod tests {
         // 2026-11-14T09:02:12.6007676Z
         let ticks = 134_391_205_326_007_676;
         let dt = filetime_to_utc(ticks).expect("valid");
-        assert_eq!(dt.to_rfc3339(), "2026-11-14T09:02:12.600767600+00:00");
+        assert_eq!(rfc3339_auto(&dt), "2026-11-14T09:02:12.600767600+00:00");
     }
 
     #[test]
