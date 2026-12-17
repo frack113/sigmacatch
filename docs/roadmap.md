@@ -37,16 +37,6 @@ not a commitment, just the current intent.
   CI-only and document the local build as the supported path, or pursue the
   certificate.
 
-## Git transport
-
-- Enforce the configured git timeouts. `git.clone_timeout_secs` and
-  `git.fetch_timeout_secs` are accepted and range-checked but never applied:
-  the clone path sets no deadline and fetch/push run with
-  `CancelToken::never()`, so a hung remote blocks the run indefinitely
-  ([Configuration](user/config.md) documents the gap). Wire both values into
-  the grit-lib cancel tokens and decide whether push gets a deadline of its
-  own (no config key today).
-
 ## Regression data
 
 - Upstream the `log` and `raw` test types into the SigmaHQ regression

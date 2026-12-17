@@ -1239,9 +1239,9 @@ fn rfc3339_auto(at: &OffsetDateTime) -> String {
     let fraction = at.nanosecond();
     let suffix = if fraction == 0 {
         String::new()
-    } else if fraction % 1_000_000 == 0 {
+    } else if fraction.is_multiple_of(1_000_000) {
         format!(".{:03}", fraction / 1_000_000)
-    } else if fraction % 1_000 == 0 {
+    } else if fraction.is_multiple_of(1_000) {
         format!(".{:06}", fraction / 1_000)
     } else {
         format!(".{fraction:09}")

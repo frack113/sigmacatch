@@ -9,6 +9,7 @@
 pub(crate) mod checkout;
 pub(crate) mod clone;
 pub(crate) mod commit;
+pub(crate) mod deadline;
 pub(crate) mod fetch;
 pub(crate) mod index;
 pub(crate) mod init;

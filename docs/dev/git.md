@@ -41,13 +41,20 @@ pure-Rust ed25519 (`ssh-key`); the `gpgsig` header reproduces
 - **Sparse checkout** (`git.sparse_checkout: true`): cone mode materializes
   only `rules/`, `rules-emerging-threats/`, `regression_data/` — the rest of
   the Sigma repo (docs/tools/tests, ~500 MB+) is never written to disk.
+- **Deadlines via cooperative cancellation**: `git.clone_timeout_secs` bounds
+  the clone fetch phase and `git.fetch_timeout_secs` bounds fetch, pull,
+  unshallow and push (push reuses the fetch budget — same network path). A
+  watchdog thread cancels the grit-lib `CancelToken` when the deadline elapses;
+  grit aborts at its next cooperative poll boundary and the cancellation
+  surfaces as a transient "timeout" error, so the retry loops re-attempt.
+  Limits: a remote stalled *inside* a single blocking read is not interrupted
+  until that read returns, and `Remote::list_refs` (ref discovery) takes no
+  cancel token in grit-lib 0.5.x, so discovery is not deadline-bounded.
 - **Retries with exponential backoff**: clone, fetch and pull retry on
-  transient failures, capped at 60 s and bounded only by `git.max_retries`;
-  `clone_timeout_secs` / `fetch_timeout_secs` are accepted and range-checked but
-  never applied (the transport runs with `CancelToken::never()`). The paths
-  differ by one doubling: a pull doubles *before* sleeping (10 s, 20 s, 40 s,
-  logged as 5 s, 10 s, 20 s), while clone and fetch sleep first (5 s, 10 s,
-  20 s, logged as slept).
+  transient failures, capped at 60 s and bounded by `git.max_retries`. The
+  paths differ by one doubling: a pull doubles *before* sleeping (10 s, 20 s,
+  40 s, logged as 5 s, 10 s, 20 s), while clone and fetch sleep first (5 s,
+  10 s, 20 s, logged as slept).
 - **Pack after local commits**: loose objects written by local commits are
   consolidated into a V2 pack (zlib, no delta, rayon). Remote fetches need
   none — grit-lib installs the received packs directly.
