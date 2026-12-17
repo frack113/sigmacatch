@@ -477,7 +477,7 @@ fn systemtime(bytes: &[u8]) -> Option<OffsetDateTime> {
         u8::try_from(hour).ok()?,
         u8::try_from(minute).ok()?,
         u8::try_from(second).ok()?,
-        u16::try_from(millis).ok()?,
+        millis,
     )
     .ok()?;
     Some(time::PrimitiveDateTime::new(date, time_of_day).assume_utc())
