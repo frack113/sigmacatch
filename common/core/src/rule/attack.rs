@@ -5,35 +5,62 @@
 
 use rsigma_parser::SigmaRule;
 
+/// True when `rest` (the part after `attack.`) is a technique ID: `t`
+/// followed by a digit (`t1055`, `t1055.001`).
+fn is_technique_id(rest: &str) -> bool {
+    rest.strip_prefix('t')
+        .and_then(|r| r.as_bytes().first().copied())
+        .is_some_and(|b| b.is_ascii_digit())
+}
+
+/// True when `rest` (the part after `attack.`) is a non-technique ATT&CK
+/// identifier: `g*` (group), `s*` (software), `ds*` (data source), `m*`
+/// (mitigation), `a*` (asset), or a bare numeric legacy ID. Each namespace is
+/// a prefix followed by a digit, so tactics such as `stealth` stay groups.
+fn is_non_technique_id(rest: &str) -> bool {
+    let bytes = rest.as_bytes();
+    match bytes.first() {
+        Some(b'g' | b's' | b'm' | b'a') => bytes.get(1).is_some_and(u8::is_ascii_digit),
+        Some(b'd') => rest
+            .strip_prefix("ds")
+            .and_then(|r| r.as_bytes().first().copied())
+            .is_some_and(|b| b.is_ascii_digit()),
+        Some(b'0'..=b'9') => true,
+        _ => false,
+    }
+}
+
 /// Extension trait providing ATT&CK technique extraction for Sigma rules.
 pub trait SigmaRuleExt {
     /// Extract MITRE ATT&CK technique IDs from a rule's tags.
     ///
-    /// Returns sub-technique tags (e.g. "t1071.004") first, then tactical
-    /// group tags (e.g. "command-and-control"), with the "attack." prefix
-    /// stripped.
+    /// Returns technique tags (e.g. "t1071.004") first, then tactical group
+    /// tags (e.g. "command-and-control"), with the "attack." prefix stripped.
+    /// Non-technique ATT&CK identifiers (`g*`, `s*`, `ds*`, `m*`, `a*`) and
+    /// other tag namespaces (`d3fend`, `tlp`, …) are skipped.
     fn attack_techniques(&self) -> Vec<String>;
 }
 
 impl SigmaRuleExt for SigmaRule {
     fn attack_techniques(&self) -> Vec<String> {
-        let mut sub_techs: Vec<String> = Vec::new();
+        let mut techniques: Vec<String> = Vec::new();
         let mut groups: Vec<String> = Vec::new();
         for tag in &self.tags {
-            if let Some(rest) = tag.strip_prefix("attack.") {
-                if rest.starts_with('t') {
-                    sub_techs.push(rest.to_string());
-                } else if !rest.starts_with('g')
-                    && !rest.starts_with('s')
-                    && !rest.starts_with(|c: char| c.is_ascii_digit())
-                {
-                    // tactical group tag (e.g. "command-and-control"), skip g/s IDs
-                    groups.push(rest.to_string());
-                }
+            let Some(rest) = tag.strip_prefix("attack.") else {
+                continue;
+            };
+            if rest.is_empty() {
+                continue;
+            }
+            if is_technique_id(rest) {
+                techniques.push(rest.to_string());
+            } else if !is_non_technique_id(rest) {
+                // tactical group tag (e.g. "command-and-control")
+                groups.push(rest.to_string());
             }
         }
-        sub_techs.extend(groups);
-        sub_techs
+        techniques.extend(groups);
+        techniques
     }
 }
 
@@ -106,5 +133,32 @@ detection:
         let rule = rule_with_tags(&["attack.t1055", "attack.t1055.001", "attack.discovery"]);
         let techs = rule.attack_techniques();
         assert_eq!(techs, vec!["t1055", "t1055.001", "discovery"]);
+    }
+
+    #[test]
+    fn test_attack_techniques_skips_v210_identifier_namespaces() {
+        let rule = rule_with_tags(&[
+            "attack.credential-access",
+            "attack.t1003.003",
+            "attack.ds0005",
+            "attack.m1047",
+            "attack.a0001",
+            "attack.g0046",
+            "attack.s0444",
+        ]);
+        let techs = rule.attack_techniques();
+        assert_eq!(techs, vec!["t1003.003", "credential-access"]);
+    }
+
+    #[test]
+    fn test_attack_techniques_keeps_stealth_and_ignores_other_namespaces() {
+        let rule = rule_with_tags(&[
+            "d3fend.d3f-abc",
+            "attack.stealth",
+            "attack.t1055",
+            "tlp.clear",
+        ]);
+        let techs = rule.attack_techniques();
+        assert_eq!(techs, vec!["t1055", "stealth"]);
     }
 }

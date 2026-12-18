@@ -16,7 +16,7 @@ doctest = false
 anyhow = "1.0.105"
 async-trait = "0.1.92"
 regex = "1.13.2"
-serde_json = "1.0.154"
+serde_json = "1.0.157"
 sigmacatch-core = { path = "../../common/core" }
 sigmacatch-input-tail = { path = "../tail" }
 tokio = { version = "1.54.2", features = ["rt", "sync"] }

@@ -13,7 +13,7 @@ license.workspace = true
 doctest = false
 
 [dependencies]
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 serde_yaml = { package = "yaml_serde", version = "0.10.7" }
 thiserror.workspace = true
 time = "0.3.55"

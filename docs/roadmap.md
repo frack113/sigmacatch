@@ -70,7 +70,7 @@ not a commitment, just the current intent.
 
 ## Sigma specification
 
-Rule parsing and evaluation delegate to `rsigma` 0.30.0, which covers the full
+Rule parsing and evaluation delegate to `rsigma` 0.31.0, which covers the full
 v2.1.0 detection surface: every modifier (`neq`, `fieldref`, `base64offset`,
 the time modifiers, the `utf16`/`utf16le`/`wide`/`utf16be` family), keyword
 search, quantifiers (`1 of selection*`), and the special field values (`''`,
@@ -96,7 +96,7 @@ be spec-complete.
   counter and no warning — the same silent coverage loss `rules_parse_failed`
   exists to prevent. The SigmaHQ corpus ships none today, so nothing is lost
   yet; the first step is to count and warn like the other drop categories.
-- Integrate the correlation engine. `rsigma-eval` 0.30.0 ships a
+- Integrate the correlation engine. `rsigma-eval` 0.31.0 ships a
   `CorrelationEngine` (event_count, value_count, temporal, temporal_ordered,
   absence and deadman correlations, the metric operators, timespan windows,
   bloom prefilter, late/delayed event tolerance). Wiring it into
@@ -115,12 +115,6 @@ be spec-complete.
   vocabulary. No corpus rule uses it yet and sigmacatch has no network
   telemetry collector; when rules land, decide whether they are out of scope
   (and say so in the resolver warnings) or need a new input.
-- Fix v2.1.0 tag handling. The tags appendix added the `d3fend` namespace and
-  `attack.ds*`/`attack.m*`/`attack.a*` (data sources, mitigations, assets).
-  `attack_techniques()` classifies `ds*` as a tactical group and the ART link
-  builder mangles the result; one corpus rule already carries `attack.ds0005`.
-  The remaining namespaces (`car`, `cve`, `stp`, `tlp`, `detection`) are
-  metadata-only for sigmacatch.
 - Watch the v2.2.0 branch (unreleased). Adoption candidates when it lands:
   `output_fields` replacing `fields`
   ([#225](https://github.com/SigmaHQ/sigma-specification/pull/225) — sigmacatch
@@ -132,7 +126,7 @@ be spec-complete.
   macOS Unified Log logsource
   ([#230](https://github.com/SigmaHQ/sigma-specification/pull/230)), to align
   with the macOS collector's field vocabulary; scalar values in lists/maps and
-  the `re`/`fieldref`/`neq` clarifications (rsigma 0.30.0 already matches).
+  the `re`/`fieldref`/`neq` clarifications (rsigma 0.31.0 already matches).
   YAML anchors/aliases
   ([#224](https://github.com/SigmaHQ/sigma-specification/pull/224)) work
   through serde_yaml with no change; the taxonomy split

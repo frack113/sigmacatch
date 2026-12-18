@@ -54,8 +54,10 @@ needs captured data.
 
 1. `Config::load("config.yaml")` (filter section)
 2. Loads Sigma rules from `git.sigma_repo_path` + filter config
-3. Per rule: id, title, status, level, techniques (`attack.*` tags), path, and an ART link
-   built from **every** extracted tag joined with `/` — not just the first sub-technique
+3. Per rule: id, title, status, level, techniques (`attack.t*` technique IDs and bare
+   `attack.<tactic>` tags; non-technique ATT&CK identifiers `attack.g*`/`s*`/`ds*`/`m*`/`a*`
+   and other tag namespaces are ignored), path, and an ART link built from **every** extracted
+   tag joined with `/` — not just the first sub-technique
 
 ```bash
 sigmacatch list-rules

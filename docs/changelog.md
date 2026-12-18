@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.9.1] - 2026-12-18
 
 ### Added
 
@@ -22,7 +22,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Dependencies: sigmacatch drops its direct `chrono` dependency — every use was mechanical (unix timestamps, RFC 3339 formatting, FILETIME/SYSTEMTIME decoding, local dates) and moves to `time` (already in the graph via grit-lib) or `std::time`. The rendered strings are byte-identical (fixed-precision RFC 3339 with nine or six fractional digits, `YYYY-MM-DD HH:MM:SS.mmm` Sysmon `UtcTime`, `YYYY-MM-DD` regression dates); the ETW and eBPF renderers are pinned by unit tests that run in CI. `chrono` stays in the lockfile because rsigma-eval (0.30 and 0.31) requires it non-optional, so the `RUSTSEC-2026-0543` ignore in `deny.toml` stays until upstream rsigma drops it — the comment now says exactly that. Patch bumps: `tokio` 1.54.1 → 1.54.2, `roxmltree` 0.21.2 → 0.21.3, `tracing-appender` 0.2.5 → 0.2.6, `walkdir` 3.1.0 → 3.1.1.
+- Dependencies: sigmacatch drops its direct `chrono` dependency — every use was mechanical (unix timestamps, RFC 3339 formatting, FILETIME/SYSTEMTIME decoding, local dates) and moves to `time` (already in the graph via grit-lib) or `std::time`. The rendered strings are byte-identical (fixed-precision RFC 3339 with nine or six fractional digits, `YYYY-MM-DD HH:MM:SS.mmm` Sysmon `UtcTime`, `YYYY-MM-DD` regression dates); the ETW and eBPF renderers are pinned by unit tests that run in CI. `chrono` stays in the lockfile because rsigma-eval (0.30 and 0.31) requires it non-optional, so the `RUSTSEC-2026-0543` ignore in `deny.toml` stays until upstream rsigma drops it — the comment now says exactly that. Patch bumps: `tokio` 1.54.1 → 1.54.2, `roxmltree` 0.21.2 → 0.21.3, `tracing-appender` 0.2.5 → 0.2.6, `walkdir` 3.1.0 → 3.1.1. A follow-up lockfile refresh bumps `autocfg` 1.5.1 → 1.5.2, `indexmap` 2.14.2 → 2.15.0, `indoc` 2.0.8 → 2.0.9, `keccak` 0.2.3 → 0.2.4, `mio` 1.2.5 → 1.2.6, `module-lattice` 0.2.6 → 0.2.7, `similar` 3.2.1 → 3.3.0, `ssh-derive`/`ssh-encoding` 0.4.1 → 0.4.2, `tracing` 0.1.44 → 0.1.45, `tracing-attributes` 0.1.31 → 0.1.32, `tracing-core` 0.1.36 → 0.1.37, `tracing-subscriber` 0.3.23 → 0.3.24, `tree-sitter` 0.27.2 → 0.27.3, `tzdb` 0.7.3 → 0.7.4, `tzdb_data` 0.2.6 → 0.2.7 and `zlib-rs` 0.6.9 → 0.6.10; `sensor/windows/Cargo.lock` bumps `rustc-hash` 2.1.4 → 2.1.5 and the `tracing` family. `cargo upgrade` aligns the manifests with the lock: `serde` 1.0.229 → 1.0.230, `serde_json` 1.0.154 → 1.0.157, `sha2` 0.11.2 → 0.11.3, `tracing` 0.1.44 → 0.1.45 and `tracing-subscriber` 0.3.23 → 0.3.24. `cargo upgrade --incompatible` also bumps `rsigma-eval`/`rsigma-parser`/`rsigma-ir` 0.30 → 0.31 (API- and MSRV-compatible for sigmacatch: MSRV stays 1.97.1), `evtx` 0.16.1 → 0.17.0 and `linux-audit-parser` 0.2.8 → 0.3.0; `aya` stays at 0.16.0. The workspace version is 0.9.1.
+
+### Fixed
+
+- ATT&CK tag handling follows the v2.1.0 tags appendix: `attack_techniques()` takes `attack.t*` IDs and bare `attack.<tactic>` tags, and skips the non-technique identifier namespaces `attack.ds*` (data sources), `attack.m*` (mitigations), `attack.a*` (assets), `attack.g*` (groups) and `attack.s*` (software) as well as other namespaces such as `d3fend`. Tactics like `stealth` are no longer dropped by the `s*` prefix check; `attack.ds0005` (one corpus rule) no longer lands in the ART link. `list-rules` uppercases only the leading `t` of technique IDs, leaving tactic tags such as `credential-access` intact.
 
 ## [0.9.0] - 2026-12-17
 
