@@ -6,8 +6,11 @@
 
 [advisories]
 yanked = "warn"
-# chrono v0.4.45 is unmaintained (RUSTSEC-2026-0543): we depend on it directly and
-# rsigma-eval v0.30.0 pulls it too. Replacing it with jiff/time is a separate task.
+# chrono v0.4.46 is unmaintained (RUSTSEC-2026-0543). sigmacatch no longer
+# depends on it directly — the last direct user was replaced with `time` — but
+# rsigma-eval (0.30 and 0.31) requires chrono ^0.4 non-optional, so it stays in
+# the graph until upstream rsigma drops it. The ignore can only be removed when
+# a rsigma release no longer depends on chrono.
 ignore = ["RUSTSEC-2026-0543"]
 
 [licenses]
@@ -52,9 +55,10 @@ skip = [
     # the `--all-features` `ebpf` build pulls aya 0.16, which needs 0.40.
     { name = "object", version = "0.39.1" },
     { name = "syn", version = "2.0.119" },
-    # The old windows bindings arrive via iana-time-zone-haiku (chrono); our
-    # direct dependency is 0.101.0. Remove these skips when chrono drops the
-    # legacy chain.
+    # The old windows bindings arrive via iana-time-zone-haiku, pulled in by
+    # chrono — which stays in the graph through rsigma-eval even though
+    # sigmacatch no longer depends on it directly. Our direct dependency is
+    # 0.101.0. Remove these skips when rsigma drops chrono.
     { name = "windows-core", version = "0.62.2" },
     { name = "windows-implement", version = "0.60.2" },
     { name = "windows-interface", version = "0.59.3" },

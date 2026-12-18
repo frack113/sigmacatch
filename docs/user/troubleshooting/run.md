@@ -56,6 +56,24 @@ no delete, no re-clone.
 **Fix:** resolve the network/credential cause and re-run. If the machine has no
 network at all, set `git.offline: true` — the message itself does not suggest it.
 
+## A git operation is cancelled with "timeout"
+
+**Symptom:** clone, fetch, pull, unshallow or push aborts with a transport
+error naming `timeout`, and the run retries it (up to `git.max_retries`).
+
+**Cause:** the configured deadline elapsed — `git.clone_timeout_secs` bounds
+the clone fetch phase, `git.fetch_timeout_secs` bounds fetch, pull, unshallow
+and push. The cancellation is classified as transient, so it is retried like
+any other network failure; the run only fails if every attempt times out.
+Deadlines are cooperative: a remote stalled *inside* a single blocking read is
+not interrupted until that read returns, and ref discovery (`list_refs`) has
+no deadline in grit-lib 0.5.x.
+
+**Fix:** if the network is genuinely slow, raise the timeout (`clone_timeout_secs`
+≤ 3600, `fetch_timeout_secs` ≤ 1800). If the remote is unreachable, fix the
+network or set `git.offline: true`. See
+[config.md](../config.md#git) and the [SigmaHQ workflow](../../dev/git.md).
+
 ## A rule is never captured
 
 **Cause:** it is in the **skip set** — its `info.yml` plus valid data already

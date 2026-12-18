@@ -85,7 +85,7 @@ pub struct GitConfig {
     /// Overall clone timeout in seconds.
     #[serde(default = "default_clone_timeout")]
     pub clone_timeout_secs: u64,
-    /// Fetch/pull timeout in seconds.
+    /// Fetch/pull/push timeout in seconds (push reuses this budget).
     #[serde(default = "default_fetch_timeout")]
     pub fetch_timeout_secs: u64,
     /// Maximum retry attempts for transient network failures.

@@ -33,10 +33,10 @@ use crate::ebpf_common::{
     TRUNCATE_FTRUNCATE, TRUNCATE_TRUNCATE, WRITE_PWRITE64, WRITE_PWRITEV, WRITE_PWRITEV2,
     WRITE_WRITE, WRITE_WRITEV,
 };
-use chrono::Utc;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use sigmacatch_core::types::Event;
+use time::OffsetDateTime;
 
 /// Bounded memoization of image hashes keyed by resolved path, invalidated
 /// by mtime change.
@@ -164,7 +164,7 @@ impl EventBuilder {
 
     /// Build a process_creation (EID 1) event for a kernel exec record.
     pub fn exec_event(&mut self, ev: &ExecEvent) -> Event {
-        let now = Utc::now();
+        let now = OffsetDateTime::now_utc();
         let guid = new_guid();
         let image = if ev.image_str().is_empty() {
             // execveat(..., "", ..., AT_EMPTY_PATH) has no pathname. Prefer the
@@ -289,7 +289,7 @@ impl EventBuilder {
             return None;
         }
         let info = self.parents.remove(&ev.pid)?;
-        let now = Utc::now();
+        let now = OffsetDateTime::now_utc();
         let mut data = Map::new();
         insert_str(&mut data, "UtcTime", &utc_time(&now));
         insert_str(&mut data, "ProcessGuid", &info.guid);
@@ -313,7 +313,7 @@ impl EventBuilder {
 
     /// Build a network_connection (EID 3) event.
     pub fn net_event(&mut self, ev: &NetEvent) -> Event {
-        let now = Utc::now();
+        let now = OffsetDateTime::now_utc();
         let (guid, image) = match self.parents.get(&ev.pid) {
             Some(info) => (info.guid.clone(), info.image.clone()),
             None => (NULL_GUID.to_string(), "-".to_string()),
@@ -412,7 +412,7 @@ impl EventBuilder {
     /// Build a network_listen event (EID 500, Sysmon extension) with
     /// `Initiated=false`.
     pub fn listen_event(&mut self, ev: &ListenEvent) -> Event {
-        let now = Utc::now();
+        let now = OffsetDateTime::now_utc();
         let (guid, image) = match self.parents.get(&ev.pid) {
             Some(info) => (info.guid.clone(), info.image.clone()),
             None => (NULL_GUID.to_string(), "-".to_string()),
@@ -450,7 +450,7 @@ impl EventBuilder {
 
     /// Build a file_create (EID 11, category file_event) event.
     pub fn file_create_event(&mut self, ev: &FileCreateEvent) -> Event {
-        let now = Utc::now();
+        let now = OffsetDateTime::now_utc();
         let guid = self
             .parents
             .get(&ev.pid)
@@ -476,7 +476,7 @@ impl EventBuilder {
 
     /// Build a file_delete (EID 23) event.
     pub fn file_delete_event(&mut self, ev: &FileDeleteEvent) -> Event {
-        let now = Utc::now();
+        let now = OffsetDateTime::now_utc();
         let (guid, image) = match self.parents.get(&ev.pid) {
             Some(info) => (info.guid.clone(), info.image.clone()),
             None => (NULL_GUID.to_string(), "-".to_string()),
@@ -498,7 +498,7 @@ impl EventBuilder {
 
     /// Build a file_rename (EID 503, extension) event.
     pub fn file_rename_event(&mut self, ev: &FileRenameEvent) -> Event {
-        let now = Utc::now();
+        let now = OffsetDateTime::now_utc();
         let (guid, image) = match self.parents.get(&ev.pid) {
             Some(info) => (info.guid.clone(), info.image.clone()),
             None => (NULL_GUID.to_string(), "-".to_string()),
@@ -530,7 +530,7 @@ impl EventBuilder {
 
     /// Build a file_chmod (EID 504, extension) event.
     pub fn file_chmod_event(&mut self, ev: &FileChmodEvent) -> Event {
-        let now = Utc::now();
+        let now = OffsetDateTime::now_utc();
         let (guid, image) = match self.parents.get(&ev.pid) {
             Some(info) => (info.guid.clone(), info.image.clone()),
             None => (NULL_GUID.to_string(), "-".to_string()),
@@ -553,7 +553,7 @@ impl EventBuilder {
 
     /// Build a file_chown (EID 505, extension) event.
     pub fn file_chown_event(&mut self, ev: &FileChownEvent) -> Event {
-        let now = Utc::now();
+        let now = OffsetDateTime::now_utc();
         let (guid, image) = match self.parents.get(&ev.pid) {
             Some(info) => (info.guid.clone(), info.image.clone()),
             None => (NULL_GUID.to_string(), "-".to_string()),
@@ -577,7 +577,7 @@ impl EventBuilder {
 
     /// Build a file_truncate (EID 506, extension) event.
     pub fn file_truncate_event(&mut self, ev: &FileTruncateEvent) -> Event {
-        let now = Utc::now();
+        let now = OffsetDateTime::now_utc();
         let (guid, image) = match self.parents.get(&ev.pid) {
             Some(info) => (info.guid.clone(), info.image.clone()),
             None => (NULL_GUID.to_string(), "-".to_string()),
@@ -610,7 +610,7 @@ impl EventBuilder {
             return None;
         }
         let target = path.to_string_lossy().into_owned();
-        let now = Utc::now();
+        let now = OffsetDateTime::now_utc();
         let (guid, image) = match self.parents.get(&ev.pid) {
             Some(info) => (info.guid.clone(), info.image.clone()),
             None => (NULL_GUID.to_string(), "-".to_string()),
@@ -630,7 +630,7 @@ impl EventBuilder {
 
     /// Build a module_unload (EID 507, extension) event.
     pub fn module_unload_event(&mut self, ev: &ModuleUnloadEvent) -> Event {
-        let now = Utc::now();
+        let now = OffsetDateTime::now_utc();
         let (guid, image) = match self.parents.get(&ev.pid) {
             Some(info) => (info.guid.clone(), info.image.clone()),
             None => (NULL_GUID.to_string(), "-".to_string()),
@@ -650,7 +650,7 @@ impl EventBuilder {
 
     /// Build a process_access (EID 10) event.
     pub fn process_access_event(&mut self, ev: &ProcessAccessEvent) -> Event {
-        let now = Utc::now();
+        let now = OffsetDateTime::now_utc();
         let (src_guid, src_image) = self.resolve_process_info(ev.source_pid);
         let (tgt_guid, tgt_image) = self.resolve_process_info(ev.target_pid);
         let source_user = self.user_name(ev.source_uid);
@@ -683,7 +683,7 @@ impl EventBuilder {
 
     /// Build a raw_access_thread (EID 9) event.
     pub fn raw_access_event(&mut self, ev: &RawAccessEvent) -> Event {
-        let now = Utc::now();
+        let now = OffsetDateTime::now_utc();
         let (guid, image) = self.resolve_process_info(ev.pid);
         let device = resolve_target_path(ev.pid, ev.dirfd, ev.path_str());
         let mut data = Map::new();
@@ -697,7 +697,7 @@ impl EventBuilder {
 
     /// Build a pipe_created (EID 17) event.
     pub fn pipe_create_event(&mut self, ev: &PipeCreateEvent) -> Event {
-        let now = Utc::now();
+        let now = OffsetDateTime::now_utc();
         let (guid, image) = self.resolve_process_info(ev.pid);
         let user = self.user_name(ev.uid);
         let raw = ev.pipe_name_str();
@@ -718,7 +718,7 @@ impl EventBuilder {
 
     /// Build a driver_load (EID 6) event.
     pub fn driver_load_event(&mut self, ev: &DriverLoadEvent) -> Event {
-        let now = Utc::now();
+        let now = OffsetDateTime::now_utc();
         let (guid, image) = self.resolve_process_info(ev.pid);
         let user = self.user_name(ev.uid);
         let image_loaded = if ev.fd >= 0 {
@@ -745,7 +745,7 @@ impl EventBuilder {
 
     /// Build a process_tampering (EID 25) event.
     pub fn process_tampering_event(&mut self, ev: &ProcessTamperingEvent) -> Event {
-        let now = Utc::now();
+        let now = OffsetDateTime::now_utc();
         let (guid, image) = self.resolve_process_info(ev.source_pid);
         let user = self.user_name(ev.uid);
         let mut data = Map::new();
@@ -760,7 +760,7 @@ impl EventBuilder {
 
     /// Build a credential_change (EID 501, extension) event.
     pub fn credential_change_event(&mut self, ev: &CredentialChangeEvent) -> Event {
-        let now = Utc::now();
+        let now = OffsetDateTime::now_utc();
         let (guid, image) = self.resolve_process_info(ev.pid);
         let user = self.user_name(ev.uid);
         let syscall = cred_syscall_name(ev.syscall);
@@ -781,7 +781,7 @@ impl EventBuilder {
 
     /// Build a capability_change (EID 502, extension) event.
     pub fn capability_change_event(&mut self, ev: &CapabilityChangeEvent) -> Event {
-        let now = Utc::now();
+        let now = OffsetDateTime::now_utc();
         let (guid, image) = self.resolve_process_info(ev.pid);
         let user = self.user_name(ev.uid);
         let syscall = cap_syscall_name(ev.syscall);
@@ -808,7 +808,7 @@ impl EventBuilder {
         }
         let query_name = parse_query_name(&ev.payload[..end])?;
 
-        let now = Utc::now();
+        let now = OffsetDateTime::now_utc();
         let (guid, image) = match self.parents.get(&ev.pid) {
             Some(info) => (info.guid.clone(), info.image.clone()),
             None => (new_guid(), "-".to_string()),
@@ -837,7 +837,7 @@ impl EventBuilder {
         }
         let (query_name, rcode) = dns_query_name_and_rcode(&ev.payload[..end])?;
 
-        let now = Utc::now();
+        let now = OffsetDateTime::now_utc();
         let (guid, image) = match self.parents.get(&ev.pid) {
             Some(info) => (info.guid.clone(), info.image.clone()),
             None => (new_guid(), "-".to_string()),
@@ -926,7 +926,7 @@ fn insert_str(m: &mut Map<String, Value>, k: &str, v: &str) {
 fn to_sysmon_event(
     event_id: u32,
     hostname: &str,
-    now: &chrono::DateTime<Utc>,
+    now: &OffsetDateTime,
     data: Map<String, Value>,
 ) -> Event {
     let mut system = Map::new();
@@ -938,7 +938,7 @@ fn to_sysmon_event(
     system.insert("EventID".into(), Value::Number(event_id.into()));
     system.insert(
         "TimeCreated".into(),
-        serde_json::json!({ "#attributes": { "SystemTime": now.to_rfc3339() } }),
+        serde_json::json!({ "#attributes": { "SystemTime": rfc3339_auto(now) } }),
     );
     system.insert("Computer".into(), Value::String(hostname.to_string()));
     system.insert(
@@ -1230,8 +1230,44 @@ fn parse_proc_ipv6(hex: &str) -> Option<[u8; 16]> {
     Some(out)
 }
 
-fn utc_time(now: &chrono::DateTime<Utc>) -> String {
-    now.format("%Y-%m-%d %H:%M:%S%.3f").to_string()
+/// RFC 3339 with the automatic subsecond precision chrono's `to_rfc3339()`
+/// produced (`AutoSi`): no fractional part at whole seconds, milliseconds
+/// when the nanoseconds are a whole number of milliseconds, microseconds when
+/// a whole number of microseconds, nine digits otherwise — and a `+00:00`
+/// offset, never `Z`. Built by hand so the field keeps its exact shape.
+fn rfc3339_auto(at: &OffsetDateTime) -> String {
+    let fraction = at.nanosecond();
+    let suffix = if fraction == 0 {
+        String::new()
+    } else if fraction.is_multiple_of(1_000_000) {
+        format!(".{:03}", fraction / 1_000_000)
+    } else if fraction.is_multiple_of(1_000) {
+        format!(".{:06}", fraction / 1_000)
+    } else {
+        format!(".{fraction:09}")
+    };
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}{suffix}+00:00",
+        at.year(),
+        at.month() as u8,
+        at.day(),
+        at.hour(),
+        at.minute(),
+        at.second()
+    )
+}
+
+fn utc_time(now: &OffsetDateTime) -> String {
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:03}",
+        now.year(),
+        now.month() as u8,
+        now.day(),
+        now.hour(),
+        now.minute(),
+        now.second(),
+        now.nanosecond() / 1_000_000
+    )
 }
 
 fn new_guid() -> String {
@@ -1502,9 +1538,61 @@ mod tests {
             FAKE_PID.to_string()
         );
         assert_eq!(event.event_json["Event"]["EventData"]["User"], "root");
+        // Timestamp shape contract: SystemTime is RFC 3339 with a `+00:00`
+        // offset (chrono's AutoSi `to_rfc3339()` shape), UtcTime is the fixed
+        // `YYYY-MM-DD HH:MM:SS.mmm` Sysmon shape. The instant is "now", so pin
+        // the shape, not the value.
+        let system_time =
+            event.event_json["Event"]["System"]["TimeCreated"]["#attributes"]["SystemTime"]
+                .as_str()
+                .expect("SystemTime");
+        assert!(system_time.contains('T'), "got {system_time}");
+        assert!(system_time.ends_with("+00:00"), "got {system_time}");
+        let utc = event.event_json["Event"]["EventData"]["UtcTime"]
+            .as_str()
+            .expect("UtcTime");
+        assert_eq!(utc.len(), 23, "got {utc}");
+        assert_eq!(&utc[4..5], "-");
+        assert_eq!(&utc[10..11], " ");
+        assert_eq!(&utc[13..14], ":");
+        assert_eq!(&utc[16..17], ":");
+        assert_eq!(&utc[19..20], ".");
         let raw: serde_json::Value = serde_json::from_slice(&event.event_raw).unwrap();
         assert_eq!(raw["Event"]["EventData"]["Image"], "/usr/bin/id");
         assert_eq!(raw["Event"]["System"]["EventID"], 1);
+    }
+
+    /// The hand-rolled renderers must keep chrono's exact output shapes:
+    /// `rfc3339_auto` reproduces `to_rfc3339()`'s AutoSi subsecond ladder
+    /// (none / 3 / 6 / 9 digits) with a `+00:00` offset, `utc_time` the fixed
+    /// millisecond Sysmon `UtcTime`. Pinned byte-for-byte so a refactor of the
+    /// precision ladder cannot silently change the committed event shape.
+    #[test]
+    fn rfc3339_auto_and_utc_time_keep_chrono_shapes() {
+        let at = |nanos: i128| {
+            OffsetDateTime::from_unix_timestamp_nanos(1_768_490_000_000_000_000_i128 + nanos)
+                .expect("valid instant")
+        };
+        // Whole second: no fractional part.
+        assert_eq!(rfc3339_auto(&at(0)), "2026-01-15T15:13:20+00:00");
+        // Millisecond: three digits.
+        assert_eq!(
+            rfc3339_auto(&at(123_000_000)),
+            "2026-01-15T15:13:20.123+00:00"
+        );
+        // Microsecond: six digits.
+        assert_eq!(
+            rfc3339_auto(&at(123_456_000)),
+            "2026-01-15T15:13:20.123456+00:00"
+        );
+        // Nanosecond: nine digits.
+        assert_eq!(
+            rfc3339_auto(&at(123_456_789)),
+            "2026-01-15T15:13:20.123456789+00:00"
+        );
+        // UtcTime always carries exactly three fractional digits.
+        assert_eq!(utc_time(&at(123_456_789)), "2026-01-15 15:13:20.123");
+        assert_eq!(utc_time(&at(0)), "2026-01-15 15:13:20.000");
     }
 
     #[test]

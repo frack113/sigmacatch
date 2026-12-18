@@ -29,8 +29,9 @@ The top-level layout mirrors the product's building blocks: `collector/`
 [Pipeline](pipeline.md).*
 
 The collectors, the logsource injection and the regression formats are in
-[Collectors](collectors/index.md); the run loop and its timeouts are in
-[Pipeline](pipeline.md).
+[Collectors](collectors/index.md); the run loop is in
+[Pipeline](pipeline.md) and the git operation deadlines and retries in
+[SigmaHQ Workflow](git.md).
 
 ## The parts
 

@@ -209,7 +209,7 @@ impl SigmaRepo {
     /// - `shallow_clone`: use depth=1 for initial clone, unshallow before push
     /// - `sparse_checkout`: use cone-mode sparse checkout (only rules/, rules-emerging-threats/, regression_data/)
     /// - `clone_timeout_secs`: overall clone timeout in seconds
-    /// - `fetch_timeout_secs`: fetch/pull timeout in seconds
+    /// - `fetch_timeout_secs`: fetch/pull/push timeout in seconds
     /// - `max_retries`: maximum retry attempts for transient failures
     #[allow(clippy::too_many_arguments)]
     pub fn set_clone_optimizations(
@@ -244,9 +244,10 @@ impl SigmaRepo {
 
         let ssh_key_path = self.ssh_key_path.clone();
         let git_dir = self.repo_path.join(".git");
+        let fetch_timeout = Duration::from_secs(self.fetch_timeout_secs);
 
         let handle = tokio::spawn(async move {
-            let _ = git_unshallow(&git_dir, ssh_key_path.as_deref());
+            let _ = git_unshallow(&git_dir, ssh_key_path.as_deref(), fetch_timeout);
             Ok(())
         });
 
@@ -329,8 +330,9 @@ impl SigmaRepo {
             for attempt in 0..=max_retries {
                 let git_dir_clone = git_dir.clone();
                 let ssh_key_path = self.ssh_key_path.clone();
+                let fetch_timeout = Duration::from_secs(self.fetch_timeout_secs);
                 let outcome = tokio::task::spawn_blocking(move || {
-                    git_pull(&git_dir_clone, ssh_key_path.as_deref())
+                    git_pull(&git_dir_clone, ssh_key_path.as_deref(), fetch_timeout)
                 })
                 .await
                 .map_err(|e| RepoError::State(format!("Pull task panicked: {}", e)))?;
@@ -448,7 +450,13 @@ impl SigmaRepo {
         let mut delay = Duration::from_secs(5);
         for attempt in 0..=max_retries {
             let ssh_mode = crate::transport::build_ssh_shell_command(ssh_key_path.as_deref());
-            let outcome = crate::plumbing::fetch_remote(git_dir, &ssh_url, &ssh_mode, &opts);
+            let outcome = crate::plumbing::fetch_remote(
+                git_dir,
+                &ssh_url,
+                &ssh_mode,
+                &opts,
+                Duration::from_secs(self.fetch_timeout_secs),
+            );
 
             match outcome {
                 Ok((_count, _default_branch)) => {
@@ -503,7 +511,13 @@ impl SigmaRepo {
         let mut delay = Duration::from_secs(5);
         for attempt in 0..=max_retries {
             let ssh_mode = crate::transport::build_ssh_shell_command(ssh_key_path.as_deref());
-            let outcome = crate::plumbing::fetch_remote(git_dir, &ssh_url, &ssh_mode, &opts);
+            let outcome = crate::plumbing::fetch_remote(
+                git_dir,
+                &ssh_url,
+                &ssh_mode,
+                &opts,
+                Duration::from_secs(self.fetch_timeout_secs),
+            );
 
             match outcome {
                 Ok((_count, _default_branch)) => return Ok(()),
@@ -783,6 +797,7 @@ impl SigmaRepo {
             let ssh_key_path = self.ssh_key_path.clone();
             let shallow = self.shallow_clone;
             let sparse = self.sparse_checkout;
+            let clone_timeout = Duration::from_secs(self.clone_timeout_secs);
 
             info!(
                 "Cloning Sigma repository from {}... (shallow={}, sparse={})",
@@ -794,9 +809,15 @@ impl SigmaRepo {
 
             let outcome = tokio::task::spawn_blocking(move || {
                 if shallow {
-                    git_clone_shallow(&ssh_url, &path, ssh_key_path.as_deref(), sparse)
+                    git_clone_shallow(
+                        &ssh_url,
+                        &path,
+                        ssh_key_path.as_deref(),
+                        sparse,
+                        clone_timeout,
+                    )
                 } else {
-                    git_clone(&ssh_url, &path, ssh_key_path.as_deref())
+                    git_clone(&ssh_url, &path, ssh_key_path.as_deref(), clone_timeout)
                 }
             })
             .await
@@ -1006,8 +1027,37 @@ impl SigmaRepo {
 
         let remote_url = self.fork_remote_url(&git_dir)?;
         let ssh_url = https_to_ssh_url(&remote_url).unwrap_or(remote_url);
-        let ssh_mode = crate::transport::build_ssh_shell_command(self.ssh_key_path.as_deref());
-        crate::plumbing::push_branch(&git_dir, &ssh_url, branch, &ssh_mode)
+
+        // Push reuses the fetch deadline: same network path, same budget.
+        // Transient failures — including a deadline cancellation surfacing as
+        // a "timeout" — retry with exponential backoff, like fetch and pull,
+        // so a transient network blip does not roll the whole batch back.
+        let max_retries = self.max_retries;
+        let mut delay = Duration::from_secs(5);
+        for attempt in 0..=max_retries {
+            let ssh_mode = crate::transport::build_ssh_shell_command(self.ssh_key_path.as_deref());
+            match crate::plumbing::push_branch(
+                &git_dir,
+                &ssh_url,
+                branch,
+                &ssh_mode,
+                Duration::from_secs(self.fetch_timeout_secs),
+            ) {
+                Ok(()) => return Ok(()),
+                Err(e) if attempt < max_retries && is_transient_error(&e) => {
+                    warn!(
+                        "Push attempt {} failed (transient): {} — retrying in {:.1}s",
+                        attempt + 1,
+                        e,
+                        delay.as_secs_f32()
+                    );
+                    std::thread::sleep(delay);
+                    delay = std::cmp::min(delay * 2, Duration::from_secs(60));
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
     }
 
     /// Ensure repository is unshallowed (fetch full history) if it was cloned shallow.
@@ -1023,7 +1073,29 @@ impl SigmaRepo {
 
         info!("Repository was cloned shallow — fetching full history before push...");
         let ssh_key_path = self.ssh_key_path.clone();
-        git_unshallow(&git_dir, ssh_key_path.as_deref())
+        let max_retries = self.max_retries;
+        let mut delay = Duration::from_secs(5);
+        for attempt in 0..=max_retries {
+            match git_unshallow(
+                &git_dir,
+                ssh_key_path.as_deref(),
+                Duration::from_secs(self.fetch_timeout_secs),
+            ) {
+                Ok(()) => return Ok(()),
+                Err(e) if attempt < max_retries && is_transient_error(&e) => {
+                    warn!(
+                        "Unshallow attempt {} failed (transient): {} — retrying in {:.1}s",
+                        attempt + 1,
+                        e,
+                        delay.as_secs_f32()
+                    );
+                    std::thread::sleep(delay);
+                    delay = std::cmp::min(delay * 2, Duration::from_secs(60));
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
     }
 }
 

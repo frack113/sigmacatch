@@ -20,10 +20,10 @@ windows = { version = "0.101.0", features = [
 
 [dependencies]
 anyhow = "1.0.105"
-chrono = "0.4.45"
 sigmacatch-core = { path = "../common/core" }
 sigmacatch-detection = { path = "../detection" }
-tokio = { version = "1.54.1", features = [
+time = { version = "0.3.55", features = ["local-offset"] }
+tokio = { version = "1.54.2", features = [
   "rt",
   "rt-multi-thread",
   "macros",

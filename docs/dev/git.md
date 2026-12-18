@@ -41,13 +41,21 @@ pure-Rust ed25519 (`ssh-key`); the `gpgsig` header reproduces
 - **Sparse checkout** (`git.sparse_checkout: true`): cone mode materializes
   only `rules/`, `rules-emerging-threats/`, `regression_data/` — the rest of
   the Sigma repo (docs/tools/tests, ~500 MB+) is never written to disk.
-- **Retries with exponential backoff**: clone, fetch and pull retry on
-  transient failures, capped at 60 s and bounded only by `git.max_retries`;
-  `clone_timeout_secs` / `fetch_timeout_secs` are accepted and range-checked but
-  never applied (the transport runs with `CancelToken::never()`). The paths
-  differ by one doubling: a pull doubles *before* sleeping (10 s, 20 s, 40 s,
-  logged as 5 s, 10 s, 20 s), while clone and fetch sleep first (5 s, 10 s,
-  20 s, logged as slept).
+- **Deadlines via cooperative cancellation**: `git.clone_timeout_secs` bounds
+  the clone fetch phase and `git.fetch_timeout_secs` bounds fetch, pull,
+  unshallow and push (push reuses the fetch budget — same network path). A
+  watchdog thread cancels the grit-lib `CancelToken` when the deadline elapses;
+  grit aborts at its next cooperative poll boundary and the cancellation
+  surfaces as a transient "timeout" error, so the retry loops re-attempt.
+  Limits: a remote stalled *inside* a single blocking read is not interrupted
+  until that read returns, and `Remote::list_refs` (ref discovery) takes no
+  cancel token in grit-lib 0.5.x, so discovery is not deadline-bounded.
+- **Retries with exponential backoff**: clone, fetch, pull, unshallow and push
+  retry on transient failures (including a deadline cancellation surfacing as a
+  timeout), capped at 60 s and bounded by `git.max_retries`. The paths differ by
+  one doubling: a pull doubles *before* sleeping (10 s, 20 s, 40 s, logged as
+  5 s, 10 s, 20 s), while clone, fetch, unshallow and push sleep first (5 s,
+  10 s, 20 s, logged as slept).
 - **Pack after local commits**: loose objects written by local commits are
   consolidated into a V2 pack (zlib, no delta, rayon). Remote fetches need
   none — grit-lib installs the received packs directly.
@@ -60,6 +68,17 @@ pure-Rust ed25519 (`ssh-key`); the `gpgsig` header reproduces
 - A repo is accepted as complete as soon as HEAD resolves to a readable
   commit; an unreadable repo is deleted and re-cloned (online only —
   offline uses the repo as-is without any check).
+
+The diagram below traces one network operation through the deadline watchdog
+and the retry loop: a stalled transfer is cancelled at its next cooperative
+poll, surfaces as a transient `timeout`, and is re-attempted with backoff
+instead of blocking the run forever.
+
+<!-- markdownlint-disable MD033 -->
+<iframe src="../media/interactive/git-deadline.html?embed=1" loading="lazy"
+        title="Git deadlines and retry, interactive (Flow + Live)"
+        style="display:block;width:100%;aspect-ratio:963/652;border:0;margin:0 auto"></iframe>
+<!-- markdownlint-enable MD033 -->
 
 ## Working branch
 

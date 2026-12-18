@@ -10,6 +10,8 @@
 //! always better than an approximated one for committed regression data.
 
 use crate::etw_process::ProcessFacts;
+use crate::sysmon_format::{rfc3339_nanos, sysmon_utc};
+use time::OffsetDateTime;
 
 /// `sigmacatch` provider id. The events are Sysmon-*schema* (same EventIDs
 /// and field names) but are produced by sigmacatch, not Sysmon, so they are
@@ -28,7 +30,7 @@ const SIGMACATCH_CHANNEL: &str = "sigmacatch/Operational";
 pub fn event_xml(
     computer: &str,
     event_id: u16,
-    at: chrono::DateTime<chrono::Utc>,
+    at: OffsetDateTime,
     process_id: u32,
     process_image: Option<&str>,
     fields: &[(&str, &str)],
@@ -57,7 +59,7 @@ pub fn event_xml(
          </System>\
          <EventData>{data}</EventData>\
          </Event>",
-        escape(&at.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true)),
+        escape(&rfc3339_nanos(at)),
         escape(computer)
     )
 }
@@ -65,7 +67,7 @@ pub fn event_xml(
 /// Render a Sysmon **EID 11 (FileCreate)** event.
 pub fn file_create_xml(
     computer: &str,
-    at: chrono::DateTime<chrono::Utc>,
+    at: OffsetDateTime,
     process_id: u32,
     process_image: Option<&str>,
     target_filename: &str,
@@ -96,7 +98,7 @@ pub fn file_create_xml(
          </System>\
          <EventData>{data}</EventData>\
          </Event>",
-        escape(&at.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true)),
+        escape(&rfc3339_nanos(at)),
         escape(computer)
     )
 }
@@ -130,7 +132,7 @@ pub struct NetworkFields<'a> {
 pub fn network_xml(
     computer: &str,
     event_id: u16,
-    at: chrono::DateTime<chrono::Utc>,
+    at: OffsetDateTime,
     process_id: u32,
     process_image: Option<&str>,
     fields: &NetworkFields<'_>,
@@ -185,7 +187,7 @@ pub fn network_xml(
          </System>\
          <EventData>{data}</EventData>\
          </Event>",
-        escape(&at.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true)),
+        escape(&rfc3339_nanos(at)),
         escape(computer)
     )
 }
@@ -244,7 +246,7 @@ fn image_facts(data: &mut String, hashes: Option<&str>, signature: Option<&Signa
 #[allow(clippy::too_many_arguments)] // One argument per Sysmon EID 7 field.
 pub fn image_load_xml(
     computer: &str,
-    at: chrono::DateTime<chrono::Utc>,
+    at: OffsetDateTime,
     process_id: u32,
     process_image: Option<&str>,
     image_loaded: &str,
@@ -280,7 +282,7 @@ pub fn image_load_xml(
          </System>\
          <EventData>{data}</EventData>\
          </Event>",
-        escape(&at.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true)),
+        escape(&rfc3339_nanos(at)),
         escape(computer)
     )
 }
@@ -288,7 +290,7 @@ pub fn image_load_xml(
 /// Render a Sysmon **EID 6 (DriverLoad)** event.
 pub fn driver_load_xml(
     computer: &str,
-    at: chrono::DateTime<chrono::Utc>,
+    at: OffsetDateTime,
     image_loaded: &str,
     hashes: Option<&str>,
     signature: Option<&SignatureFields<'_>>,
@@ -312,7 +314,7 @@ pub fn driver_load_xml(
          </System>\
          <EventData>{data}</EventData>\
          </Event>",
-        escape(&at.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true)),
+        escape(&rfc3339_nanos(at)),
         escape(computer)
     )
 }
@@ -325,7 +327,7 @@ pub fn process_access_xml(
     target_pid: u32,
     target_image: Option<&str>,
     granted: u32,
-    at: chrono::DateTime<chrono::Utc>,
+    at: OffsetDateTime,
 ) -> String {
     let mut data = String::new();
     field(&mut data, "RuleName", "");
@@ -354,17 +356,13 @@ pub fn process_access_xml(
          </System>\
          <EventData>{data}</EventData>\
          </Event>",
-        escape(&at.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true)),
+        escape(&rfc3339_nanos(at)),
         escape(computer)
     )
 }
 
 /// Render a Sysmon **EID 5 (ProcessTerminate)** event.
-pub fn process_terminate_xml(
-    computer: &str,
-    facts: &ProcessFacts,
-    at: chrono::DateTime<chrono::Utc>,
-) -> String {
+pub fn process_terminate_xml(computer: &str, facts: &ProcessFacts, at: OffsetDateTime) -> String {
     let mut data = String::new();
     field(&mut data, "RuleName", "");
     field(&mut data, "UtcTime", &sysmon_utc(at));
@@ -376,7 +374,7 @@ pub fn process_terminate_xml(
         field(&mut data, "User", user);
     }
 
-    let time = at.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true);
+    let time = rfc3339_nanos(at);
     format!(
         "<Event xmlns=\"http://schemas.microsoft.com/win/2004/08/events/event\">\
          <System>\
@@ -445,10 +443,7 @@ pub fn process_start_xml(
         field(&mut data, "ParentProcessId", &facts.parent_pid.to_string());
     }
 
-    let time = facts
-        .created
-        .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true))
-        .unwrap_or_default();
+    let time = facts.created.map(rfc3339_nanos).unwrap_or_default();
     format!(
         "<Event xmlns=\"http://schemas.microsoft.com/win/2004/08/events/event\">\
          <System>\
@@ -466,19 +461,6 @@ pub fn process_start_xml(
         escape(&time),
         facts.pid,
         escape(computer)
-    )
-}
-
-/// Sysmon's `UtcTime` format: `YYYY-MM-DD HH:MM:SS.mmm`.
-///
-/// Built by hand: a `chrono` format string round-trips through
-/// `DelayedFormat::to_string`, which panics on a formatting error — inside the
-/// ETW callback that would cost the whole capture.
-pub fn sysmon_utc(time: chrono::DateTime<chrono::Utc>) -> String {
-    format!(
-        "{}.{:03}",
-        time.format("%Y-%m-%d %H:%M:%S"),
-        time.timestamp_subsec_millis()
     )
 }
 
@@ -509,7 +491,6 @@ fn escape(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
 
     fn facts() -> ProcessFacts {
         ProcessFacts {
@@ -520,13 +501,17 @@ mod tests {
             user: Some("MACHINE\\user".into()),
             user_sid: Some("S-1-5-21-1".into()),
             integrity: Some("High".into()),
-            created: Some(
-                chrono::Utc
-                    .with_ymd_and_hms(2026, 11, 14, 9, 2, 12)
-                    .unwrap(),
-            ),
+            created: Some(utc_at(2026, 11, 14, 9, 2, 12)),
             hashes: None,
         }
+    }
+
+    /// A UTC instant from calendar parts, as the kernel FILETIMEs decode to.
+    fn utc_at(year: i32, month: u8, day: u8, hour: u8, minute: u8, second: u8) -> OffsetDateTime {
+        let date = time::Date::from_calendar_date(year, time::Month::try_from(month).unwrap(), day)
+            .unwrap();
+        let time_of_day = time::Time::from_hms(hour, minute, second).unwrap();
+        time::PrimitiveDateTime::new(date, time_of_day).assume_utc()
     }
 
     #[test]

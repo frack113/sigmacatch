@@ -3,6 +3,7 @@
 
 //! Push local branches to the fork over SSH (grit-lib 0.5.31+ public API).
 
+use super::deadline::{DeadlineGuard, map_grit_deadline};
 use super::refs::map_grit;
 use crate::plumbing::refs::read_loose_or_packed_ref;
 use crate::transport::SshMode;
@@ -16,6 +17,7 @@ use grit_lib::remote::push_report::PushRefStatus;
 use grit_lib::remote::transfer::{PushOptions, PushRefSpec};
 use grit_lib::repo::Repository;
 use std::path::Path;
+use std::time::Duration;
 use tracing::{info, warn};
 
 fn describe_push_rejection(status: &PushRefStatus) -> String {
@@ -45,11 +47,17 @@ fn describe_push_rejection(status: &PushRefStatus) -> String {
 }
 
 /// Push a local branch to the remote over SSH.
+///
+/// `timeout` bounds the push (`git.fetch_timeout_secs`, reused for push): a
+/// watchdog cancels the grit-lib [`CancelToken`] when it elapses and grit
+/// aborts at its next cooperative poll boundary (side-band rounds). The
+/// cancellation surfaces as a transient "timeout" error so callers can retry.
 pub fn push_branch(
     git_dir: &Path,
     remote_url: &str,
     branch_name: &str,
     _ssh_mode: &SshMode,
+    timeout: Duration,
 ) -> Result<()> {
     let ref_name = format!("refs/heads/{}", branch_name);
     let oid_str = read_loose_or_packed_ref(git_dir, &ref_name)
@@ -73,10 +81,16 @@ pub fn push_branch(
 
     let repo = map_grit(Repository::open(git_dir, &RepositoryOptions::default()))?;
     let remote = map_grit(Remote::from_url(remote_url))?;
-    let cancel = CancelToken::never();
+    let cancel = CancelToken::new();
+    let _guard = DeadlineGuard::arm(timeout, cancel.clone())?;
     let mut progress = NoProgress;
 
-    let outcome = map_grit(remote.push(&repo, &[spec], opts, &mut progress, &cancel, None))?;
+    let outcome = map_grit_deadline(
+        remote.push(&repo, &[spec], opts, &mut progress, &cancel, None),
+        &cancel,
+        timeout,
+        "git push",
+    )?;
     if outcome.results.is_empty() {
         warn!("No refs were pushed via SSH");
     } else {
@@ -162,9 +176,15 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let git_dir = setup_repo(tmp.path(), "main");
         let mode = SshMode::Program(vec![std::ffi::OsString::from("/nonexistent/ssh")]);
-        let err = push_branch(&git_dir, "git@github.com:u/r.git", "feature", &mode)
-            .unwrap_err()
-            .to_string();
+        let err = push_branch(
+            &git_dir,
+            "git@github.com:u/r.git",
+            "feature",
+            &mode,
+            Duration::from_secs(300),
+        )
+        .unwrap_err()
+        .to_string();
         assert!(err.contains("not found locally"), "unexpected error: {err}");
     }
 
@@ -173,9 +193,15 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let git_dir = setup_repo(tmp.path(), "main");
         let mode = SshMode::Program(vec![std::ffi::OsString::from("/nonexistent/ssh")]);
-        let err = push_branch(&git_dir, "git@github.com:u/r.git", "main", &mode)
-            .unwrap_err()
-            .to_string();
+        let err = push_branch(
+            &git_dir,
+            "git@github.com:u/r.git",
+            "main",
+            &mode,
+            Duration::from_secs(300),
+        )
+        .unwrap_err()
+        .to_string();
         assert!(
             !err.contains("not found locally"),
             "unexpected error: {err}"

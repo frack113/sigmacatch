@@ -11,8 +11,10 @@ use grit_lib::remote::transfer::{FetchDepth, FetchOptions, TagMode};
 use grit_lib::remote::{ListRefsOptions, Remote};
 use grit_lib::repo::Repository;
 use std::path::Path;
+use std::time::Duration;
 use tracing::info;
 
+use super::deadline::{DeadlineGuard, map_grit_deadline};
 use super::refs::map_grit;
 
 /// Forward the remote's side-band progress lines (channel 2) to the log.
@@ -102,19 +104,31 @@ pub fn discover_default_branch(repo_url: &str) -> Result<String> {
 
 /// Fetch from remote using the public `Repository` + `Remote` API.
 ///
+/// `timeout` bounds the network phase: a watchdog cancels the grit-lib
+/// [`CancelToken`] when it elapses and grit aborts at its next cooperative
+/// poll boundary. The cancellation surfaces as a transient "timeout" error so
+/// callers retry it (see [`map_grit_deadline`]).
+///
 /// Returns `(update_count, default_branch)`.
 pub fn fetch_remote(
     git_dir: &Path,
     repo_url: &str,
     _ssh_mode: &crate::transport::SshMode,
     opts: &FetchOptions,
+    timeout: Duration,
 ) -> Result<(usize, Option<String>)> {
     info!("Fetching via SSH from {}", repo_url);
     let repo = open_repo(git_dir)?;
     let remote = map_grit(Remote::from_url(repo_url))?;
     let mut progress = LogProgress;
-    let cancel = CancelToken::never();
-    let outcome = map_grit(remote.fetch(&repo, opts.clone(), &mut progress, &cancel, None))?;
+    let cancel = CancelToken::new();
+    let _guard = DeadlineGuard::arm(timeout, cancel.clone())?;
+    let outcome = map_grit_deadline(
+        remote.fetch(&repo, opts.clone(), &mut progress, &cancel, None),
+        &cancel,
+        timeout,
+        "git fetch",
+    )?;
     let count = outcome.updates.len();
     info!(
         "Fetched {} ref updates via SSH (default branch: {})",
@@ -126,6 +140,10 @@ pub fn fetch_remote(
 
 /// Discover default branch and fetch it with narrow refspecs.
 ///
+/// `timeout` bounds the fetch phase only: `discover_default_branch` calls
+/// `Remote::list_refs`, which takes no cancel token in grit-lib 0.5.x, so ref
+/// discovery itself has no deadline.
+///
 /// Returns `(update_count, default_branch)`. Replaces the former
 /// `connect_with_default_branch` + `fetch_remote_on` single-handshake pattern
 /// with the public `Repository`/`Remote` API (two operations).
@@ -134,10 +152,11 @@ pub fn discover_and_fetch(
     repo_url: &str,
     ssh_mode: &crate::transport::SshMode,
     opts_for_branch: impl FnOnce(&str) -> FetchOptions,
+    timeout: Duration,
 ) -> Result<(usize, String)> {
     let default_branch = discover_default_branch(repo_url)?;
     let opts = opts_for_branch(&default_branch);
-    let (count, outcome_branch) = fetch_remote(git_dir, repo_url, ssh_mode, &opts)?;
+    let (count, outcome_branch) = fetch_remote(git_dir, repo_url, ssh_mode, &opts, timeout)?;
     Ok((count, outcome_branch.unwrap_or(default_branch)))
 }
 

@@ -16,11 +16,11 @@ doctest = false
 anyhow = "1.0.105"
 sigmacatch-core = { path = "../../common/core" }
 sigmacatch-runner = { path = "../../runner" }
-walkdir = "3.1.0"
+walkdir = "3.1.1"
 
 [dev-dependencies]
 tempfile = "3.27.0"
-tokio = { version = "1.54.1", features = ["macros", "rt", "sync"] }
+tokio = { version = "1.54.2", features = ["macros", "rt", "sync"] }
 
 [lints]
 workspace = true

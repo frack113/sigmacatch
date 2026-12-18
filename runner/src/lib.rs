@@ -100,6 +100,21 @@ fn setup_console() {
     }
 }
 
+/// Today's date as `YYYYMMDD` in the local timezone — the default working
+/// branch suffix (`sigmacatch/<date>`). Falls back to UTC when the local
+/// offset is indeterminate (host without a usable timezone database), which
+/// matches what `chrono::Local::now()` did.
+fn local_today_compact() -> String {
+    let today =
+        time::OffsetDateTime::now_local().unwrap_or_else(|_| time::OffsetDateTime::now_utc());
+    format!(
+        "{:04}{:02}{:02}",
+        today.year(),
+        today.month() as u8,
+        today.day()
+    )
+}
+
 /// Detection + generation state owned by the main loop. Moved as a whole into
 /// `spawn_blocking` for each generation cycle so a slow data write
 /// (`EvtExportLog` retries block for up to ~17s per failing rule) never
@@ -173,7 +188,7 @@ pub async fn bootstrap_repo_regression(
 
     let branch_name = match config.git.working_branch.as_deref() {
         Some(name) if !name.trim().is_empty() => name.trim().to_string(),
-        _ => format!("sigmacatch/{}", chrono::Local::now().format("%Y%m%d")),
+        _ => format!("sigmacatch/{}", local_today_compact()),
     };
     info!("Branch name: {branch_name}");
 

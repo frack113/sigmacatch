@@ -5,6 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Git timeouts are enforced. `git.clone_timeout_secs` bounds the clone fetch
+  phase and `git.fetch_timeout_secs` bounds fetch, pull, unshallow and push
+  (push reuses the fetch budget — same network path). A watchdog thread
+  cancels the grit-lib `CancelToken` when the deadline elapses; grit aborts at
+  its next cooperative poll boundary and the cancellation surfaces as a
+  transient "timeout" error, so the retry loops re-attempt instead of blocking
+  the run on a hung remote. Limits, documented in `docs/user/config.md`:
+  grit-lib honours cancellation at cooperative poll boundaries only (a remote
+  stalled inside one blocking read is not interrupted until it returns), and
+  `Remote::list_refs` (ref discovery) takes no cancel token in grit-lib 0.5.x.
+
+### Changed
+
+- Dependencies: sigmacatch drops its direct `chrono` dependency — every use was mechanical (unix timestamps, RFC 3339 formatting, FILETIME/SYSTEMTIME decoding, local dates) and moves to `time` (already in the graph via grit-lib) or `std::time`. The rendered strings are byte-identical (fixed-precision RFC 3339 with nine or six fractional digits, `YYYY-MM-DD HH:MM:SS.mmm` Sysmon `UtcTime`, `YYYY-MM-DD` regression dates); the ETW and eBPF renderers are pinned by unit tests that run in CI. `chrono` stays in the lockfile because rsigma-eval (0.30 and 0.31) requires it non-optional, so the `RUSTSEC-2026-0543` ignore in `deny.toml` stays until upstream rsigma drops it — the comment now says exactly that. Patch bumps: `tokio` 1.54.1 → 1.54.2, `roxmltree` 0.21.2 → 0.21.3, `tracing-appender` 0.2.5 → 0.2.6, `walkdir` 3.1.0 → 3.1.1.
+
 ## [0.9.0] - 2026-12-17
 
 ### Added

@@ -14,7 +14,7 @@
 
 use std::net::{Ipv4Addr, Ipv6Addr};
 
-use chrono::{DateTime, Utc};
+use time::OffsetDateTime;
 use windows::Win32::Foundation::ERROR_SUCCESS;
 use windows::Win32::System::Diagnostics::Etw::{
     EVENT_PROPERTY_INFO, EVENT_RECORD, PROPERTY_DATA_DESCRIPTOR, TDH_INTYPE_ANSISTRING,
@@ -86,7 +86,7 @@ impl DecodedEvent {
     }
 
     /// Timestamp as UTC.
-    pub fn utc(&self) -> Option<DateTime<Utc>> {
+    pub fn utc(&self) -> Option<OffsetDateTime> {
         filetime_to_utc(self.timestamp)
     }
 }
@@ -334,12 +334,12 @@ fn format_value(bytes: &[u8], in_type: u16, out_type: u16) -> PropertyValue {
         t if t == TDH_INTYPE_FILETIME.0 as u16 => {
             let ticks = i64::from_le_bytes(octet(bytes));
             match filetime_to_utc(ticks) {
-                Some(dt) => PropertyValue::FileTime(dt.to_rfc3339()),
+                Some(dt) => PropertyValue::FileTime(rfc3339_auto(&dt)),
                 None => PropertyValue::Int(ticks),
             }
         }
         t if t == TDH_INTYPE_SYSTEMTIME.0 as u16 => match systemtime(bytes) {
-            Some(dt) => PropertyValue::FileTime(dt.to_rfc3339()),
+            Some(dt) => PropertyValue::FileTime(rfc3339_auto(&dt)),
             None => PropertyValue::Bin(hex(bytes)),
         },
         t if t == TDH_INTYPE_BINARY.0 as u16 => {
@@ -460,31 +460,62 @@ fn sid(bytes: &[u8]) -> Option<String> {
     Some(out)
 }
 
-fn systemtime(bytes: &[u8]) -> Option<DateTime<Utc>> {
+fn systemtime(bytes: &[u8]) -> Option<OffsetDateTime> {
     if bytes.len() < 16 {
         return None;
     }
     let field = |i: usize| u16::from_le_bytes([bytes[i * 2], bytes[i * 2 + 1]]);
     let (year, month, day) = (field(0), field(1), field(3));
     let (hour, minute, second, millis) = (field(4), field(5), field(6), field(7));
-    let date = chrono::NaiveDate::from_ymd_opt(i32::from(year), u32::from(month), u32::from(day))?;
-    let time = chrono::NaiveTime::from_hms_milli_opt(
-        u32::from(hour),
-        u32::from(minute),
-        u32::from(second),
-        u32::from(millis),
-    )?;
-    Some(DateTime::<Utc>::from_naive_utc_and_offset(
-        date.and_time(time),
-        Utc,
-    ))
+    let date = time::Date::from_calendar_date(
+        i32::from(year),
+        time::Month::try_from(u8::try_from(month).ok()?).ok()?,
+        u8::try_from(day).ok()?,
+    )
+    .ok()?;
+    let time_of_day = time::Time::from_hms_milli(
+        u8::try_from(hour).ok()?,
+        u8::try_from(minute).ok()?,
+        u8::try_from(second).ok()?,
+        millis,
+    )
+    .ok()?;
+    Some(time::PrimitiveDateTime::new(date, time_of_day).assume_utc())
 }
 
 /// FILETIME ticks → UTC.
-pub fn filetime_to_utc(ticks: i64) -> Option<DateTime<Utc>> {
+pub fn filetime_to_utc(ticks: i64) -> Option<OffsetDateTime> {
     let unix_100ns = ticks.checked_sub(FILETIME_UNIX_EPOCH)?;
     let nanos = unix_100ns.checked_mul(100)?;
-    DateTime::from_timestamp(nanos / 1_000_000_000, (nanos % 1_000_000_000) as u32)
+    OffsetDateTime::from_unix_timestamp_nanos(i128::from(nanos)).ok()
+}
+
+/// RFC 3339 with the automatic subsecond precision chrono's `to_rfc3339()`
+/// produced (`AutoSi`): no fractional part at whole seconds, milliseconds
+/// when the nanoseconds are a whole number of milliseconds, microseconds when
+/// a whole number of microseconds, nine digits otherwise — and a `+00:00`
+/// offset, never `Z`. Built by hand so the rendered event fields keep their
+/// exact pre-migration shape.
+fn rfc3339_auto(at: &OffsetDateTime) -> String {
+    let fraction = at.nanosecond();
+    let suffix = if fraction == 0 {
+        String::new()
+    } else if fraction.is_multiple_of(1_000_000) {
+        format!(".{:03}", fraction / 1_000_000)
+    } else if fraction.is_multiple_of(1_000) {
+        format!(".{:06}", fraction / 1_000)
+    } else {
+        format!(".{fraction:09}")
+    };
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}{suffix}+00:00",
+        at.year(),
+        at.month() as u8,
+        at.day(),
+        at.hour(),
+        at.minute(),
+        at.second()
+    )
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -533,7 +564,7 @@ mod tests {
         // 2026-11-14T09:02:12.6007676Z
         let ticks = 134_391_205_326_007_676;
         let dt = filetime_to_utc(ticks).expect("valid");
-        assert_eq!(dt.to_rfc3339(), "2026-11-14T09:02:12.600767600+00:00");
+        assert_eq!(rfc3339_auto(&dt), "2026-11-14T09:02:12.600767600+00:00");
     }
 
     #[test]

@@ -29,9 +29,10 @@ use sigmacatch_input_etw_common::etw_event::filetime_to_utc;
 use sigmacatch_input_etw_common::etw_process::{ImageCache, ProcessFacts, enrich};
 use sigmacatch_input_etw_common::etw_sysmon::{
     SignatureFields, driver_load_xml, event_xml, file_create_xml, image_load_xml,
-    process_access_xml, process_start_xml, process_terminate_xml, sysmon_utc,
+    process_access_xml, process_start_xml, process_terminate_xml,
 };
 use sigmacatch_input_etw_common::signature::Signature;
+use sigmacatch_input_etw_common::sysmon_format::sysmon_utc;
 
 pub use sigmacatch_driver_protocol::{
     IOCTL_GET_VERSION, IOCTL_READ_EVENTS, RING_CAPACITY, SIGMACATCH_PROTOCOL_VERSION, SensorEvent,
@@ -246,8 +247,8 @@ impl Mapper {
     }
 
     /// Event time from the kernel record, falling back to "now".
-    fn event_time(event: &SensorEvent) -> chrono::DateTime<chrono::Utc> {
-        filetime_to_utc(event.timestamp as i64).unwrap_or_else(chrono::Utc::now)
+    fn event_time(event: &SensorEvent) -> time::OffsetDateTime {
+        filetime_to_utc(event.timestamp as i64).unwrap_or_else(time::OffsetDateTime::now_utc)
     }
 
     /// `Hashes` of an image path, computed once per path.
@@ -840,7 +841,7 @@ impl sigmacatch_core::types::EventProducer for EventCollector {
                         let xml = event_xml(
                             &computer,
                             29,
-                            chrono::Utc::now(),
+                            time::OffsetDateTime::now_utc(),
                             pid,
                             image.as_deref(),
                             &fields,
