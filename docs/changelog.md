@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- CI: a `MSRV (1.97.1)` job builds and tests the workspace with exactly the declared MSRV (`rust-version = "1.97.1"`) instead of running every job on `stable`, so a dependency or language feature that raises the floor fails CI immediately.
+
 ## [0.9.1] - 2026-12-18
 
 ### Added

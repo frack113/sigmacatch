@@ -27,7 +27,7 @@ on a roadmap is needed.
 
 Prerequisites:
 
-- Rust (stable, edition 2024 — 1.97.1+), `cargo`, `rustfmt`, `clippy`
+- Rust (stable, edition 2024 — declared MSRV 1.97.1, gated by CI), `cargo`, `rustfmt`, `clippy`
 - For Windows builds from Linux: `cargo xwin build --release --target x86_64-pc-windows-msvc`
 - For macOS builds: a macOS host; the Linux cross-linker has no macOS SDK
 - `pipx` (linting scripts only: `typos`, `zizmor`)
