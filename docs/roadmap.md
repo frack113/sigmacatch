@@ -86,11 +86,6 @@ be spec-complete.
   (`%Administrators%`, `%JumpServers%`, `%Workstations%`, `%Servers%`,
   `%DomainControllers%`), fed from configuration, so those rules stop being
   dropped; custom placeholders stay a configuration extension.
-- Make dropped `correlation:` documents visible. The loader reads
-  `SigmaCollection::rules` only: correlation documents are dropped with no
-  counter and no warning — the same silent coverage loss `rules_parse_failed`
-  exists to prevent. The SigmaHQ corpus ships none today, so nothing is lost
-  yet; the first step is to count and warn like the other drop categories.
 - Integrate the correlation engine. `rsigma-eval` 0.31.0 ships a
   `CorrelationEngine` (event_count, value_count, temporal, temporal_ordered,
   absence and deadman correlations, the metric operators, timespan windows,

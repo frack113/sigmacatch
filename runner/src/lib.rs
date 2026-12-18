@@ -314,7 +314,7 @@ pub async fn run_with_cli<C: CollectorKind>(
     let stats = rules.stats();
 
     info!(
-        "Loaded {} rules ({} skipped by existing regression, {} filtered by product, {} filtered by status, {} filtered by level, {} filtered by author, {} rule files failed to parse, {} rules ignore their timeframe)",
+        "Loaded {} rules ({} skipped by existing regression, {} filtered by product, {} filtered by status, {} filtered by level, {} filtered by author, {} rule files failed to parse, {} rules ignore their timeframe, {} correlation rules dropped)",
         stats.rules_loaded,
         existing_rules.len(),
         stats.rules_filtered_product,
@@ -323,6 +323,7 @@ pub async fn run_with_cli<C: CollectorKind>(
         stats.rules_filtered_author,
         stats.rules_parse_failed,
         stats.rules_timeframe_ignored,
+        stats.correlation_rules_dropped,
     );
 
     if stats.rules_loaded == 0 {
@@ -749,6 +750,13 @@ fn run_dry(config: &Config) -> Result<()> {
             "WARNING — {} rule(s) declare `detection.timeframe`, which sigmacatch \
              ignores: they match single events instead of aggregating over the window",
             stats.rules_timeframe_ignored
+        );
+    }
+    if stats.correlation_rules_dropped > 0 {
+        eprintln!(
+            "WARNING — {} correlation rule(s) were dropped: sigmacatch does not \
+             evaluate correlation documents yet (see the warnings above)",
+            stats.correlation_rules_dropped
         );
     }
     Ok(())

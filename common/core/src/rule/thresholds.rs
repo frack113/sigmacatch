@@ -26,6 +26,9 @@ pub struct LoadStats {
     /// a window. sigmacatch has no correlation engine, so the window is ignored
     /// and each rule matches single events instead of an aggregate.
     pub rules_timeframe_ignored: u64,
+    /// Correlation documents dropped because sigmacatch does not evaluate
+    /// correlations yet. A non-zero value means those detections are missing.
+    pub correlation_rules_dropped: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
