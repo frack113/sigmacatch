@@ -195,6 +195,7 @@ impl SigmahqRules {
         let mut skipped_dupes: u64 = 0;
         let mut skipped_parse_errors: u64 = 0;
         let mut skipped_timeframes: u64 = 0;
+        let mut dropped_correlations: u64 = 0;
         for dir in &dirs {
             let mut pending = vec![dir.clone()];
             while let Some(current) = pending.pop() {
@@ -238,6 +239,19 @@ impl SigmahqRules {
                                                     );
                                                 }
                                             }
+                                        }
+                                        // Correlation documents are parsed
+                                        // but not evaluated by sigmacatch
+                                        // yet: count and warn so the loss is
+                                        // never silent.
+                                        for correlation in &parsed.correlations {
+                                            dropped_correlations += 1;
+                                            tracing::warn!(
+                                                "Correlation rule {:?} at {path:?} dropped — \
+                                                 sigmacatch does not evaluate correlation \
+                                                 documents yet",
+                                                correlation.title
+                                            );
                                         }
                                         for rule in parsed.rules {
                                             if let Some(timeframe) = &rule.detection.timeframe {
@@ -289,8 +303,15 @@ impl SigmahqRules {
         set.stats.rules_total_candidate = set.rules.len() as u64;
         set.stats.rules_parse_failed = skipped_parse_errors;
         set.stats.rules_timeframe_ignored = skipped_timeframes;
+        set.stats.correlation_rules_dropped = dropped_correlations;
         if skipped_dupes > 0 {
             tracing::warn!("{skipped_dupes} duplicate rules skipped");
+        }
+        if dropped_correlations > 0 {
+            tracing::warn!(
+                "{dropped_correlations} correlation rule(s) dropped — sigmacatch does not \
+                 evaluate correlation documents yet"
+            );
         }
         if skipped_parse_errors > 0 {
             tracing::error!(
@@ -384,6 +405,7 @@ impl SigmahqRules {
                 // recorded still stand.
                 rules_parse_failed: self.stats.rules_parse_failed,
                 rules_timeframe_ignored: self.stats.rules_timeframe_ignored,
+                correlation_rules_dropped: self.stats.correlation_rules_dropped,
             },
         }
     }
@@ -686,6 +708,69 @@ detection:
 
         let set = SigmahqRules::new_from_path(&tmp.path().join("sigma")).unwrap();
         assert_eq!(set.stats().rules_timeframe_ignored, 0);
+    }
+
+    /// Correlation documents are parsed into `SigmaCollection::correlations`
+    /// but not evaluated: they must be counted rather than silently dropped.
+    const CORRELATION_RULE: &str = r#"title: Test Correlation
+id: 55555555-5555-5555-5555-555555555555
+status: experimental
+description: Several test events close together.
+author: Test Author
+level: high
+correlation:
+  type: event_count
+  rules:
+    - 11111111-1111-1111-1111-111111111111
+  timespan: 5m
+  condition:
+    gte: 3
+"#;
+
+    #[test]
+    fn test_ruleset_counts_dropped_correlations() {
+        let tmp = tempfile::tempdir().unwrap();
+        let rules_dir = tmp.path().join("sigma").join("rules");
+        fs::create_dir_all(&rules_dir).unwrap();
+        write_rules(
+            &rules_dir,
+            &[("good.yml", MINIMAL_RULE), ("corr.yml", CORRELATION_RULE)],
+        );
+
+        let set = SigmahqRules::new_from_path(&tmp.path().join("sigma")).unwrap();
+
+        // The correlation is not evaluated, so the loss must be visible in the
+        // counters instead of vanishing with the document.
+        assert_eq!(set.len(), 1);
+        assert_eq!(set.stats().correlation_rules_dropped, 1);
+        assert_eq!(set.stats().rules_parse_failed, 0);
+    }
+
+    #[test]
+    fn test_ruleset_reports_no_dropped_correlations_by_default() {
+        let tmp = tempfile::tempdir().unwrap();
+        let rules_dir = tmp.path().join("sigma").join("rules");
+        fs::create_dir_all(&rules_dir).unwrap();
+        write_rules(&rules_dir, &[("good.yml", MINIMAL_RULE)]);
+
+        let set = SigmahqRules::new_from_path(&tmp.path().join("sigma")).unwrap();
+        assert_eq!(set.stats().correlation_rules_dropped, 0);
+    }
+
+    #[test]
+    fn test_ruleset_filter_preserves_dropped_correlation_count() {
+        let tmp = tempfile::tempdir().unwrap();
+        let rules_dir = tmp.path().join("sigma").join("rules");
+        fs::create_dir_all(&rules_dir).unwrap();
+        write_rules(
+            &rules_dir,
+            &[("good.yml", MINIMAL_RULE), ("corr.yml", CORRELATION_RULE)],
+        );
+
+        let set = SigmahqRules::new_from_path(&tmp.path().join("sigma")).unwrap();
+        let filtered = set.filter(SigmaFilterConfig::default());
+
+        assert_eq!(filtered.stats().correlation_rules_dropped, 1);
     }
 
     #[test]

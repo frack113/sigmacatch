@@ -71,8 +71,8 @@ A validation run goes like this:
    clone. To attribute a mismatch to a dependency change, build the same tool
    against the older revision and compare the two outputs.
 5. Check rule loading read-only: `./sigmacatch-new --dry-run --offline -v`.
-   Watch the `Loaded ...` line for `rules_parse_failed` and
-   `rules_timeframe_ignored`.
+   Watch the `Loaded ...` line for `rules_parse_failed`,
+   `rules_timeframe_ignored` and `correlation_rules_dropped`.
 6. Install the binary as `/usr/local/bin/sigmacatch-linux`, start a live
    capture with `sc_start.sh`, wait, then read `~/logs/sc_run.log` for the same
    counters. Stop with `sc_stop.sh`.
