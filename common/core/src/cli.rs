@@ -593,6 +593,17 @@ struct ListRulesOutput {
     coverage: Option<CoverageInfo>,
 }
 
+/// Uppercase only the leading `t` of an ATT&CK technique ID (`t1003.003` →
+/// `T1003.003`); tactic tags such as `credential-access` stay untouched.
+fn format_technique_tag(tag: String) -> String {
+    match tag.strip_prefix('t') {
+        Some(rest) if rest.as_bytes().first().is_some_and(u8::is_ascii_digit) => {
+            format!("T{rest}")
+        }
+        _ => tag,
+    }
+}
+
 fn build_rule_infos(rules: &SigmahqRules, sigma_repo_path: &Path) -> Vec<RuleInfo> {
     let mut rule_infos: Vec<RuleInfo> = Vec::new();
 
@@ -614,7 +625,7 @@ fn build_rule_infos(rules: &SigmahqRules, sigma_repo_path: &Path) -> Vec<RuleInf
         let techniques: Vec<String> = rule
             .attack_techniques()
             .into_iter()
-            .map(|t| t.replace('t', "T"))
+            .map(format_technique_tag)
             .collect();
         let art_link = if techniques.is_empty() {
             String::new()
@@ -794,4 +805,15 @@ mod tests {
     }
 
     // The filter-vs-ground-truth assertions live in `src/regression/mod.rs`.
+
+    #[test]
+    fn test_format_technique_tag_only_uppercases_technique_prefix() {
+        assert_eq!(format_technique_tag("t1003.003".into()), "T1003.003");
+        assert_eq!(format_technique_tag("t1055".into()), "T1055");
+        assert_eq!(
+            format_technique_tag("credential-access".into()),
+            "credential-access"
+        );
+        assert_eq!(format_technique_tag("stealth".into()), "stealth");
+    }
 }

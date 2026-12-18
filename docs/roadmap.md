@@ -115,12 +115,6 @@ be spec-complete.
   vocabulary. No corpus rule uses it yet and sigmacatch has no network
   telemetry collector; when rules land, decide whether they are out of scope
   (and say so in the resolver warnings) or need a new input.
-- Fix v2.1.0 tag handling. The tags appendix added the `d3fend` namespace and
-  `attack.ds*`/`attack.m*`/`attack.a*` (data sources, mitigations, assets).
-  `attack_techniques()` classifies `ds*` as a tactical group and the ART link
-  builder mangles the result; one corpus rule already carries `attack.ds0005`.
-  The remaining namespaces (`car`, `cve`, `stp`, `tlp`, `detection`) are
-  metadata-only for sigmacatch.
 - Watch the v2.2.0 branch (unreleased). Adoption candidates when it lands:
   `output_fields` replacing `fields`
   ([#225](https://github.com/SigmaHQ/sigma-specification/pull/225) — sigmacatch

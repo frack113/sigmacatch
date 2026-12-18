@@ -80,6 +80,10 @@ description: fixture
 author: frack113, Elastic
 date: 2026-01-01
 level: critical
+tags:
+  - attack.credential-access
+  - attack.t1003.003
+  - attack.ds0005
 logsource:
   product: windows
   service: sysmon
@@ -271,4 +275,25 @@ fn list_rules_bare_runs_human_listing() {
     assert_eq!(code, 0, "bare list-rules must run, not print help: {out}");
     assert!(out.contains("Windows Stable Critical"), "{out}");
     assert!(out.contains("Loaded 2 rule(s)"), "{out}");
+}
+
+#[test]
+fn list_rules_skips_non_technique_attack_ids_and_keeps_tactic_case() {
+    let tmp = fixture();
+    let (code, out) = run_in(tmp.path(), &["--list-rules", "--json"]);
+    assert_eq!(code, 0, "list-rules must exit 0: {out}");
+    assert!(out.contains("\"T1003.003\""), "{out}");
+    assert!(out.contains("\"credential-access\""), "{out}");
+    assert!(
+        !out.contains("ds0005"),
+        "data sources are not techniques or tactics: {out}"
+    );
+    assert!(
+        !out.contains("CredenTial"),
+        "tactic tags must not have every 't' uppercased: {out}"
+    );
+    assert!(
+        out.contains("https://attack.mitre.org/techniques/T1003.003/credential-access/"),
+        "{out}"
+    );
 }
