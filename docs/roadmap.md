@@ -68,24 +68,15 @@ not a commitment, just the current intent.
 Rule parsing and evaluation delegate to `rsigma` 0.31.0, which covers the full
 v2.1.0 detection surface: every modifier (`neq`, `fieldref`, `base64offset`,
 the time modifiers, the `utf16`/`utf16le`/`wide`/`utf16be` family), keyword
-search, quantifiers (`1 of selection*`), and the special field values (`''`,
-`null`). Rule validity is enforced through rsigma's diagnostics rather than the
+search, quantifiers (`1 of selection*`), the special field values (`''`,
+`null`), and `|expand` placeholders resolved from the `placeholders:` block of
+`config.yaml` (the five standard names plus custom ones). Rule validity is
+enforced through rsigma's diagnostics rather than the
 upstream JSON schemas; no action planned there. v2.1.0 is still the current
 release (2025-09-12) and has not changed normatively since — only typo fixes —
 so the specification reference stays valid. The gaps below are what remains to
 be spec-complete.
 
-- Expand the `|expand` placeholders. Today the priority-0 pipeline rejects
-  every rule whose `|expand` placeholders no pipeline resolves
-  (`allow_unresolved: false`, sigmacatch ships no variables), as the
-  specification requires — without the rejection a missing field expands to
-  `""` and `contains ""` matches everything, silently disabling `not filter`
-  (#129). No corpus rule uses `|expand` today, so the rejection is preventive;
-  when rules land they are dropped, counted and warned. The action is a
-  placeholder-variables pipeline for the five standard placeholders
-  (`%Administrators%`, `%JumpServers%`, `%Workstations%`, `%Servers%`,
-  `%DomainControllers%`), fed from configuration, so those rules stop being
-  dropped; custom placeholders stay a configuration extension.
 - Integrate the correlation engine. `rsigma-eval` 0.31.0 ships a
   `CorrelationEngine` (event_count, value_count, temporal, temporal_ordered,
   absence and deadman correlations, the metric operators, timespan windows,

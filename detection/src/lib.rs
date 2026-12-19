@@ -6,8 +6,9 @@
 //! mode; the concrete `SigmahqRules` corpus is one implementation, not a
 //! dependency of the engine. No filtering, no skip sets — just the bare
 //! essentials for testing and validation. A rule that cannot be evaluated at
-//! all (an `|expand` placeholder no pipeline resolves) is rejected at load time
-//! and skipped with a warning, as the Sigma specification requires.
+//! all (an `|expand` placeholder that no configured variable resolves) is
+//! rejected at load time and skipped with a warning, as the Sigma specification
+//! requires.
 //!
 //! # Example
 //!
@@ -52,7 +53,7 @@ use sigmacatch_core::config::EngineConfig;
 use sigmacatch_core::exchange::{Alert, ChannelResolver, Event};
 use sigmacatch_core::rule::RuleProvider;
 use sigmacatch_core::util::to_hex;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use thiserror::Error;
@@ -61,8 +62,8 @@ use uuid::Uuid;
 mod indexed_event;
 use indexed_event::IndexedEvent;
 
-/// Rejection policy for rules carrying an `|expand` placeholder no pipeline
-/// resolves (see the pipeline's own comment).
+/// Rejection policy for rules carrying an `|expand` placeholder that no
+/// configured variable resolves (see the pipeline's own comment).
 pub const PLACEHOLDER_PIPELINE: &str = include_str!("./pipelines/0_placeholders.yml");
 
 /// Windows logsource add_condition + change_logsource transformations.
@@ -81,16 +82,17 @@ mod channel_resolver;
 
 /// Version tag of the HIR cache file format. Bump whenever the cache key
 /// derivation or the on-disk layout changes.
-const HIR_CACHE_VERSION: &str = "sigmacatch-hir-cache-v2";
+const HIR_CACHE_VERSION: &str = "sigmacatch-hir-cache-v3";
 
 /// Derive the cache key for a rule set.
 ///
 /// Versioned tag + the five embedded pipelines (their content feeds the
-/// lowered HIR stored in the blob) + the rule-set fingerprint. rsigma-eval
-/// additionally rejects blobs whose schema version differs from the current
-/// build (`decode_rules`), so a toolchain upgrade invalidates the cache even
-/// if this key would still match.
-fn hir_cache_key(rules: &dyn RuleProvider) -> String {
+/// lowered HIR stored in the blob) + the placeholder variables (they are
+/// substituted into the rules before lowering) + the rule-set fingerprint.
+/// rsigma-eval additionally rejects blobs whose schema version differs from
+/// the current build (`decode_rules`), so a toolchain upgrade invalidates the
+/// cache even if this key would still match.
+fn hir_cache_key(rules: &dyn RuleProvider, placeholders: &HashMap<String, Vec<String>>) -> String {
     let mut hasher = Sha1::new();
     hasher.update(HIR_CACHE_VERSION.as_bytes());
     hasher.update(b"\n");
@@ -104,6 +106,20 @@ fn hir_cache_key(rules: &dyn RuleProvider) -> String {
     hasher.update(LNX_FIELD_PIPELINE.as_bytes());
     hasher.update(b"\n");
     hasher.update(rules.fingerprint().as_bytes());
+    // Sorted keys and length-prefixed strings so the encoding is unambiguous
+    // and independent of HashMap iteration order.
+    let mut entries: Vec<(&String, &Vec<String>)> = placeholders.iter().collect();
+    entries.sort_by_key(|(name, _)| *name);
+    hasher.update((entries.len() as u64).to_le_bytes());
+    for (name, values) in entries {
+        hasher.update((name.len() as u64).to_le_bytes());
+        hasher.update(name.as_bytes());
+        hasher.update((values.len() as u64).to_le_bytes());
+        for value in values {
+            hasher.update((value.len() as u64).to_le_bytes());
+            hasher.update(value.as_bytes());
+        }
+    }
     to_hex(&hasher.finalize())
 }
 
@@ -147,10 +163,17 @@ struct Pipelines {
 }
 
 impl Pipelines {
-    /// Parse the five embedded pipelines, in `priority` order.
-    fn parse() -> Result<Self, DetectionError> {
+    /// Parse the five embedded pipelines, in `priority` order, feeding the
+    /// configured placeholder variables to the priority-0 placeholder policy.
+    fn parse(placeholders: &BTreeMap<String, Vec<String>>) -> Result<Self, DetectionError> {
+        let mut placeholder_pipeline =
+            parse_embedded_pipeline("placeholders", PLACEHOLDER_PIPELINE)?;
+        placeholder_pipeline.vars = placeholders
+            .iter()
+            .map(|(name, values)| (name.clone(), values.clone()))
+            .collect();
         Ok(Self {
-            placeholders: parse_embedded_pipeline("placeholders", PLACEHOLDER_PIPELINE)?,
+            placeholders: placeholder_pipeline,
             win_logsource: parse_embedded_pipeline("win_logsource", WIN_LOGSOURCE_PIPELINE)?,
             win_field: parse_embedded_pipeline("win_field", WIN_FIELD_PIPELINE)?,
             lnx_logsource: parse_embedded_pipeline("lnx_logsource", LNX_LOGSOURCE_PIPELINE)?,
@@ -176,9 +199,11 @@ impl Pipelines {
     /// Replays the policy pipeline on a clone instead of matching the text of
     /// the error rsigma-eval returns, so the two cannot disagree.
     fn rejection(&self, rule: &SigmaRule) -> Option<EvalError> {
-        self.placeholders
-            .apply(&mut rule.clone(), &mut PipelineState::default())
-            .err()
+        // Seed the state with the pipeline's variables, as `apply_pipelines`
+        // does when the engine compiles: a configured placeholder resolves and
+        // must not be reported as a rejection.
+        let mut state = PipelineState::new(self.placeholders.vars.clone());
+        self.placeholders.apply(&mut rule.clone(), &mut state).err()
     }
 }
 
@@ -292,9 +317,9 @@ fn add_rules_parallel(
 /// Split the load errors into genuine failures and rules the placeholder
 /// policy rejects, building a [`SkippedRule`] for each rejection.
 ///
-/// A rule whose `|expand` placeholder no pipeline resolves is rejected at load
-/// time, as the Sigma specification requires (#129). That is a skip, not a
-/// compile failure: one such upstream rule must not stop the engine.
+/// A rule whose `|expand` placeholder no configured variable resolves is
+/// rejected at load time, as the Sigma specification requires (#129). That is a
+/// skip, not a compile error: one such upstream rule must not stop the engine.
 fn split_placeholder_rejections(
     errors: Vec<(usize, EvalError)>,
     rules: &dyn RuleProvider,
@@ -347,8 +372,8 @@ fn warn_skipped_rule(rule: &SkippedRule) {
         .as_ref()
         .map_or_else(|| "<unknown path>".to_string(), |p| p.display().to_string());
     tracing::warn!(
-        "Skipping rule '{}' ({source}): unresolved |expand placeholder, and sigmacatch \
-         ships no placeholder variables ({})",
+        "Skipping rule '{}' ({source}): unresolved |expand placeholder; configure it under \
+         'placeholders:' in config.yaml ({})",
         rule.title,
         rule.reason,
     );
@@ -380,17 +405,24 @@ impl DetectionEngine {
         rules: &dyn RuleProvider,
         hir_cache_path: Option<PathBuf>,
     ) -> Result<Self, DetectionError> {
-        Self::new_with_options(rules, hir_cache_path, &EngineConfig::default())
+        Self::new_with_options(
+            rules,
+            hir_cache_path,
+            &EngineConfig::default(),
+            &BTreeMap::new(),
+        )
     }
 
     /// Like [`Self::new_with_hir_cache`], with explicit engine toggles
-    /// (`engine:` block of `config.yaml`).
+    /// (`engine:` block of `config.yaml`) and the placeholder variables
+    /// (`placeholders:` block) substituted for `|expand` placeholders.
     pub fn new_with_options(
         rules: &dyn RuleProvider,
         hir_cache_path: Option<PathBuf>,
         engine_config: &EngineConfig,
+        placeholders: &BTreeMap<String, Vec<String>>,
     ) -> Result<Self, DetectionError> {
-        let pipelines = Pipelines::parse()?;
+        let pipelines = Pipelines::parse(placeholders)?;
         let mut engine = Self::create_engine(&pipelines, engine_config);
 
         // Warm start: the loaded blob must be applied to a throwaway engine so
@@ -402,7 +434,9 @@ impl DetectionEngine {
         // has to replay the policy.
         let mut skipped_rules = Vec::new();
         // The key is derived once and reused for the read and the cold write.
-        let cache_key = hir_cache_path.as_ref().map(|_| hir_cache_key(rules));
+        let cache_key = hir_cache_path
+            .as_ref()
+            .map(|_| hir_cache_key(rules, &pipelines.placeholders.vars));
         if let Some(ref cache_path) = hir_cache_path
             && let Some(ref key) = cache_key
             && let Some(blob) = read_hir_cache(cache_path, key)
@@ -495,7 +529,7 @@ impl DetectionEngine {
         rules: &dyn RuleProvider,
     ) -> Result<(Self, Vec<(usize, DetectionError)>), DetectionError> {
         let engine_config = EngineConfig::default();
-        let pipelines = Pipelines::parse()?;
+        let pipelines = Pipelines::parse(&BTreeMap::new())?;
         let mut engine = Self::create_engine(&pipelines, &engine_config);
 
         let errors = add_rules_parallel(&mut engine, &pipelines, rules.rules());
@@ -570,7 +604,11 @@ impl DetectionEngine {
         if let Some(ref cache_path) = self.hir_cache_path
             && let Ok(hir) = self.engine.save_hir()
         {
-            write_hir_cache(cache_path, &hir_cache_key(rules), &hir);
+            write_hir_cache(
+                cache_path,
+                &hir_cache_key(rules, &self.pipelines.placeholders.vars),
+                &hir,
+            );
         }
         Ok(())
     }
@@ -1032,7 +1070,8 @@ detection:
                 cross_rule_ac: ac,
                 bloom_prefilter: bloom,
             };
-            let mut engine = DetectionEngine::new_with_options(&rules, None, &config).unwrap();
+            let mut engine =
+                DetectionEngine::new_with_options(&rules, None, &config, &BTreeMap::new()).unwrap();
             assert_eq!(engine.engine().cross_rule_ac_enabled(), ac);
             assert_eq!(engine.engine().bloom_prefilter_enabled(), bloom);
             engine.put_event(Event::new(
@@ -1785,6 +1824,22 @@ detection:
   condition: selection and not 1 of filter_main_*
 "#;
 
+    /// A rule using one of the five standard placeholders of the Sigma
+    /// specification.
+    const STANDARD_PLACEHOLDER_RULE_YAML: &str = r#"title: Standard placeholder rule
+id: eeeeeeee-eeee-4eee-9eee-eeeeeeeeeeee
+status: test
+author: Test Author
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID: 4886
+    Attributes|contains|expand: '%Servers%'
+  condition: selection
+"#;
+
     /// `%...%` is literal text unless the value carries `|expand`; SigmaHQ
     /// ships such values (`'%systemroot%\system32\w32time.dll'`), so the
     /// placeholder policy must not touch them.
@@ -1809,6 +1864,33 @@ detection:
             fs::write(rules_dir.join(name), body).unwrap();
         }
         SigmahqRules::new_from_path(&dir.path().join("sigma")).unwrap()
+    }
+
+    fn placeholder_vars(entries: &[(&str, &[&str])]) -> BTreeMap<String, Vec<String>> {
+        entries
+            .iter()
+            .map(|(name, values)| {
+                (
+                    (*name).to_string(),
+                    values.iter().map(|value| (*value).to_string()).collect(),
+                )
+            })
+            .collect()
+    }
+
+    fn security_event(attributes: &str) -> Event {
+        let json = serde_json::json!({
+            "Event": {
+                "System": {
+                    "EventID": 4886,
+                    "Channel": "Security"
+                },
+                "EventData": { "Attributes": attributes }
+            }
+        });
+        let mut event = Event::new(json.clone(), json, Vec::new());
+        event.inject_logsource_fields();
+        event
     }
 
     #[test]
@@ -2104,5 +2186,84 @@ detection:
         let rules = rules_from(&[("literal.yml", LITERAL_PERCENT_RULE_YAML)]);
         let engine = DetectionEngine::new(&rules).unwrap();
         assert_eq!(engine.rule_count(), 1);
+    }
+
+    /// Configured placeholders are substituted instead of rejected: a custom
+    /// name and a standard name both load, and the expansion changes matching.
+    #[test]
+    fn test_configured_placeholders_are_expanded_and_match() {
+        let rules = rules_from(&[
+            ("placeholder.yml", PLACEHOLDER_RULE_YAML),
+            ("standard.yml", STANDARD_PLACEHOLDER_RULE_YAML),
+        ]);
+        let vars = placeholder_vars(&[("known_cdcs", &["cdc:trusted"]), ("Servers", &["srv-"])]);
+        let mut engine =
+            DetectionEngine::new_with_options(&rules, None, &EngineConfig::default(), &vars)
+                .unwrap();
+        assert_eq!(engine.rule_count(), 2);
+        assert!(engine.skipped_rules().is_empty());
+
+        // `cdc:trusted` is excluded by the filter; `cdc:target` matches the rule.
+        engine.put_events(vec![
+            security_event("cdc:trusted"),
+            security_event("cdc:target"),
+        ]);
+        engine.process_events();
+        assert_eq!(engine.get_alerts().len(), 1);
+
+        // The standard `%Servers%` placeholder expanded to `srv-`.
+        engine.put_events(vec![security_event("srv-fs01")]);
+        engine.process_events();
+        assert_eq!(engine.get_alerts().len(), 1);
+
+        // Reloading re-applies the same variables, so the rules stay loaded.
+        engine.reload_rules(&rules).unwrap();
+        assert_eq!(engine.rule_count(), 2);
+        assert!(engine.skipped_rules().is_empty());
+    }
+
+    /// The HIR cache key includes the placeholder values: a warm start with
+    /// the same values replays the policy cleanly, and changing a value
+    /// recompiles instead of reusing the stale expansion.
+    #[test]
+    fn test_placeholder_hir_cache_key_includes_values() {
+        let rules = rules_from(&[("placeholder.yml", PLACEHOLDER_RULE_YAML)]);
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("engine.hir");
+
+        let alpha = placeholder_vars(&[("known_cdcs", &["cdc:alpha"])]);
+        let cold = DetectionEngine::new_with_options(
+            &rules,
+            Some(cache.clone()),
+            &EngineConfig::default(),
+            &alpha,
+        )
+        .unwrap();
+        assert_eq!(cold.rule_count(), 1);
+        assert!(cold.skipped_rules().is_empty());
+
+        // Warm start: the blob already carries the expanded rule, and the
+        // rejection scan must still accept it.
+        let warm_alpha = DetectionEngine::new_with_options(
+            &rules,
+            Some(cache.clone()),
+            &EngineConfig::default(),
+            &alpha,
+        )
+        .unwrap();
+        assert_eq!(warm_alpha.rule_count(), 1);
+        assert!(warm_alpha.skipped_rules().is_empty());
+
+        // Different values invalidate the cache: with `cdc:beta` filtered out,
+        // `cdc:alpha` now matches instead of being excluded.
+        let beta = placeholder_vars(&[("known_cdcs", &["cdc:beta"])]);
+        let mut warm_beta =
+            DetectionEngine::new_with_options(&rules, Some(cache), &EngineConfig::default(), &beta)
+                .unwrap();
+        assert_eq!(warm_beta.rule_count(), 1);
+        assert!(warm_beta.skipped_rules().is_empty());
+        warm_beta.put_events(vec![security_event("cdc:alpha")]);
+        warm_beta.process_events();
+        assert_eq!(warm_beta.get_alerts().len(), 1);
     }
 }

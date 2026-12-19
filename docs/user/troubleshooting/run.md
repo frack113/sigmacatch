@@ -85,19 +85,25 @@ branch (a still-open PR).
 ## A rule is skipped for an unresolved `|expand` placeholder
 
 **Symptom:** startup logs `Skipping rule '<title>' (<path>): unresolved
-|expand placeholder, and sigmacatch ships no placeholder variables`.
+|expand placeholder; configure it under 'placeholders:' in config.yaml`.
 
 **Cause:** the rule matches on a Sigma placeholder (`%name%` with the
-`|expand` modifier) and no pipeline defines that variable. Left to
-rsigma-eval, the placeholder would be filled from the event at match time —
-a missing field becomes `""`, `contains ""` matches every value, and a `not
-filter` then hides every hit. The Sigma specification requires a tool that
-cannot resolve a placeholder to reject the rule, so the rule is skipped
-instead of silently mis-matching; the rest of the rule set loads normally.
+`|expand` modifier) and `placeholders:` in `config.yaml` defines no variable
+for that name. Left to rsigma-eval, the placeholder would be filled from the
+event at match time — a missing field becomes `""`, `contains ""` matches
+every value, and a `not filter` then hides every hit. The Sigma specification
+requires a tool that cannot resolve a placeholder to reject the rule, so the
+rule is skipped instead of silently mis-matching; the rest of the rule set
+loads normally.
 
-**Fix:** nothing on the sigmacatch side. SigmaHQ's `rules-placeholder`
-bucket is written this way on purpose: those rules need a pipeline that
-defines their variables (`vars:` on a `value_placeholders` transformation).
+**Fix:** add the placeholder to the
+[`placeholders:`](../config.md#placeholders) block of `config.yaml`, as a name
+without the surrounding `%…%` mapped to a non-empty list of values; a scalar
+string works too and is split on commas (`"srv-01,srv-02"`), which is the
+common form. The five standard names are `Administrators`,
+`JumpServers`, `Workstations`, `Servers` and `DomainControllers`; custom names
+are accepted. SigmaHQ's `rules-placeholder` bucket uses custom placeholders, so
+check the rule's `|expand` value for the exact spelling and case.
 
 ## A rule stops being re-captured after failures
 
