@@ -25,6 +25,12 @@ A set is **complete** if:
   `pipelines`) resolves when searched from the entry directory and then from each ancestor — the
   upstream runner's `get_absolute_path` walk
 
+For a correlation entry (`path` is a list, or `rules` names a correlation
+rule), `regressiondata-check` loads every listed file, merges their events by
+event time, replays detection plus correlation with the event-time clock, and
+advances the clock past pending absence deadlines at the end. `match_count`
+counts correlation firings (always 1 in a captured sample), not base events.
+
 The file name itself is arbitrary: only `path` matters. A JSON sample — the data file itself, or
 the auxiliary `<rule_id>.json` beside an EVTX/log entry — must hold valid JSON (one document, or
 one object per line) and exactly one trailing newline. For an EVTX/log data set, the auxiliary

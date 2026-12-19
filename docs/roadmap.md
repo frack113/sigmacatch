@@ -69,16 +69,16 @@ release (2025-09-12) and has not changed normatively since â€” only typo fixes â
 so the specification reference stays valid. The gaps below are what remains to
 be spec-complete.
 
-- Integrate the correlation engine. `rsigma-eval` 0.31.0 ships a
-  `CorrelationEngine` (event_count, value_count, temporal, temporal_ordered,
-  absence and deadman correlations, the metric operators, timespan windows,
-  bloom prefilter, late/delayed event tolerance). Wiring it into
-  the continuous runner means per-rule stateful event buffers and lifecycle
-  management; design it together with the upstream v2.2.0 correlation changes
+- Correlation engine follow-up. The `rsigma-eval` 0.31.0 `CorrelationEngine`
+  is wired in (`regression.correlation`, default off): event_count,
+  value_count, temporal, temporal_ordered, absence and the metric operators
+  are captured, with one regression file per Path and replay through
+  `regressiondata-check` (#196). Deadman correlations are not captured, and
+  chained correlations are not captured yet. Revisit the shape when the
+  upstream v2.2.0 correlation changes land
   ([#196](https://github.com/SigmaHQ/sigma-specification/pull/196),
-  [#205](https://github.com/SigmaHQ/sigma-specification/pull/205)) so
-  sigmacatch does not build against a shape that is about to move.
-  `detection.timeframe` (v1.x aggregation) stays ignored until then.
+  [#205](https://github.com/SigmaHQ/sigma-specification/pull/205)).
+  `detection.timeframe` (v1.x aggregation) stays ignored.
 - Apply global filter rules. `filter:` documents are dropped, counted and
   warned about (zero in the corpus today), but not applied: the rules they
   target evaluate without their filter conditions. The regression-data side is
