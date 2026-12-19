@@ -87,9 +87,10 @@ be spec-complete.
   [#205](https://github.com/SigmaHQ/sigma-specification/pull/205)) so
   sigmacatch does not build against a shape that is about to move.
   `detection.timeframe` (v1.x aggregation) stays ignored until then.
-- Surface global filter rules. `filter:` documents are dropped like
-  correlations (zero in the corpus today). The regression-data side is the
-  practical hook — see the per-test-case `filters` item under
+- Apply global filter rules. `filter:` documents are dropped, counted and
+  warned about (zero in the corpus today), but not applied: the rules they
+  target evaluate without their filter conditions. The regression-data side is
+  the practical hook — see the per-test-case `filters` item under
   [Regression data](#regression-data). v2.2.0 adds `filter.rules: any`.
 - Route the generic `network` logsource category. v2.1.0 added a product-less
   `category: network` (services `connection`, `dns`) with its own generic field

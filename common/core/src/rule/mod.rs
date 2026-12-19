@@ -196,6 +196,7 @@ impl SigmahqRules {
         let mut skipped_parse_errors: u64 = 0;
         let mut skipped_timeframes: u64 = 0;
         let mut dropped_correlations: u64 = 0;
+        let mut dropped_filters: u64 = 0;
         for dir in &dirs {
             let mut pending = vec![dir.clone()];
             while let Some(current) = pending.pop() {
@@ -253,6 +254,19 @@ impl SigmahqRules {
                                                 correlation.title
                                             );
                                         }
+                                        // Filter documents are parsed but not
+                                        // applied by sigmacatch yet: count and
+                                        // warn so the loss is never silent.
+                                        for filter in &parsed.filters {
+                                            dropped_filters += 1;
+                                            tracing::warn!(
+                                                "Filter rule {:?} at {path:?} dropped — \
+                                                 sigmacatch does not apply global filter \
+                                                 documents yet; the rules it targets evaluate \
+                                                 without it",
+                                                filter.title
+                                            );
+                                        }
                                         for rule in parsed.rules {
                                             if let Some(timeframe) = &rule.detection.timeframe {
                                                 skipped_timeframes += 1;
@@ -304,6 +318,7 @@ impl SigmahqRules {
         set.stats.rules_parse_failed = skipped_parse_errors;
         set.stats.rules_timeframe_ignored = skipped_timeframes;
         set.stats.correlation_rules_dropped = dropped_correlations;
+        set.stats.filter_rules_dropped = dropped_filters;
         if skipped_dupes > 0 {
             tracing::warn!("{skipped_dupes} duplicate rules skipped");
         }
@@ -311,6 +326,12 @@ impl SigmahqRules {
             tracing::warn!(
                 "{dropped_correlations} correlation rule(s) dropped — sigmacatch does not \
                  evaluate correlation documents yet"
+            );
+        }
+        if dropped_filters > 0 {
+            tracing::warn!(
+                "{dropped_filters} filter rule(s) dropped — sigmacatch does not apply global \
+                 filter documents yet"
             );
         }
         if skipped_parse_errors > 0 {
@@ -406,6 +427,7 @@ impl SigmahqRules {
                 rules_parse_failed: self.stats.rules_parse_failed,
                 rules_timeframe_ignored: self.stats.rules_timeframe_ignored,
                 correlation_rules_dropped: self.stats.correlation_rules_dropped,
+                filter_rules_dropped: self.stats.filter_rules_dropped,
             },
         }
     }
@@ -771,6 +793,71 @@ correlation:
         let filtered = set.filter(SigmaFilterConfig::default());
 
         assert_eq!(filtered.stats().correlation_rules_dropped, 1);
+    }
+
+    /// Filter documents are parsed into `SigmaCollection::filters` but not
+    /// applied: they must be counted rather than silently dropped.
+    const FILTER_RULE: &str = r#"title: Test Filter
+id: 66666666-6666-6666-6666-666666666666
+status: test
+description: Excludes a noisy event from the targeted rule.
+author: Test Author
+logsource:
+  product: windows
+  service: sysmon
+  category: process_creation
+filter:
+  rules:
+    - 11111111-1111-1111-1111-111111111111
+  selection:
+    EventID: 1
+  condition: not selection
+"#;
+
+    #[test]
+    fn test_ruleset_counts_dropped_filters() {
+        let tmp = tempfile::tempdir().unwrap();
+        let rules_dir = tmp.path().join("sigma").join("rules");
+        fs::create_dir_all(&rules_dir).unwrap();
+        write_rules(
+            &rules_dir,
+            &[("good.yml", MINIMAL_RULE), ("filter.yml", FILTER_RULE)],
+        );
+
+        let set = SigmahqRules::new_from_path(&tmp.path().join("sigma")).unwrap();
+
+        // The filter is not applied, so the targeted rule keeps evaluating
+        // without it; the loss must be visible in the counters.
+        assert_eq!(set.len(), 1);
+        assert_eq!(set.stats().filter_rules_dropped, 1);
+        assert_eq!(set.stats().rules_parse_failed, 0);
+    }
+
+    #[test]
+    fn test_ruleset_reports_no_dropped_filters_by_default() {
+        let tmp = tempfile::tempdir().unwrap();
+        let rules_dir = tmp.path().join("sigma").join("rules");
+        fs::create_dir_all(&rules_dir).unwrap();
+        write_rules(&rules_dir, &[("good.yml", MINIMAL_RULE)]);
+
+        let set = SigmahqRules::new_from_path(&tmp.path().join("sigma")).unwrap();
+        assert_eq!(set.stats().filter_rules_dropped, 0);
+    }
+
+    #[test]
+    fn test_ruleset_filter_preserves_dropped_filter_count() {
+        let tmp = tempfile::tempdir().unwrap();
+        let rules_dir = tmp.path().join("sigma").join("rules");
+        fs::create_dir_all(&rules_dir).unwrap();
+        write_rules(
+            &rules_dir,
+            &[("good.yml", MINIMAL_RULE), ("filter.yml", FILTER_RULE)],
+        );
+
+        let set = SigmahqRules::new_from_path(&tmp.path().join("sigma")).unwrap();
+        let filtered = set.filter(SigmaFilterConfig::default());
+
+        assert_eq!(filtered.stats().filter_rules_dropped, 1);
     }
 
     #[test]

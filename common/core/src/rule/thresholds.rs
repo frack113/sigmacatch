@@ -29,6 +29,10 @@ pub struct LoadStats {
     /// Correlation documents dropped because sigmacatch does not evaluate
     /// correlations yet. A non-zero value means those detections are missing.
     pub correlation_rules_dropped: u64,
+    /// Filter documents dropped because sigmacatch does not apply global
+    /// filters yet. A non-zero value means the targeted rules evaluate without
+    /// their filter conditions.
+    pub filter_rules_dropped: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
