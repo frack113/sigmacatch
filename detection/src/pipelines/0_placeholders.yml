@@ -1,8 +1,9 @@
 # Sigma placeholders (`%name%` in an `|expand` value) are resolved by a
 # pipeline: `value_placeholders` substitutes each one from `vars:`. sigmacatch
-# ships no variables, so every placeholder is unresolved, and the Sigma
-# specification (sigma-rules-specification.md, "Placeholders") requires a tool
-# that cannot resolve a placeholder to reject the rule.
+# feeds the configured `placeholders:` variables of `config.yaml` into those
+# vars; a placeholder with no configured variable stays unresolved, and the
+# Sigma specification (sigma-rules-specification.md, "Placeholders") requires
+# a tool that cannot resolve a placeholder to reject the rule.
 #
 # Without this rejection the rule reaches rsigma-eval, which substitutes the
 # placeholder from the event at match time: a missing field expands to "" and

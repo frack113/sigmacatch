@@ -6,8 +6,9 @@
 //! mode; the concrete `SigmahqRules` corpus is one implementation, not a
 //! dependency of the engine. No filtering, no skip sets — just the bare
 //! essentials for testing and validation. A rule that cannot be evaluated at
-//! all (an `|expand` placeholder no pipeline resolves) is rejected at load time
-//! and skipped with a warning, as the Sigma specification requires.
+//! all (an `|expand` placeholder that no configured variable resolves) is
+//! rejected at load time and skipped with a warning, as the Sigma specification
+//! requires.
 //!
 //! # Example
 //!
@@ -61,8 +62,8 @@ use uuid::Uuid;
 mod indexed_event;
 use indexed_event::IndexedEvent;
 
-/// Rejection policy for rules carrying an `|expand` placeholder no pipeline
-/// resolves (see the pipeline's own comment).
+/// Rejection policy for rules carrying an `|expand` placeholder that no
+/// configured variable resolves (see the pipeline's own comment).
 pub const PLACEHOLDER_PIPELINE: &str = include_str!("./pipelines/0_placeholders.yml");
 
 /// Windows logsource add_condition + change_logsource transformations.
@@ -316,9 +317,9 @@ fn add_rules_parallel(
 /// Split the load errors into genuine failures and rules the placeholder
 /// policy rejects, building a [`SkippedRule`] for each rejection.
 ///
-/// A rule whose `|expand` placeholder no pipeline resolves is rejected at load
-/// time, as the Sigma specification requires (#129). That is a skip, not a
-/// compile failure: one such upstream rule must not stop the engine.
+/// A rule whose `|expand` placeholder no configured variable resolves is
+/// rejected at load time, as the Sigma specification requires (#129). That is a
+/// skip, not a compile error: one such upstream rule must not stop the engine.
 fn split_placeholder_rejections(
     errors: Vec<(usize, EvalError)>,
     rules: &dyn RuleProvider,

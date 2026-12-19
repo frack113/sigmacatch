@@ -137,7 +137,7 @@ The five standard placeholders of the Sigma specification are
 `%Administrators%`, `%JumpServers%`, `%Workstations%`, `%Servers%` and
 `%DomainControllers%`; custom names are accepted too. Names must be non-empty
 and contain no `%`, `*`, `?`, `\` or whitespace (`Servers`, not `%Servers%`);
-values must be non-empty.
+every replacement value (a CSV item included) must be non-empty.
 
 A rule whose `|expand` placeholder is not configured is rejected at load time
 and skipped with a warning. The specification requires a tool that cannot
