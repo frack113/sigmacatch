@@ -1020,6 +1020,12 @@ impl DetectionEngine {
         self.correlation.is_some()
     }
 
+    /// True when `id` is an internal base rule of a multi-document correlation
+    /// file (no regression entry of its own).
+    pub fn is_internal_rule(&self, id: &Uuid) -> bool {
+        self.internal_rule_ids.contains(id)
+    }
+
     /// True when `id` is a base rule of an uncaptured correlation: it must not
     /// be retired from the engine until the correlation is captured.
     pub fn is_locked_rule(&self, id: &Uuid) -> bool {

@@ -10,4 +10,4 @@
 mod evtx;
 mod evtx_writer;
 
-pub use evtx::write_evtx;
+pub use evtx::{EvtxEvent, write_evtx, write_evtx_events};

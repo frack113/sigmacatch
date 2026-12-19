@@ -47,6 +47,177 @@ pub fn write_evtx(xml: &str, channel: &str, record_id: Option<u64>, path: &Path)
     }
 }
 
+/// One event of a multi-record EVTX file (a correlation sample).
+#[derive(Debug, Clone, Copy)]
+pub struct EvtxEvent<'a> {
+    /// Raw Winevt XML of the event.
+    pub xml: &'a str,
+    /// Event channel (the regression Path).
+    pub channel: &'a str,
+    /// Live-log record id when the event came from a live channel.
+    pub record_id: Option<u64>,
+}
+
+/// Write one EVTX file holding several events of the same channel.
+///
+/// When every event carries a live record id, Windows re-exports them in one
+/// `EvtExportLog` query (`EventRecordID=X or EventRecordID=Y`). Otherwise the
+/// pure-Rust writer encodes all records (in chunks of 64 KiB as needed).
+pub fn write_evtx_events(events: &[EvtxEvent<'_>], path: &Path) -> Result<()> {
+    let Some(first) = events.first() else {
+        return Err(RegressionError::Invalid(
+            "Cannot write EVTX: no events".to_string(),
+        ));
+    };
+    let channel = first.channel;
+    if events.iter().any(|event| event.channel != channel) {
+        return Err(RegressionError::Invalid(
+            "Cannot write EVTX: events span several channels (one file per Path)".to_string(),
+        ));
+    }
+    if channel.is_empty() {
+        return Err(RegressionError::Export(
+            "Cannot export EVTX: empty channel".to_string(),
+        ));
+    }
+
+    let ids: Option<Vec<u64>> = events.iter().map(|event| event.record_id).collect();
+    if let Some(ids) = ids {
+        return write_evtx_winevt_many(channel, &ids, path);
+    }
+
+    let records: Vec<(&str, u64)> = events
+        .iter()
+        .enumerate()
+        .map(|(i, event)| (event.xml, event.record_id.unwrap_or(i as u64 + 1)))
+        .collect();
+    write_evtx_pure_rust_many(&records, channel, path)
+}
+
+/// Re-export several live-log events of one channel in a single
+/// `EvtExportLog` query, with retry and re-parse validation.
+#[cfg(windows)]
+fn write_evtx_winevt_many(channel: &str, ids: &[u64], path: &Path) -> Result<()> {
+    use windows::Win32::System::EventLog::{
+        EvtExportLog, EvtExportLogChannelPath, EvtExportLogOverwrite,
+    };
+    use windows::core::HSTRING;
+
+    let path = sigma_regression::long_path(path);
+    let selector = ids
+        .iter()
+        .map(|id| format!("EventRecordID={id}"))
+        .collect::<Vec<_>>()
+        .join(" or ");
+    let query = format!("*[System[{selector}]]");
+
+    for attempt in 0..EVTX_EXPORT_MAX_ATTEMPTS {
+        // SAFETY: same contract as write_evtx_winevt: all HSTRINGs are valid
+        // NUL-terminated wide strings alive for the call.
+        let result = unsafe {
+            EvtExportLog(
+                None,
+                &HSTRING::from(channel),
+                &HSTRING::from(&query),
+                &HSTRING::from(path.as_os_str()),
+                EvtExportLogChannelPath.0 | EvtExportLogOverwrite.0,
+            )
+        };
+
+        match result {
+            Ok(()) => match exported_record_count(&path) {
+                Ok(count) if count >= ids.len() => {
+                    tracing::info!(
+                        "Wrote EVTX via EvtExportLog: {} (channel={}, {} records)",
+                        path.display(),
+                        channel,
+                        count
+                    );
+                    return Ok(());
+                }
+                Ok(count) => {
+                    tracing::warn!(
+                        "EvtExportLog produced {count} record(s) for {} (channel={}, expected {}, attempt {}): query matched too few records",
+                        path.display(),
+                        channel,
+                        ids.len(),
+                        attempt + 1
+                    );
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        "EvtExportLog wrote an unreadable EVTX for {} (channel={}, attempt {}): {}",
+                        path.display(),
+                        channel,
+                        attempt + 1,
+                        e
+                    );
+                }
+            },
+            Err(e) => {
+                tracing::warn!(
+                    "EvtExportLog failed for {} (channel={}, attempt {}): {}",
+                    path.display(),
+                    channel,
+                    attempt + 1,
+                    e
+                );
+            }
+        }
+
+        if attempt + 1 < EVTX_EXPORT_MAX_ATTEMPTS {
+            sleep(Duration::from_secs(
+                EVTX_EXPORT_BACKOFF_SECS[attempt as usize],
+            ));
+        }
+    }
+
+    if path.exists() {
+        let _ = std::fs::remove_file(&path);
+    }
+    Err(RegressionError::Export(format!(
+        "EvtExportLog produced too few records for {} (channel={}, expected {}) after {} attempts",
+        path.display(),
+        channel,
+        ids.len(),
+        EVTX_EXPORT_MAX_ATTEMPTS
+    )))
+}
+
+#[cfg(not(windows))]
+fn write_evtx_winevt_many(channel: &str, _ids: &[u64], _path: &Path) -> Result<()> {
+    Err(RegressionError::Export(format!(
+        "EvtExportLog is not available on non-Windows (channel={channel})"
+    )))
+}
+
+/// Write a multi-record EVTX with the pure-Rust writer and validate it.
+fn write_evtx_pure_rust_many(records: &[(&str, u64)], channel: &str, path: &Path) -> Result<()> {
+    let path = sigma_regression::long_path(path);
+    let result = crate::evtx_writer::write_evtx_records_from_xml(records, &path)
+        .map_err(|e| {
+            RegressionError::Export(format!("evtx-writer failed for {}: {e}", path.display()))
+        })
+        .and_then(|_| validate_evtx_structure(&path));
+    match result {
+        Ok(()) => {
+            tracing::info!(
+                "Wrote EVTX via evtx-writer: {} (channel={}, {} records)",
+                path.display(),
+                channel,
+                records.len()
+            );
+            Ok(())
+        }
+        Err(e) => {
+            if path.exists() {
+                let _ = std::fs::remove_file(&path);
+            }
+            Err(e)
+        }
+    }
+}
+
 /// Re-export a live-log event by record id + channel (`EvtExportLog`) with
 /// retry + re-parse validation.
 #[cfg(windows)]
@@ -198,6 +369,12 @@ fn write_evtx_pure_rust(xml: &str, channel: &str, rid: u64, path: &Path) -> Resu
 /// writer) produces the file and a full parse is the only reliable check.
 #[cfg(windows)]
 fn exported_has_records(path: &Path) -> Result<bool> {
+    exported_record_count(path).map(|count| count > 0)
+}
+
+/// Number of parseable records in an exported EVTX file.
+#[cfg(windows)]
+fn exported_record_count(path: &Path) -> Result<usize> {
     let path = sigma_regression::long_path(path);
     let events = sigmacatch_core::evtx_reader::parse_evtx_file(&path).map_err(|e| {
         RegressionError::Invalid(format!(
@@ -205,7 +382,7 @@ fn exported_has_records(path: &Path) -> Result<bool> {
             path.display()
         ))
     })?;
-    Ok(!events.is_empty())
+    Ok(events.len())
 }
 
 /// Full structural validation for EVTX files written by the pure-Rust
@@ -243,6 +420,54 @@ mod tests {
         )
         .unwrap();
         assert!(validate_evtx_structure(&path).is_ok());
+    }
+
+    #[test]
+    fn test_write_evtx_events_writes_several_records() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("events.evtx");
+        let xml2 = SAMPLE_XML.replace("<EventID>106</EventID>", "<EventID>107</EventID>");
+        write_evtx_events(
+            &[
+                EvtxEvent {
+                    xml: SAMPLE_XML,
+                    channel: "Microsoft-Windows-TaskScheduler/Operational",
+                    record_id: None,
+                },
+                EvtxEvent {
+                    xml: &xml2,
+                    channel: "Microsoft-Windows-TaskScheduler/Operational",
+                    record_id: None,
+                },
+            ],
+            &path,
+        )
+        .unwrap();
+        let events = sigmacatch_core::evtx_reader::parse_evtx_file(&path).unwrap();
+        assert_eq!(events.len(), 2);
+    }
+
+    #[test]
+    fn test_write_evtx_events_refuses_mixed_channels() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("events.evtx");
+        let err = write_evtx_events(
+            &[
+                EvtxEvent {
+                    xml: SAMPLE_XML,
+                    channel: "A/Operational",
+                    record_id: None,
+                },
+                EvtxEvent {
+                    xml: SAMPLE_XML,
+                    channel: "B/Operational",
+                    record_id: None,
+                },
+            ],
+            &path,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("several channels"));
     }
 
     #[test]
