@@ -118,7 +118,9 @@ mapped onto that telemetry and never matches.
 **Fix:** give the rule `service: connection` or `service: dns`. The routed rule
 then matches the Sysmon-schema telemetry collected on Windows (ETW/driver) and
 Linux (eBPF). Fields with no collected equivalent (`event.duration`,
-`source.bytes`, `network.community_id`, …) stay unmapped and do not match.
+`source.bytes`, `source.packets`, `network.state`, `network.history`, DNS
+ids/flags/answers TTL, …) stay unmapped and do not match; macOS has no IP
+network telemetry input.
 
 ## A rule stops being re-captured after failures
 

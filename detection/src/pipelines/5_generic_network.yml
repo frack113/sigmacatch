@@ -10,7 +10,8 @@
 #   - rewrite the logsource to the concrete category and `service: sysmon`.
 # Product stays unset, so the rule matches both the Windows and Linux events.
 # Fields the collected events do not carry (event.duration, byte/packet
-# counters, network.community_id, ...) stay unmapped and never match.
+# counters, network.state/history, DNS ids/flags/answers TTL, ...) stay
+# unmapped and never match.
 name: generic_network
 priority: 5
 
@@ -33,6 +34,8 @@ transformations:
       destination.ip: Event.EventData.DestinationIp
       destination.port: Event.EventData.DestinationPort
       network.transport: Event.EventData.Protocol
+      network.type: Event.EventData.NetworkType
+      network.community_id: Event.EventData.CommunityId
     rule_conditions:
       - type: logsource
         category: network
@@ -61,6 +64,7 @@ transformations:
     type: field_name_mapping
     mapping:
       dns.question.name: Event.EventData.QueryName
+      dns.question.type: Event.EventData.QueryType
       dns.answers.data: Event.EventData.QueryResults
     rule_conditions:
       - type: logsource

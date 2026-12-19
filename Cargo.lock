@@ -2371,6 +2371,7 @@ version = "0.10.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "base64",
  "dunce",
  "evtx",
  "linux-audit-parser",

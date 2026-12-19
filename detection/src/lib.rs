@@ -1066,10 +1066,12 @@ logsource:
   service: connection
 detection:
   selection:
-    source.ip: 10.0.0.5
-    destination.ip|cidr: 203.0.113.0/24
-    destination.port: 443
+    source.ip: 128.232.110.120
+    destination.ip|cidr: 66.35.250.0/24
+    destination.port: 80
     network.transport: tcp
+    network.type: ipv4
+    network.community_id: "1:LQU9qZlK+B5F3KDmev6m5PMibrg="
   condition: selection
 "#,
         )
@@ -1088,9 +1090,12 @@ detection:
                     },
                     "EventData": {
                         "SourceIp": source_ip,
-                        "DestinationIp": "203.0.113.10",
-                        "DestinationPort": "443",
-                        "Protocol": "tcp"
+                        "SourcePort": "34855",
+                        "DestinationIp": "66.35.250.204",
+                        "DestinationPort": "80",
+                        "Protocol": "tcp",
+                        "NetworkType": "ipv4",
+                        "CommunityId": "1:LQU9qZlK+B5F3KDmev6m5PMibrg="
                     }
                 }
             });
@@ -1099,12 +1104,12 @@ detection:
             event
         };
 
-        engine.put_events(vec![event(3, "10.0.0.5")]);
+        engine.put_events(vec![event(3, "128.232.110.120")]);
         engine.process_events();
         assert_eq!(engine.get_alerts().len(), 1);
 
         // Wrong source IP and a DNS event must not match.
-        engine.put_events(vec![event(3, "10.0.0.9"), event(22, "10.0.0.5")]);
+        engine.put_events(vec![event(3, "10.0.0.9"), event(22, "128.232.110.120")]);
         engine.process_events();
         assert_eq!(engine.get_alerts().len(), 0);
     }
@@ -1129,6 +1134,7 @@ logsource:
 detection:
   selection:
     dns.question.name|endswith: '.evil.example'
+    dns.question.type: A
   condition: selection
 "#,
         )
@@ -1146,7 +1152,8 @@ detection:
                     },
                     "EventData": {
                         "QueryName": query,
-                        "QueryStatus": "0"
+                        "QueryStatus": "0",
+                        "QueryType": "A"
                     }
                 }
             });
