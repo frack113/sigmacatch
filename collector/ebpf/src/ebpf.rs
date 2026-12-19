@@ -134,8 +134,21 @@ const ATTACHMENTS: &[(&str, &str, &str, bool)] = &[
         "sys_exit_finit_module",
         false,
     ),
-    // init_module tracepoints disabled: attaching them caused a startup segfault on the
-    // AlmaLinux test VM (investigation pending). Probe handlers remain in the BPF object.
+    // Legacy init_module passes the module image in user memory, not an fd, so
+    // the resulting EID 6 event carries ImageLoaded "-"; both tracepoints are
+    // best-effort like finit_module.
+    (
+        "sys_enter_init_module",
+        "syscalls",
+        "sys_enter_init_module",
+        false,
+    ),
+    (
+        "sys_exit_init_module",
+        "syscalls",
+        "sys_exit_init_module",
+        false,
+    ),
     (
         "sys_enter_delete_module",
         "syscalls",
@@ -720,6 +733,15 @@ mod tests {
                 .any(|window| window == EVENTS_ABI_MAP.as_bytes()),
             "embedded probe object is missing the {EVENTS_ABI_MAP} ABI marker"
         );
+    }
+
+    #[test]
+    fn init_module_tracepoints_are_attached() {
+        // Re-enabling these two attachments (#189) must not silently regress:
+        // legacy init_module loads are captured through them.
+        let names: Vec<&str> = ATTACHMENTS.iter().map(|(name, ..)| *name).collect();
+        assert!(names.contains(&"sys_enter_init_module"));
+        assert!(names.contains(&"sys_exit_init_module"));
     }
 
     #[test]

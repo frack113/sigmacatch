@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Collectors: network and DNS telemetry enriched for the generic vocabulary. Linux eBPF resolves the socket from the `/proc/<pid>/net` table that holds it, so `Protocol` is `tcp` or `udp` instead of a hard-coded `tcp` (UDP sends also resolve their local source endpoint), and EID 3 events gain `CommunityId` (Community ID v1, `common/core/src/util.rs` `community_id`) and `NetworkType` (`ipv4`/`ipv6`). Windows ETW network events gain `CommunityId` and `NetworkType`; Windows EID 22 adds `QueryType` from the DNS-Client `QueryType`, and Linux eBPF EID 22 parses the question QTYPE into `QueryType` (`dns_type_name`). macOS Endpoint Security exposes no IP network event, so macOS network telemetry stays out of scope without a new input.
 - Detection: `|expand` placeholders are resolved from the new `placeholders:` block of `config.yaml` — name without the surrounding `%…%` mapped to a non-empty list, a scalar string, or a comma-separated list (split and trimmed, the common form), custom names accepted, the five standard names (`Administrators`, `JumpServers`, `Workstations`, `Servers`, `DomainControllers`) documented in the config reference. Unconfigured placeholders still reject the rule at load time and are skipped with a warning that now points at `placeholders:` (the engine and `--dry-run` texts replace the old "sigmacatch ships no placeholder variables"). Configured values are hashed into the HIR cache key (`sigmacatch-hir-cache-v3`), so changing them invalidates a warm-start cache instead of reusing stale expansions. (#194)
 
+### Fixed
+
+- eBPF: the `sys_enter_init_module` and `sys_exit_init_module` tracepoints are attached again. Legacy `init_module` loads (no fd; `ImageLoaded` is `-`) are captured as EID 6 `driver_load` again alongside `finit_module`. Both probes attach cleanly on the AlmaLinux 10 VM (kernel 6.12.0-211.55.1.el10_2, aya 0.16, 99 tracepoints) and a failed `init_module` syscall exercises both handlers without a crash. (#189)
+
 ## [0.9.1] - 2026-12-18
 
 ### Added
