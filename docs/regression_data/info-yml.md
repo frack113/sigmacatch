@@ -69,6 +69,8 @@ EVTX per channel on Windows, one `.log` per log file on Linux), all of the same
 `type` — formats are never mixed. The `rules` list names only the correlation
 rule; its base rules are resolved from the rule tree and are not listed here.
 A single-file entry stays a plain string, so existing documents are unchanged.
+Files are named after their Path: `Security.evtx`,
+`Microsoft-Windows-Sysmon%4Operational.evtx`, `audit.log`, `<provider>.json`.
 
 ## Examples
 
