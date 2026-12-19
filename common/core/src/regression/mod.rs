@@ -83,13 +83,17 @@ pub fn committed_rule_ids(dir: &Path, format: DataFormat) -> Vec<Uuid> {
             let Some(info) = InfoYml::load(&path).ok() else {
                 return Vec::new();
             };
-            let Some(sample) = resolve_entry_data_file(&path, &info) else {
+            let Some(samples) = resolve_entry_data_files(&path, &info) else {
                 return Vec::new();
             };
-            let matches_format = sample
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case(format.ext()));
-            if !matches_format || !data_file_present(&sample) {
+            let usable = !samples.is_empty()
+                && samples.iter().all(|sample| {
+                    sample
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case(format.ext()))
+                        && data_file_present(sample)
+                });
+            if !usable {
                 return Vec::new();
             }
             info.rules.iter().map(|rule| rule.id).collect()
@@ -148,19 +152,31 @@ pub fn resolve_declared_path(base: &Path, declared: &str) -> Option<PathBuf> {
     None
 }
 
-/// Data file of one `info.yml`: the path declared by its first resolving test
-/// case, else `<rule_id>.<ext>` next to `info.yml` for a pre-6471 entry that
-/// names its data file only by rule id.
-pub fn resolve_entry_data_file(info_path: &Path, info: &InfoYml) -> Option<PathBuf> {
+/// Every data file of one `info.yml`: the paths declared by its first test case
+/// that resolves all of them, else `<rule_id>.<ext>` next to `info.yml` for a
+/// pre-6471 entry that names its data file only by rule id.
+///
+/// A test case with a `path` list yields one entry per declared path; the entry
+/// only counts as present when every file of the list is there.
+pub fn resolve_entry_data_files(info_path: &Path, info: &InfoYml) -> Option<Vec<PathBuf>> {
     let dir = info_path.parent()?;
-    if let Some(declared) = info
-        .test_cases
-        .iter()
-        .find_map(|case| resolve_declared_path(dir, &case.path))
-    {
+    if let Some(declared) = info.test_cases.iter().find_map(|case| {
+        case.path
+            .paths()
+            .iter()
+            .map(|declared| resolve_declared_path(dir, declared))
+            .collect::<Option<Vec<PathBuf>>>()
+    }) {
         return Some(declared);
     }
-    resolve_data_file(dir, &info.rules.first()?.id)
+    resolve_data_file(dir, &info.rules.first()?.id).map(|path| vec![path])
+}
+
+/// First data file of one `info.yml` (see [`resolve_entry_data_files`]).
+pub fn resolve_entry_data_file(info_path: &Path, info: &InfoYml) -> Option<PathBuf> {
+    resolve_entry_data_files(info_path, info)?
+        .into_iter()
+        .next()
 }
 
 /// Recursively list every parsable `info.yml` under `dir`, sorted.

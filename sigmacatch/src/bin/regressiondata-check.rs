@@ -204,14 +204,30 @@ fn check_entry(
             format!("test[{case_idx}] {}", case.name)
         };
 
+        // A correlation test lists one file per Path. Replaying several files
+        // as one chronological stream is not implemented yet: report it
+        // explicitly instead of silently checking only the first file.
+        if case.path.is_multi() {
+            r.total += 1;
+            r.failed.push(CheckFail {
+                rule_name: entry.rule_name.clone(),
+                error: format!(
+                    "{label}: multiple sample paths ({}) — multi-path replay not supported yet",
+                    case.path.display()
+                ),
+            });
+            continue;
+        }
+        let declared = case.path.first().unwrap_or_default();
+
         // `validate_declared_tests` resolved every path above, so a failure
         // here can only be a race with the filesystem.
-        let Some(data_path) = sigmacatch::regression::resolve_declared_path(info_dir, &case.path)
+        let Some(data_path) = sigmacatch::regression::resolve_declared_path(info_dir, declared)
         else {
             r.total += 1;
             r.failed.push(CheckFail {
                 rule_name: entry.rule_name.clone(),
-                error: format!("{label}: path not found: {}", case.path),
+                error: format!("{label}: path not found: {declared}"),
             });
             continue;
         };
@@ -276,7 +292,7 @@ fn check_entry(
         };
 
         if events.is_empty() {
-            let msg = format!("{label}: EMPTY — no events produced from {}", case.path);
+            let msg = format!("{label}: EMPTY — no events produced from {declared}");
             if ignore_invalid {
                 r.ignored += 1;
             } else {
@@ -687,13 +703,21 @@ fn out_of_spec_types(regression: &SigmahqRegression) -> BTreeMap<&str, usize> {
 fn validate_declared_tests(info: &InfoYml, info_dir: &Path) -> Vec<String> {
     let mut errors = Vec::new();
     for (i, test) in info.test_cases.iter().enumerate() {
-        let data = sigmacatch::regression::resolve_declared_path(info_dir, &test.path);
-        match data {
-            None => errors.push(format!("test[{i}] path not found: {}", test.path)),
-            Some(ref data) if std::fs::metadata(data).is_ok_and(|m| m.len() == 0) => {
-                errors.push(format!("test[{i}] data file is empty: {}", test.path));
+        let multi = test.path.is_multi();
+        for (j, declared) in test.path.paths().iter().enumerate() {
+            let where_ = if multi {
+                format!("test[{i}] path[{j}]")
+            } else {
+                format!("test[{i}]")
+            };
+            let data = sigmacatch::regression::resolve_declared_path(info_dir, declared);
+            match data {
+                None => errors.push(format!("{where_} path not found: {declared}")),
+                Some(ref data) if std::fs::metadata(data).is_ok_and(|m| m.len() == 0) => {
+                    errors.push(format!("{where_} data file is empty: {declared}"));
+                }
+                Some(_) => {}
             }
-            Some(_) => {}
         }
         // A test case's `pipelines` override the document-level fallback.
         let fallback = test
@@ -1187,6 +1211,34 @@ mod tests {
              \x20     match_count: 1\n      pipelines:\n{pad}- {pipeline}\n\
              \x20     filters:\n{pad}- {filter}\n      path: {ENTRY_REL}/{ENTRY_ID}.json\n"
         )
+    }
+
+    /// A correlation test lists one file per Path under `path`. Validation
+    /// checks every element; replay reports the multi-path test explicitly
+    /// instead of silently checking only the first file.
+    #[test]
+    fn validate_declared_tests_checks_every_path_of_a_list() {
+        let tmp = fresh_tmp("regressiondata-check-test-path-list");
+        let list_info = format!(
+            "id: {ROOT_ID}\ndescription: N/A\ndate: 2025-12-25\nauthor: t\n\
+             rules:\n    - id: {ENTRY_ID}\n\
+             test_cases:\n    - name: Positive Detection Test\n      type: json\n      match_count: 1\n\
+             \x20     path:\n          - {ENTRY_REL}/a.json\n          - {ENTRY_REL}/b.json\n"
+        );
+        let (regression, _sigma_root, dir) = setup_entry(&tmp, &list_info, &["a.json", "b.json"]);
+        let info = regression.get_info(0).unwrap();
+        assert_eq!(validate_declared_tests(info, &dir), Vec::<String>::new());
+        assert!(info.test_cases[0].path.is_multi());
+
+        // One missing element must fail, naming its position.
+        fs::remove_file(dir.join("b.json")).unwrap();
+        let errors = validate_declared_tests(info, &dir);
+        assert_eq!(errors.len(), 1);
+        assert!(
+            errors[0].contains("path[1]") && errors[0].contains("b.json"),
+            "got: {errors:?}"
+        );
+        fs::remove_dir_all(&tmp).unwrap();
     }
 
     #[test]

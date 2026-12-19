@@ -20,7 +20,7 @@ use sigma_regression::info::{InfoYml, TestConfig};
 use sigma_regression::logtype::LogType;
 use sigmacatch_core::regression::{
     RegressionError, RegressionSink, RegressionSinkFactory, Result, clean_path, data_file_present,
-    load_all, parse_json_stream, resolve_entry_data_file,
+    load_all, parse_json_stream, resolve_entry_data_file, resolve_entry_data_files,
 };
 use sigmacatch_core::types::{Alert, RegressionHeader};
 use std::collections::{HashMap, HashSet};
@@ -272,11 +272,14 @@ impl SigmahqRegression {
             .iter()
             .filter_map(|(info_path, info, _)| {
                 let rule_id = info.rules.first().map(|m| m.id)?;
-                let data = resolve_entry_data_file(info_path, info)?;
-                let matches_format = data
-                    .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case(self.format.ext()));
-                (matches_format && data_file_present(&data)).then_some(rule_id)
+                let files = resolve_entry_data_files(info_path, info)?;
+                let usable = !files.is_empty()
+                    && files.iter().all(|data| {
+                        data.extension()
+                            .is_some_and(|ext| ext.eq_ignore_ascii_case(self.format.ext()))
+                            && data_file_present(data)
+                    });
+                usable.then_some(rule_id)
             })
             .collect()
     }
@@ -547,8 +550,9 @@ impl RegressionData {
             return Occupancy::Unreadable;
         };
         let owns = info.rules.iter().any(|r| r.id == self.header.rule_id)
-            && resolve_entry_data_file(&info_path, &info)
-                .is_some_and(|sample| data_file_present(&sample));
+            && resolve_entry_data_files(&info_path, &info).is_some_and(|samples| {
+                !samples.is_empty() && samples.iter().all(|sample| data_file_present(sample))
+            });
         if owns {
             Occupancy::Owned
         } else {
@@ -1082,7 +1086,7 @@ mod tests {
             "Microsoft-Windows-Kernel-Process"
         );
         assert_eq!(
-            info.test_cases[0].path,
+            info.test_cases[0].path.display(),
             format!("regression_data/rules/{rule_id}/{rule_id}.evtx")
         );
 
@@ -1156,7 +1160,10 @@ mod tests {
                 "add_json_output={add_json}: type must match the .evtx data file"
             );
             assert!(
-                info.test_cases[0].path.ends_with(".evtx"),
+                info.test_cases[0]
+                    .path
+                    .first()
+                    .is_some_and(|path| path.ends_with(".evtx")),
                 "add_json_output={add_json}: path must point at the .evtx data file"
             );
         }
@@ -1437,7 +1444,7 @@ mod tests {
         assert_eq!(info.test_cases[0].test_type, "log");
         assert_eq!(info.test_cases[0].provider, "auditd");
         assert_eq!(
-            info.test_cases[0].path,
+            info.test_cases[0].path.display(),
             format!("regression_data/rules/{rule_id}/{rule_id}.log")
         );
 
