@@ -40,6 +40,10 @@ mod attack;
 // SigmahqRules::new_from_path() for tests with custom directories.
 
 use crate::util::to_hex;
+use rsigma_parser::{
+    AbsenceKind, ConditionOperator, CorrelationCondition, CorrelationRule, CorrelationType,
+    analyze_absence,
+};
 use sha1::{Digest, Sha1};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -95,11 +99,38 @@ impl SigmaFilterConfig {
     }
 }
 
+/// Correlation-loading limits applied while reading a rule tree.
+#[derive(Debug, Clone, Copy)]
+pub struct CorrelationLoadConfig {
+    /// Keep correlation rules instead of dropping them.
+    pub enabled: bool,
+    /// Largest capturable `timespan`, in seconds.
+    pub max_timespan_secs: u64,
+    /// Largest capturable contributing-event count.
+    pub event_count_max: usize,
+}
+
+impl Default for CorrelationLoadConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            max_timespan_secs: 15 * 60,
+            event_count_max: 100,
+        }
+    }
+}
+
 /// In-memory rule set with per-rule paths and load statistics.
 #[derive(Debug, Clone, Default)]
 pub struct SigmahqRules {
     rules: Vec<SigmaRule>,
     rule_paths: HashMap<Uuid, PathBuf>,
+    /// Correlation rules kept when correlation capture is enabled.
+    correlations: Vec<CorrelationRule>,
+    /// Correlation id → source file path.
+    correlation_paths: HashMap<Uuid, PathBuf>,
+    /// Base-rule ids that are internal to a multi-document correlation file.
+    internal_rule_ids: HashSet<Uuid>,
     stats: LoadStats,
     /// Rule id -> digest of the YAML file the rule was loaded from (see
     /// [`source_digest`]). Lets [`Self::fingerprint`] avoid re-serializing
@@ -167,6 +198,74 @@ fn source_digest(content: &str) -> String {
     to_hex(&hasher.finalize())
 }
 
+/// Why a correlation rule cannot be captured live.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum CorrelationSkip {
+    /// Deadman absence form: there is no positive event to sample.
+    Deadman,
+    /// `timespan` exceeds the configured maximum (actual seconds, max seconds).
+    Timespan(u64, u64),
+    /// The condition requires more events than `event_count_max`
+    /// (required events, maximum).
+    EventCount(u64, usize),
+    /// The condition shape cannot be captured as an absence sample.
+    Unsupported(String),
+}
+
+/// Decide whether a correlation rule is capturable under `config`.
+fn classify_correlation(
+    correlation: &CorrelationRule,
+    config: &CorrelationLoadConfig,
+) -> std::result::Result<(), CorrelationSkip> {
+    match analyze_absence(correlation) {
+        Ok(Some(shape)) if shape.kind == AbsenceKind::Deadman => {
+            return Err(CorrelationSkip::Deadman);
+        }
+        Ok(_) => {}
+        Err(e) => return Err(CorrelationSkip::Unsupported(e.to_string())),
+    }
+    if correlation.timespan.seconds > config.max_timespan_secs {
+        return Err(CorrelationSkip::Timespan(
+            correlation.timespan.seconds,
+            config.max_timespan_secs,
+        ));
+    }
+    if let Some(required) = correlation_required_events(correlation)
+        && required > config.event_count_max as u64
+    {
+        return Err(CorrelationSkip::EventCount(
+            required,
+            config.event_count_max,
+        ));
+    }
+    Ok(())
+}
+
+/// Smallest number of contributing events a correlation needs, when the rule
+/// type makes that number knowable from the document.
+fn correlation_required_events(correlation: &CorrelationRule) -> Option<u64> {
+    match correlation.correlation_type {
+        CorrelationType::EventCount | CorrelationType::ValueCount => match &correlation.condition {
+            CorrelationCondition::Threshold { predicates, .. } => predicates
+                .iter()
+                .filter_map(|(op, value)| match op {
+                    ConditionOperator::Gte | ConditionOperator::Eq => Some(*value),
+                    ConditionOperator::Gt => value.checked_add(1),
+                    _ => None,
+                })
+                .max(),
+            CorrelationCondition::Extended(_) => None,
+        },
+        CorrelationType::Temporal | CorrelationType::TemporalOrdered => {
+            match analyze_absence(correlation) {
+                Ok(Some(shape)) => Some(shape.positive_refs.len().max(1) as u64),
+                _ => Some(correlation.rules.len().max(1) as u64),
+            }
+        }
+        _ => None,
+    }
+}
+
 /// True when the rule uses the product-less generic `category: network`
 /// logsource (Sigma v2.1.0, services `connection` and `dns`).
 fn is_generic_network_rule(rule: &SigmaRule) -> bool {
@@ -208,6 +307,15 @@ impl SigmahqRules {
 
     /// Load rules from an explicit sigma repository root.
     pub fn new_from_path(sigma_path: &Path) -> Result<Self, RulesError> {
+        Self::new_from_path_with_correlations(sigma_path, CorrelationLoadConfig::default())
+    }
+
+    /// Load rules from an explicit sigma repository root, with the
+    /// correlation-loading policy applied.
+    pub fn new_from_path_with_correlations(
+        sigma_path: &Path,
+        correlation_config: CorrelationLoadConfig,
+    ) -> Result<Self, RulesError> {
         let dirs = find_rules_dirs(sigma_path)?;
         if dirs.is_empty() {
             return Err(RulesError::NoRulesDirs(sigma_path.to_path_buf()));
@@ -218,6 +326,12 @@ impl SigmahqRules {
         let mut skipped_parse_errors: u64 = 0;
         let mut skipped_timeframes: u64 = 0;
         let mut dropped_correlations: u64 = 0;
+        let mut kept_correlations: u64 = 0;
+        let mut skipped_deadman: u64 = 0;
+        let mut skipped_timespan: u64 = 0;
+        let mut skipped_event_count: u64 = 0;
+        let mut skipped_unsupported: u64 = 0;
+        let mut internal_base_rules: u64 = 0;
         let mut dropped_filters: u64 = 0;
         let mut out_of_scope_network: u64 = 0;
         for dir in &dirs {
@@ -264,18 +378,108 @@ impl SigmahqRules {
                                                 }
                                             }
                                         }
-                                        // Correlation documents are parsed
-                                        // but not evaluated by sigmacatch
-                                        // yet: count and warn so the loss is
-                                        // never silent.
+                                        // Correlation documents: dropped with
+                                        // a counter when capture is disabled;
+                                        // otherwise kept only when capturable,
+                                        // with a warning per skip reason.
+                                        let mut kept_in_file: Vec<CorrelationRule> = Vec::new();
                                         for correlation in &parsed.correlations {
-                                            dropped_correlations += 1;
-                                            tracing::warn!(
-                                                "Correlation rule {:?} at {path:?} dropped — \
-                                                 sigmacatch does not evaluate correlation \
-                                                 documents yet",
-                                                correlation.title
-                                            );
+                                            if !correlation_config.enabled {
+                                                dropped_correlations += 1;
+                                                tracing::warn!(
+                                                    "Correlation rule {:?} at {path:?} dropped — \
+                                                     correlation capture is disabled \
+                                                     (regression.correlation: false)",
+                                                    correlation.title
+                                                );
+                                                continue;
+                                            }
+                                            match classify_correlation(
+                                                correlation,
+                                                &correlation_config,
+                                            ) {
+                                                Ok(()) => {
+                                                    kept_correlations += 1;
+                                                    kept_in_file.push(correlation.clone());
+                                                }
+                                                Err(CorrelationSkip::Deadman) => {
+                                                    skipped_deadman += 1;
+                                                    tracing::warn!(
+                                                        "Correlation rule {:?} at {path:?} \
+                                                         skipped — deadman correlations are \
+                                                         not captured (a sample would be empty)",
+                                                        correlation.title
+                                                    );
+                                                }
+                                                Err(CorrelationSkip::Timespan(_, max)) => {
+                                                    skipped_timespan += 1;
+                                                    tracing::warn!(
+                                                        "Correlation rule {:?} at {path:?} \
+                                                         skipped — timespan {} exceeds \
+                                                         regression.correlation_max_timespan \
+                                                         ({}s)",
+                                                        correlation.title,
+                                                        correlation.timespan.original,
+                                                        max
+                                                    );
+                                                }
+                                                Err(CorrelationSkip::EventCount(required, max)) => {
+                                                    skipped_event_count += 1;
+                                                    tracing::warn!(
+                                                        "Correlation rule {:?} at {path:?} \
+                                                         skipped — needs {required} events, more \
+                                                         than regression.event_count_max ({max})",
+                                                        correlation.title
+                                                    );
+                                                }
+                                                Err(CorrelationSkip::Unsupported(why)) => {
+                                                    skipped_unsupported += 1;
+                                                    tracing::warn!(
+                                                        "Correlation rule {:?} at {path:?} \
+                                                         skipped — absence condition cannot be \
+                                                         captured: {why}",
+                                                        correlation.title
+                                                    );
+                                                }
+                                            }
+                                        }
+                                        // Base rules of a kept correlation that
+                                        // live in the same file are internal:
+                                        // they feed the correlation but never
+                                        // produce regression data of their own.
+                                        if !kept_in_file.is_empty() {
+                                            let refs: HashSet<&str> = kept_in_file
+                                                .iter()
+                                                .flat_map(|c| c.rules.iter().map(String::as_str))
+                                                .collect();
+                                            for rule in &parsed.rules {
+                                                let referenced =
+                                                    rule.id
+                                                        .as_deref()
+                                                        .is_some_and(|id| refs.contains(id))
+                                                        || rule.name.as_deref().is_some_and(
+                                                            |name| refs.contains(name),
+                                                        );
+                                                if referenced
+                                                    && let Some(uuid) = rule
+                                                        .id
+                                                        .as_deref()
+                                                        .and_then(|id| Uuid::parse_str(id).ok())
+                                                    && set.internal_rule_ids.insert(uuid)
+                                                {
+                                                    internal_base_rules += 1;
+                                                }
+                                            }
+                                        }
+                                        for correlation in kept_in_file {
+                                            if let Some(uuid) = correlation
+                                                .id
+                                                .as_deref()
+                                                .and_then(|id| Uuid::parse_str(id).ok())
+                                            {
+                                                set.correlation_paths.insert(uuid, path.clone());
+                                            }
+                                            set.correlations.push(correlation);
                                         }
                                         // Filter documents are parsed but not
                                         // applied by sigmacatch yet: count and
@@ -355,6 +559,12 @@ impl SigmahqRules {
         set.stats.rules_parse_failed = skipped_parse_errors;
         set.stats.rules_timeframe_ignored = skipped_timeframes;
         set.stats.correlation_rules_dropped = dropped_correlations;
+        set.stats.correlations_loaded = kept_correlations;
+        set.stats.correlation_rules_skipped_deadman = skipped_deadman;
+        set.stats.correlation_rules_skipped_timespan = skipped_timespan;
+        set.stats.correlation_rules_skipped_event_count = skipped_event_count;
+        set.stats.correlation_rules_skipped_unsupported = skipped_unsupported;
+        set.stats.internal_base_rules = internal_base_rules;
         set.stats.filter_rules_dropped = dropped_filters;
         set.stats.network_rules_out_of_scope = out_of_scope_network;
         if skipped_dupes > 0 {
@@ -369,8 +579,17 @@ impl SigmahqRules {
         }
         if dropped_correlations > 0 {
             tracing::warn!(
-                "{dropped_correlations} correlation rule(s) dropped — sigmacatch does not \
-                 evaluate correlation documents yet"
+                "{dropped_correlations} correlation rule(s) dropped — correlation capture is \
+                 disabled (regression.correlation: false)"
+            );
+        }
+        let skipped_correlations =
+            skipped_deadman + skipped_timespan + skipped_event_count + skipped_unsupported;
+        if skipped_correlations > 0 {
+            tracing::warn!(
+                "{skipped_correlations} correlation rule(s) skipped — {skipped_deadman} deadman, \
+                 {skipped_timespan} over correlation_max_timespan, {skipped_event_count} over \
+                 event_count_max, {skipped_unsupported} unsupported absence shape"
             );
         }
         if dropped_filters > 0 {
@@ -460,10 +679,46 @@ impl SigmahqRules {
             }
         }
 
+        // A correlation carries no logsource of its own: it stays only when
+        // every base rule it references survived the filter. Otherwise it can
+        // never fire, or would reference rules the engine no longer has.
+        let kept_rule_ids: HashSet<&str> = rules.iter().filter_map(|r| r.id.as_deref()).collect();
+        let kept_rule_names: HashSet<&str> =
+            rules.iter().filter_map(|r| r.name.as_deref()).collect();
+        let mut correlations: Vec<CorrelationRule> = Vec::new();
+        let mut dropped_correlations_filtered = 0u64;
+        for correlation in self.correlations {
+            let all_present = correlation.rules.iter().all(|reference| {
+                kept_rule_ids.contains(reference.as_str())
+                    || kept_rule_names.contains(reference.as_str())
+            });
+            if all_present {
+                correlations.push(correlation);
+            } else {
+                dropped_correlations_filtered += 1;
+                tracing::warn!(
+                    "Correlation rule {:?} dropped by the rule filter — one of its base rules \
+                     was filtered out",
+                    correlation.title
+                );
+            }
+        }
+        let correlations_loaded = correlations.len() as u64;
+        let kept_correlation_ids: HashSet<String> =
+            correlations.iter().filter_map(|c| c.id.clone()).collect();
+        let correlation_paths: HashMap<Uuid, PathBuf> = self
+            .correlation_paths
+            .into_iter()
+            .filter(|(id, _)| kept_correlation_ids.contains(&id.to_string()))
+            .collect();
+
         let rules_loaded = rules.len() as u64;
         Self {
             rules,
             rule_paths,
+            correlations,
+            correlation_paths,
+            internal_rule_ids: self.internal_rule_ids,
             source_digests: self.source_digests,
             stats: LoadStats {
                 rules_loaded,
@@ -477,6 +732,17 @@ impl SigmahqRules {
                 rules_parse_failed: self.stats.rules_parse_failed,
                 rules_timeframe_ignored: self.stats.rules_timeframe_ignored,
                 correlation_rules_dropped: self.stats.correlation_rules_dropped,
+                correlations_loaded,
+                correlation_rules_skipped_deadman: self.stats.correlation_rules_skipped_deadman,
+                correlation_rules_skipped_timespan: self.stats.correlation_rules_skipped_timespan,
+                correlation_rules_skipped_event_count: self
+                    .stats
+                    .correlation_rules_skipped_event_count,
+                correlation_rules_skipped_unsupported: self
+                    .stats
+                    .correlation_rules_skipped_unsupported,
+                correlation_rules_filtered: dropped_correlations_filtered,
+                internal_base_rules: self.stats.internal_base_rules,
                 filter_rules_dropped: self.stats.filter_rules_dropped,
                 network_rules_out_of_scope: self.stats.network_rules_out_of_scope,
             },
@@ -486,6 +752,48 @@ impl SigmahqRules {
     /// Borrowed view of the loaded rules.
     pub fn rules(&self) -> &[SigmaRule] {
         &self.rules
+    }
+
+    /// Correlation rules kept for evaluation.
+    pub fn correlations(&self) -> &[CorrelationRule] {
+        &self.correlations
+    }
+
+    /// Source file path of each kept correlation id.
+    pub fn correlation_paths(&self) -> &HashMap<Uuid, PathBuf> {
+        &self.correlation_paths
+    }
+
+    /// Source file path for one correlation id.
+    pub fn get_correlation_path(&self, id: &Uuid) -> Option<&Path> {
+        self.correlation_paths.get(id).map(|p| p.as_path())
+    }
+
+    /// True when the rule is an internal base rule of a multi-document
+    /// correlation file: it feeds its correlation but never produces
+    /// regression data of its own.
+    pub fn is_internal_rule(&self, id: &Uuid) -> bool {
+        self.internal_rule_ids.contains(id)
+    }
+
+    /// Ids of the internal base rules.
+    pub fn internal_rule_ids(&self) -> &HashSet<Uuid> {
+        &self.internal_rule_ids
+    }
+
+    /// Drop the correlation with this id; returns true when something was
+    /// removed.
+    pub fn remove_correlation(&mut self, id: &Uuid) -> bool {
+        let id_str = id.to_string();
+        let before = self.correlations.len();
+        self.correlations
+            .retain(|c| c.id.as_deref() != Some(id_str.as_str()));
+        self.correlation_paths.remove(id);
+        let removed = self.correlations.len() != before;
+        if removed {
+            self.stats.correlations_loaded = self.correlations.len() as u64;
+        }
+        removed
     }
 
     /// Consume the set, returning the rules.
@@ -532,18 +840,24 @@ impl SigmahqRules {
     }
 
     /// Drop the rule with this UUID; returns true when something was removed.
+    /// A correlation with the same id is dropped too, as is an internal
+    /// base-rule mark on it.
     pub fn remove_id(&mut self, id: &Uuid) -> bool {
         let id_str = id.to_string();
         let before = self.rules.len();
         self.rules
             .retain(|r| r.id.as_deref() != Some(id_str.as_str()));
+        let correlation_removed = self.remove_correlation(id);
         self.rule_paths.remove(id);
         self.source_digests.remove(&id_str);
-        self.rules.len() != before
+        self.internal_rule_ids.remove(id);
+        self.rules.len() != before || correlation_removed
     }
 
     /// Drop all rules whose UUIDs are in `ids`; more efficient than calling
-    /// [`Self::remove_id`] in a loop when removing many rules.
+    /// [`Self::remove_id`] in a loop when removing many rules. Correlations
+    /// with a matching id are dropped too, so an already-covered correlation
+    /// is skipped like an already-covered rule.
     pub fn remove_ids(&mut self, ids: &std::collections::HashSet<Uuid>) {
         if ids.is_empty() {
             return;
@@ -551,8 +865,15 @@ impl SigmahqRules {
         let ids: std::collections::HashSet<String> = ids.iter().map(Uuid::to_string).collect();
         self.rules
             .retain(|r| r.id.as_deref().is_none_or(|id| !ids.contains(id)));
+        self.correlations
+            .retain(|c| c.id.as_deref().is_none_or(|id| !ids.contains(id)));
         self.rule_paths.retain(|k, _| !ids.contains(&k.to_string()));
+        self.correlation_paths
+            .retain(|k, _| !ids.contains(&k.to_string()));
         self.source_digests.retain(|k, _| !ids.contains(k));
+        self.internal_rule_ids
+            .retain(|id| !ids.contains(&id.to_string()));
+        self.stats.correlations_loaded = self.correlations.len() as u64;
     }
 
     /// Convert into an evaluation-ready Sigma collection.
@@ -828,6 +1149,191 @@ correlation:
 
         let set = SigmahqRules::new_from_path(&tmp.path().join("sigma")).unwrap();
         assert_eq!(set.stats().correlation_rules_dropped, 0);
+    }
+
+    const DEADMAN_CORRELATION: &str = r#"title: Host stopped sending heartbeats
+id: 77777777-7777-4777-8777-777777777777
+status: experimental
+correlation:
+  type: temporal
+  group-by:
+    - host.id
+  timespan: 10m
+  condition: not host_heartbeat
+"#;
+
+    fn enabled_correlations() -> CorrelationLoadConfig {
+        CorrelationLoadConfig {
+            enabled: true,
+            max_timespan_secs: 15 * 60,
+            event_count_max: 100,
+        }
+    }
+
+    #[test]
+    fn correlation_enabled_keeps_a_capturable_correlation() {
+        let tmp = tempfile::tempdir().unwrap();
+        let rules_dir = tmp.path().join("sigma").join("rules");
+        fs::create_dir_all(&rules_dir).unwrap();
+        write_rules(
+            &rules_dir,
+            &[("good.yml", MINIMAL_RULE), ("corr.yml", CORRELATION_RULE)],
+        );
+
+        let set = SigmahqRules::new_from_path_with_correlations(
+            &tmp.path().join("sigma"),
+            enabled_correlations(),
+        )
+        .unwrap();
+
+        assert_eq!(set.len(), 1);
+        assert_eq!(set.stats().correlation_rules_dropped, 0);
+        assert_eq!(set.stats().correlations_loaded, 1);
+        assert_eq!(set.correlations().len(), 1);
+        let corr_id = Uuid::parse_str("55555555-5555-5555-5555-555555555555").unwrap();
+        assert!(set.get_correlation_path(&corr_id).is_some());
+        // The base rule is in a different file: not internal.
+        assert!(
+            !set.is_internal_rule(
+                &Uuid::parse_str("11111111-1111-1111-1111-111111111111").unwrap()
+            )
+        );
+
+        let filtered = set.filter(SigmaFilterConfig::default());
+        assert_eq!(filtered.correlations().len(), 1);
+        assert_eq!(filtered.stats().correlations_loaded, 1);
+    }
+
+    #[test]
+    fn correlation_enabled_skips_deadman_timespan_and_event_count() {
+        let tmp = tempfile::tempdir().unwrap();
+        let rules_dir = tmp.path().join("sigma").join("rules");
+        fs::create_dir_all(&rules_dir).unwrap();
+        let too_long = CORRELATION_RULE.replace("timespan: 5m", "timespan: 30m");
+        let too_many = CORRELATION_RULE
+            .replace(
+                "55555555-5555-5555-5555-555555555555",
+                "55555555-5555-5555-5555-555555555556",
+            )
+            .replace("gte: 3", "gte: 200");
+        write_rules(
+            &rules_dir,
+            &[
+                ("good.yml", MINIMAL_RULE),
+                ("deadman.yml", DEADMAN_CORRELATION),
+                ("long.yml", &too_long),
+                ("many.yml", &too_many),
+            ],
+        );
+
+        let set = SigmahqRules::new_from_path_with_correlations(
+            &tmp.path().join("sigma"),
+            enabled_correlations(),
+        )
+        .unwrap();
+
+        assert_eq!(set.correlations().len(), 0);
+        assert_eq!(set.stats().correlations_loaded, 0);
+        assert_eq!(set.stats().correlation_rules_skipped_deadman, 1);
+        assert_eq!(set.stats().correlation_rules_skipped_timespan, 1);
+        assert_eq!(set.stats().correlation_rules_skipped_event_count, 1);
+    }
+
+    /// In a multi-document YAML, the base rules of the correlation in the same
+    /// file are internal: no regression entry of their own.
+    #[test]
+    fn correlation_internal_base_rules_are_marked() {
+        let tmp = tempfile::tempdir().unwrap();
+        let rules_dir = tmp.path().join("sigma").join("rules");
+        fs::create_dir_all(&rules_dir).unwrap();
+        let multi = format!("{MINIMAL_RULE}\n---\n{CORRELATION_RULE}");
+        write_rules(&rules_dir, &[("combo.yml", &multi)]);
+
+        let mut set = SigmahqRules::new_from_path_with_correlations(
+            &tmp.path().join("sigma"),
+            enabled_correlations(),
+        )
+        .unwrap();
+
+        assert_eq!(set.len(), 1);
+        assert_eq!(set.correlations().len(), 1);
+        assert_eq!(set.stats().internal_base_rules, 1);
+        assert!(
+            set.is_internal_rule(&Uuid::parse_str("11111111-1111-1111-1111-111111111111").unwrap())
+        );
+        let corr_id = Uuid::parse_str("55555555-5555-5555-5555-555555555555").unwrap();
+        assert!(!set.is_internal_rule(&corr_id));
+        assert!(set.remove_correlation(&corr_id));
+        assert!(set.correlations().is_empty());
+    }
+
+    #[test]
+    fn remove_ids_drops_matching_correlations() {
+        let tmp = tempfile::tempdir().unwrap();
+        let rules_dir = tmp.path().join("sigma").join("rules");
+        fs::create_dir_all(&rules_dir).unwrap();
+        write_rules(
+            &rules_dir,
+            &[("good.yml", MINIMAL_RULE), ("corr.yml", CORRELATION_RULE)],
+        );
+        let mut set = SigmahqRules::new_from_path_with_correlations(
+            &tmp.path().join("sigma"),
+            enabled_correlations(),
+        )
+        .unwrap();
+        let corr_id = Uuid::parse_str("55555555-5555-5555-5555-555555555555").unwrap();
+        assert!(set.get_correlation_path(&corr_id).is_some());
+
+        let ids: HashSet<Uuid> = [
+            corr_id,
+            Uuid::parse_str("11111111-1111-1111-1111-111111111111").unwrap(),
+        ]
+        .into_iter()
+        .collect();
+        set.remove_ids(&ids);
+
+        assert!(set.correlations().is_empty());
+        assert!(set.get_correlation_path(&corr_id).is_none());
+        assert_eq!(set.stats().correlations_loaded, 0);
+        assert!(set.rules().is_empty());
+    }
+
+    #[test]
+    fn filter_drops_correlation_whose_base_rule_is_filtered_out() {
+        let tmp = tempfile::tempdir().unwrap();
+        let rules_dir = tmp.path().join("sigma").join("rules");
+        fs::create_dir_all(&rules_dir).unwrap();
+        write_rules(
+            &rules_dir,
+            &[("good.yml", MINIMAL_RULE), ("corr.yml", CORRELATION_RULE)],
+        );
+        let set = SigmahqRules::new_from_path_with_correlations(
+            &tmp.path().join("sigma"),
+            enabled_correlations(),
+        )
+        .unwrap();
+
+        let linux_filter = SigmaFilterConfig {
+            product: "linux".to_string(),
+            ..SigmaFilterConfig::default()
+        };
+        let filtered = set.clone().filter(linux_filter);
+        assert!(filtered.rules().is_empty());
+        assert!(filtered.correlations().is_empty());
+        assert_eq!(filtered.stats().correlations_loaded, 0);
+        assert_eq!(filtered.stats().correlation_rules_filtered, 1);
+        let corr_id = Uuid::parse_str("55555555-5555-5555-5555-555555555555").unwrap();
+        assert!(filtered.get_correlation_path(&corr_id).is_none());
+
+        let windows_filter = SigmaFilterConfig {
+            product: "windows".to_string(),
+            ..SigmaFilterConfig::default()
+        };
+        let filtered = set.filter(windows_filter);
+        assert_eq!(filtered.rules().len(), 1);
+        assert_eq!(filtered.correlations().len(), 1);
+        assert_eq!(filtered.stats().correlations_loaded, 1);
+        assert_eq!(filtered.stats().correlation_rules_filtered, 0);
     }
 
     #[test]

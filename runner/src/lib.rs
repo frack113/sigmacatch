@@ -305,7 +305,10 @@ pub async fn run_with_cli<C: CollectorKind>(
         existing
     };
 
-    let mut rules = SigmahqRules::new_from_path(&sigma_repo_path)?;
+    let mut rules = SigmahqRules::new_from_path_with_correlations(
+        &sigma_repo_path,
+        correlation_load_config(&config),
+    )?;
 
     rules.remove_ids(&existing_rules);
 
@@ -314,7 +317,7 @@ pub async fn run_with_cli<C: CollectorKind>(
     let stats = rules.stats();
 
     info!(
-        "Loaded {} rules ({} skipped by existing regression, {} filtered by product, {} filtered by status, {} filtered by level, {} filtered by author, {} rule files failed to parse, {} rules ignore their timeframe, {} correlation rules dropped, {} filter rules dropped, {} generic network rules out of scope)",
+        "Loaded {} rules ({} skipped by existing regression, {} filtered by product, {} filtered by status, {} filtered by level, {} filtered by author, {} rule files failed to parse, {} rules ignore their timeframe, {} correlation rules dropped, {} correlations kept, {} correlation rules skipped, {} filter rules dropped, {} generic network rules out of scope)",
         stats.rules_loaded,
         existing_rules.len(),
         stats.rules_filtered_product,
@@ -324,6 +327,12 @@ pub async fn run_with_cli<C: CollectorKind>(
         stats.rules_parse_failed,
         stats.rules_timeframe_ignored,
         stats.correlation_rules_dropped,
+        stats.correlations_loaded,
+        stats.correlation_rules_skipped_deadman
+            + stats.correlation_rules_skipped_timespan
+            + stats.correlation_rules_skipped_event_count
+            + stats.correlation_rules_skipped_unsupported
+            + stats.correlation_rules_filtered,
         stats.filter_rules_dropped,
         stats.network_rules_out_of_scope,
     );
@@ -679,6 +688,17 @@ pub async fn run_with_cli<C: CollectorKind>(
     Ok(())
 }
 
+/// Correlation-loading limits derived from the `regression` config section.
+fn correlation_load_config(config: &Config) -> SigmahqRulesCorrelationConfig {
+    SigmahqRulesCorrelationConfig {
+        enabled: config.regression.correlation,
+        max_timespan_secs: config.regression.correlation_max_timespan_secs(),
+        event_count_max: config.regression.event_count_max,
+    }
+}
+
+type SigmahqRulesCorrelationConfig = sigmacatch_core::rule::CorrelationLoadConfig;
+
 /// -n/--dry-run: validate that the rules under the configured
 /// `sigma_repo_path` (see config validation) load and that the detection
 /// engine builds, without writing any regression data or performing any
@@ -690,7 +710,10 @@ fn run_dry(config: &Config) -> Result<()> {
         config.git.sigma_repo_path
     );
 
-    let rules = SigmahqRules::new_from_path(Path::new(&config.git.sigma_repo_path))?;
+    let rules = SigmahqRules::new_from_path_with_correlations(
+        Path::new(&config.git.sigma_repo_path),
+        correlation_load_config(config),
+    )?;
     let rules = rules.filter(config.filter.clone());
     let stats = rules.stats();
 
@@ -762,9 +785,34 @@ fn run_dry(config: &Config) -> Result<()> {
     }
     if stats.correlation_rules_dropped > 0 {
         eprintln!(
-            "WARNING — {} correlation rule(s) were dropped: sigmacatch does not \
-             evaluate correlation documents yet (see the warnings above)",
+            "WARNING — {} correlation rule(s) were dropped: correlation capture is \
+             disabled (regression.correlation: false)",
             stats.correlation_rules_dropped
+        );
+    }
+    if stats.correlations_loaded > 0 {
+        eprintln!(
+            "WARNING — {} correlation rule(s) were loaded but are not evaluated yet \
+             (the correlation engine wiring needs Sigma spec v2.2.0, issue #196)",
+            stats.correlations_loaded
+        );
+    }
+    let skipped_correlations = stats.correlation_rules_skipped_deadman
+        + stats.correlation_rules_skipped_timespan
+        + stats.correlation_rules_skipped_event_count
+        + stats.correlation_rules_skipped_unsupported
+        + stats.correlation_rules_filtered;
+    if skipped_correlations > 0 {
+        eprintln!(
+            "WARNING — {} correlation rule(s) are not capturable: {} deadman, {} over \
+             correlation_max_timespan, {} over event_count_max, {} unsupported absence shape, \
+             {} filtered out with their base rule",
+            skipped_correlations,
+            stats.correlation_rules_skipped_deadman,
+            stats.correlation_rules_skipped_timespan,
+            stats.correlation_rules_skipped_event_count,
+            stats.correlation_rules_skipped_unsupported,
+            stats.correlation_rules_filtered,
         );
     }
     if stats.filter_rules_dropped > 0 {

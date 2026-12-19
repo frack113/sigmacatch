@@ -26,9 +26,29 @@ pub struct LoadStats {
     /// a window. sigmacatch has no correlation engine, so the window is ignored
     /// and each rule matches single events instead of an aggregate.
     pub rules_timeframe_ignored: u64,
-    /// Correlation documents dropped because sigmacatch does not evaluate
-    /// correlations yet. A non-zero value means those detections are missing.
+    /// Correlation documents dropped because correlation capture is disabled
+    /// (`regression.correlation: false`). A non-zero value means those
+    /// detections are missing.
     pub correlation_rules_dropped: u64,
+    /// Correlation rules kept for evaluation (`regression.correlation: true`).
+    pub correlations_loaded: u64,
+    /// Deadman correlations skipped: a capture would need an empty sample.
+    pub correlation_rules_skipped_deadman: u64,
+    /// Correlations skipped because their `timespan` exceeds
+    /// `regression.correlation_max_timespan`.
+    pub correlation_rules_skipped_timespan: u64,
+    /// Correlations skipped because their required event count exceeds
+    /// `regression.event_count_max`.
+    pub correlation_rules_skipped_event_count: u64,
+    /// Absence correlations skipped because their condition shape cannot be
+    /// captured (see `rsigma_parser::analyze_absence`).
+    pub correlation_rules_skipped_unsupported: u64,
+    /// Correlations dropped by `SigmaFilterConfig` because at least one of
+    /// their referenced base rules was filtered out.
+    pub correlation_rules_filtered: u64,
+    /// Base rules that exist only as internal dependencies of a correlation in
+    /// the same multi-document YAML file. They never produce regression data.
+    pub internal_base_rules: u64,
     /// Filter documents dropped because sigmacatch does not apply global
     /// filters yet. A non-zero value means the targeted rules evaluate without
     /// their filter conditions.
