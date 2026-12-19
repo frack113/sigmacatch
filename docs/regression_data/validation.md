@@ -17,7 +17,8 @@ attributed, so nothing about it can be trusted.
 A set is **complete** if:
 
 - `info.yml` exists and declares at least one `rules` entry and one `test_cases` entry
-- every `test_cases[].path` is repository-relative (no absolute path, no `..`), and resolves to an
+- every path of `test_cases[].path` (a string, or a list for a correlation test) is
+  repository-relative (no absolute path, no `..`), and resolves to an
   existing, non-empty file that passes the writer's own
   cheap check before it is read whole: EVTX header, UTF-8 text, JSON prefix, and at most 64 MiB
 - every `pipelines` or `filters` file referenced by a test case (or by the root-level
