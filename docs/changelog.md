@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - CI: a `MSRV (1.97.1)` job builds and tests the workspace with exactly the declared MSRV (`rust-version = "1.97.1"`) instead of running every job on `stable`, so a dependency or language feature that raises the floor fails CI immediately.
 - Rule loading: correlation documents are no longer dropped silently. The loader counts them in the new `LoadStats::correlation_rules_dropped` counter, warns once per correlation with its title and path (plus a summary), reports the count in the `Loaded ...` line, and `--dry-run` prints a warning — the same visibility as parse failures and ignored timeframes.
+- Detection: `|expand` placeholders are resolved from the new `placeholders:` block of `config.yaml` — name without the surrounding `%…%` mapped to a single string or a non-empty list, custom names accepted, the five standard names (`Administrators`, `JumpServers`, `Workstations`, `Servers`, `DomainControllers`) documented in the config reference. Unconfigured placeholders still reject the rule at load time and are skipped with a warning that now points at `placeholders:` (the engine and `--dry-run` texts replace the old "sigmacatch ships no placeholder variables"). Configured values are hashed into the HIR cache key (`sigmacatch-hir-cache-v3`), so changing them invalidates a warm-start cache instead of reusing stale expansions. (#194)
 
 ## [0.9.1] - 2026-12-18
 

@@ -40,6 +40,9 @@ regression:
 engine:
   cross_rule_ac: false          # rsigma-eval cross-rule Aho-Corasick prefilter (off: slower on the SigmaHQ ruleset)
   bloom_prefilter: false        # rsigma-eval bloom prefilter for substring matchers (off: slower on the SigmaHQ ruleset)
+placeholders: {}                # Sigma |expand variables (empty = unresolved placeholders still reject their rules)
+  # Servers: ["srv-*"]        # name without %...%; one string or a non-empty list
+  # Administrators: ['*\Administrator']
 hir_cache: null                 # path to a persistent HIR cache file (warm-start engine);
                                 # unset = compile every run
 stop_file: ".sigmacatch.stop"   # create this file to gracefully stop a continuous (-r 0) run
@@ -111,6 +114,35 @@ All filters are optional; unset means no filtering.
 | `bloom_prefilter` | `false` | Enable rsigma-eval's bloom (trigram) prefilter for substring matchers. |
 
 Both prefilters are optional and never change which rules match, only how fast the engine builds and evaluates. They are off by default: on the SigmaHQ Windows ruleset they cost more engine build and evaluation time than they save. Turn them on to compare on your own workload.
+
+## placeholders
+
+Variables substituted for Sigma `|expand` placeholders (`%name%`). Keys are the
+placeholder names without the surrounding `%…%`; each value is a non-empty list
+of replacement strings (a single string is accepted as a one-element list).
+
+```yaml
+placeholders:
+  Administrators: ['*\Administrator', 'Administrator']
+  JumpServers: ["jump*"]
+  Workstations: ["ws-*"]
+  Servers: ["srv-*"]
+  DomainControllers: ["dc-*"]
+```
+
+The five standard placeholders of the Sigma specification are
+`%Administrators%`, `%JumpServers%`, `%Workstations%`, `%Servers%` and
+`%DomainControllers%`; custom names are accepted too. Names must be non-empty
+and contain no `%`, `*`, `?`, `\` or whitespace (`Servers`, not `%Servers%`);
+values must be non-empty.
+
+A rule whose `|expand` placeholder is not configured is rejected at load time
+and skipped with a warning. The specification requires a tool that cannot
+resolve a placeholder to reject the rule: left to rsigma-eval, a missing field
+would be filled at match time as `""` and `contains ""` would match everything.
+Configure every placeholder the rules use to keep those rules in the evaluated
+set. Changing a value invalidates the HIR cache (the compiled rules embed the
+expanded values).
 
 ## hir_cache
 

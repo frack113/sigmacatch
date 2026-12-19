@@ -344,6 +344,7 @@ pub async fn run_with_cli<C: CollectorKind>(
         &rules,
         config.hir_cache.as_ref().map(PathBuf::from),
         &config.engine,
+        &config.placeholders,
     )?;
     let cycle_channels = match kind.channels(&engine, &custom_map) {
         Some(channels) => {
@@ -706,7 +707,12 @@ fn run_dry(config: &Config) -> Result<()> {
     // the cache instead of always recompiling. A cache that loads cleanly is
     // itself a validation; a rejected one is reported and recompiled.
     let hir_cache_path: Option<PathBuf> = config.hir_cache.as_ref().map(PathBuf::from);
-    let engine = DetectionEngine::new_with_options(&rules, hir_cache_path.clone(), &config.engine)?;
+    let engine = DetectionEngine::new_with_options(
+        &rules,
+        hir_cache_path.clone(),
+        &config.engine,
+        &config.placeholders,
+    )?;
     eprintln!(
         "Dry-run OK — {} rules loaded ({} candidates), {} filtered by product, {} by status, {} by level, {} by author",
         stats.rules_loaded,
@@ -731,8 +737,8 @@ fn run_dry(config: &Config) -> Result<()> {
             eprintln!("Skipped rule — {} ({source}): {}", rule.title, rule.reason);
         }
         eprintln!(
-            "WARNING — {} rule(s) skipped: unresolved |expand placeholder, and sigmacatch \
-                 ships no placeholder variables; those rules are NOT being detected",
+            "WARNING — {} rule(s) skipped: unresolved |expand placeholder; configure it under \
+             'placeholders:' in config.yaml — those rules are NOT being detected",
             engine.skipped_rules().len()
         );
     }

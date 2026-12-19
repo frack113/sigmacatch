@@ -19,6 +19,8 @@
 use crate::repo::DEFAULT_SIGMA_REPO_URL;
 use crate::rule::{Level, MinLevel, MinStatus, Status};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::ops::Deref;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
@@ -258,6 +260,52 @@ pub struct EngineConfig {
     pub bloom_prefilter: bool,
 }
 
+/// Placeholder variables for Sigma `|expand` modifiers (`placeholders:` block
+/// of `config.yaml`).
+///
+/// Keys are placeholder names without the surrounding `%…%`; each value is a
+/// non-empty list of replacement strings. A single string is accepted as a
+/// one-element list. Unconfigured placeholders stay unresolved, so a rule
+/// that uses one is still rejected at load time.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct PlaceholderConfig(pub BTreeMap<String, Vec<String>>);
+
+impl Deref for PlaceholderConfig {
+    type Target = BTreeMap<String, Vec<String>>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl<'de> Deserialize<'de> for PlaceholderConfig {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Value {
+            One(String),
+            Many(Vec<String>),
+        }
+
+        let raw = BTreeMap::<String, Value>::deserialize(deserializer)?;
+        Ok(Self(
+            raw.into_iter()
+                .map(|(name, value)| {
+                    let values = match value {
+                        Value::One(value) => vec![value],
+                        Value::Many(values) => values,
+                    };
+                    (name, values)
+                })
+                .collect(),
+        ))
+    }
+}
+
 /// Main application configuration.
 /// Root configuration document (`config.yaml`).
 #[derive(Debug, Serialize, Deserialize)]
@@ -277,6 +325,10 @@ pub struct Config {
     /// Detection-engine prefilter toggles.
     #[serde(default)]
     pub engine: EngineConfig,
+    /// Variables substituted for `|expand` placeholders (`%name%`). Empty by
+    /// default, which keeps the load-time rejection of every placeholder rule.
+    #[serde(default)]
+    pub placeholders: PlaceholderConfig,
     /// Stop-control file: while it exists, the runner triggers a graceful
     /// shutdown (drain + flush + commit) on the next poll, so a continuous
     /// (`-r 0`) run can be ended without a hard kill. Relative paths resolve
@@ -302,6 +354,7 @@ impl Default for Config {
             git: GitConfig::default(),
             regression: RegressionConfig::default(),
             engine: EngineConfig::default(),
+            placeholders: PlaceholderConfig::default(),
             stop_file: default_stop_file(),
             hir_cache: None,
             filter_product_explicit: false,
@@ -445,6 +498,7 @@ impl Config {
         }
         config.normalize_git();
         config.filter.normalize();
+        config.validate_placeholders()?;
         Ok(config)
     }
 
@@ -485,7 +539,34 @@ impl Config {
         self.validate_regression_settings()?;
         self.validate_sigma_repo_path()?;
         self.validate_git_timeouts()?;
+        self.validate_placeholders()?;
         self.warn_restrictive_filters();
+        Ok(())
+    }
+
+    fn validate_placeholders(&self) -> Result<()> {
+        for (name, values) in &self.placeholders.0 {
+            if name.is_empty()
+                || name.contains(['%', '*', '?', '\\'])
+                || name.chars().any(char::is_whitespace)
+            {
+                return Err(ConfigError::Invalid(format!(
+                    "config: placeholder name {name:?} must be non-empty and contain none of \
+                     '%', '*', '?', '\\' or whitespace (write 'Servers', not '%Servers%')"
+                )));
+            }
+            if values.is_empty() {
+                return Err(ConfigError::Invalid(format!(
+                    "config: placeholder '{name}' lists no values; give at least one replacement"
+                )));
+            }
+            if values.iter().any(String::is_empty) {
+                return Err(ConfigError::Invalid(format!(
+                    "config: placeholder '{name}' has an empty replacement; an empty value matches \
+                     every event"
+                )));
+            }
+        }
         Ok(())
     }
 
@@ -1474,5 +1555,45 @@ mod tests {
         }
         let err = Config::load(&path).unwrap_err().to_string();
         assert!(err.contains("SSH URL"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn test_placeholders_accept_list_and_scalar() {
+        let parsed = Config::parse_yaml(
+            "placeholders:\n  Servers:\n    - srv-*\n    - srv2-*\n  Administrators: '*\\Administrator'\n",
+        )
+        .unwrap();
+        assert_eq!(
+            parsed.placeholders.get("Servers"),
+            Some(&vec!["srv-*".to_string(), "srv2-*".to_string()])
+        );
+        assert_eq!(
+            parsed.placeholders.get("Administrators"),
+            Some(&vec!["*\\Administrator".to_string()])
+        );
+        assert!(Config::default().placeholders.is_empty());
+    }
+
+    #[test]
+    fn test_validate_placeholders_rejects_malformed_entries() {
+        for (yaml, expected) in [
+            ("placeholders:\n  '%Servers%': srv-*\n", "placeholder name"),
+            (
+                "placeholders:\n  'Server Systems': srv-*\n",
+                "placeholder name",
+            ),
+            ("placeholders:\n  Servers: []\n", "lists no values"),
+            ("placeholders:\n  Servers: ''\n", "empty replacement"),
+        ] {
+            let config = Config::parse_yaml(yaml).unwrap();
+            let err = config
+                .validate_placeholders()
+                .expect_err("malformed placeholder config must be rejected")
+                .to_string();
+            assert!(
+                err.contains(expected),
+                "unexpected error for {yaml:?}: {err}"
+            );
+        }
     }
 }
