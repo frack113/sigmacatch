@@ -167,6 +167,28 @@ fn source_digest(content: &str) -> String {
     to_hex(&hasher.finalize())
 }
 
+/// True when the rule uses the product-less generic `category: network`
+/// logsource (Sigma v2.1.0, services `connection` and `dns`).
+fn is_generic_network_rule(rule: &SigmaRule) -> bool {
+    rule.logsource.product.is_none()
+        && rule
+            .logsource
+            .category
+            .as_deref()
+            .is_some_and(|category| category.eq_ignore_ascii_case("network"))
+}
+
+/// True when the rule is a generic network rule whose service sigmacatch
+/// routes onto collected network telemetry: `connection` (Sysmon EID 3) or
+/// `dns` (Sysmon EID 22). A rule without one of those services stays out of
+/// scope because a compiled rule can only carry one concrete category.
+fn is_routable_generic_network_rule(rule: &SigmaRule) -> bool {
+    is_generic_network_rule(rule)
+        && rule.logsource.service.as_deref().is_some_and(|service| {
+            service.eq_ignore_ascii_case("connection") || service.eq_ignore_ascii_case("dns")
+        })
+}
+
 /// Errors produced while loading Sigma rules from disk.
 #[derive(Debug, Error)]
 pub enum RulesError {
@@ -197,6 +219,7 @@ impl SigmahqRules {
         let mut skipped_timeframes: u64 = 0;
         let mut dropped_correlations: u64 = 0;
         let mut dropped_filters: u64 = 0;
+        let mut out_of_scope_network: u64 = 0;
         for dir in &dirs {
             let mut pending = vec![dir.clone()];
             while let Some(current) = pending.pop() {
@@ -279,6 +302,20 @@ impl SigmahqRules {
                                                     rule.title
                                                 );
                                             }
+                                            if is_generic_network_rule(&rule)
+                                                && !is_routable_generic_network_rule(&rule)
+                                            {
+                                                out_of_scope_network += 1;
+                                                tracing::warn!(
+                                                    "Rule {:?} at {path:?} uses the generic \
+                                                     `category: network` logsource without the \
+                                                     `connection` or `dns` service — sigmacatch \
+                                                     only routes those two services to collected \
+                                                     network telemetry, so the rule will never \
+                                                     match",
+                                                    rule.title
+                                                );
+                                            }
                                             let id = rule.id.clone().unwrap_or_else(|| {
                                                 format!("no-id-{}", path.display())
                                             });
@@ -319,8 +356,16 @@ impl SigmahqRules {
         set.stats.rules_timeframe_ignored = skipped_timeframes;
         set.stats.correlation_rules_dropped = dropped_correlations;
         set.stats.filter_rules_dropped = dropped_filters;
+        set.stats.network_rules_out_of_scope = out_of_scope_network;
         if skipped_dupes > 0 {
             tracing::warn!("{skipped_dupes} duplicate rules skipped");
+        }
+        if out_of_scope_network > 0 {
+            tracing::warn!(
+                "{out_of_scope_network} rule(s) use the generic `category: network` logsource \
+                 without the `connection` or `dns` service — sigmacatch only routes those two \
+                 services to collected network telemetry"
+            );
         }
         if dropped_correlations > 0 {
             tracing::warn!(
@@ -354,13 +399,18 @@ impl SigmahqRules {
         let mut kept_ids: Vec<Uuid> = Vec::new();
 
         for rule in self.rules {
-            // Empty filter product = no filter (keep all rules).
+            // Empty filter product = no filter (keep all rules). Generic
+            // `category: network` rules with a routed service apply to any
+            // product that can supply network telemetry: Windows and Linux.
             let product_ok = filters.product.is_empty()
                 || rule
                     .logsource
                     .product
                     .as_deref()
-                    .is_some_and(|p| p == filters.product);
+                    .is_some_and(|p| p == filters.product)
+                || (is_routable_generic_network_rule(&rule)
+                    && (filters.product.eq_ignore_ascii_case("windows")
+                        || filters.product.eq_ignore_ascii_case("linux")));
             if !product_ok {
                 filtered_product += 1;
                 continue;
@@ -428,6 +478,7 @@ impl SigmahqRules {
                 rules_timeframe_ignored: self.stats.rules_timeframe_ignored,
                 correlation_rules_dropped: self.stats.correlation_rules_dropped,
                 filter_rules_dropped: self.stats.filter_rules_dropped,
+                network_rules_out_of_scope: self.stats.network_rules_out_of_scope,
             },
         }
     }
@@ -858,6 +909,182 @@ filter:
         let filtered = set.filter(SigmaFilterConfig::default());
 
         assert_eq!(filtered.stats().filter_rules_dropped, 1);
+    }
+
+    /// Sigma v2.1.0 generic network logsource (product-less `category: network`)
+    /// with a routed service: kept on Windows/Linux and rewritten by the
+    /// detection pipeline onto Sysmon-schema network/DNS telemetry.
+    const GENERIC_NETWORK_RULE: &str = r#"title: Generic Network Rule
+id: 88888888-8888-8888-8888-888888888888
+status: test
+description: Generic DNS query rule on the product-less network category.
+author: Test Author
+logsource:
+  category: network
+  service: dns
+detection:
+  selection:
+    dns.question.name|endswith: '.evil.example'
+  condition: selection
+"#;
+
+    /// A generic network rule without a routed service cannot be mapped to a
+    /// single concrete category and stays out of scope.
+    const UNROUTABLE_NETWORK_RULE: &str = r#"title: Unroutable Network Rule
+id: 77777777-7777-7777-7777-777777777777
+status: test
+description: Generic network rule without a supported service.
+author: Test Author
+logsource:
+  category: network
+  service: http
+detection:
+  selection:
+    destination.port: 80
+  condition: selection
+"#;
+
+    /// A `category: network` rule scoped to a product is not the generic
+    /// logsource and keeps its normal path.
+    const PRODUCT_NETWORK_RULE: &str = r#"title: Product Network Rule
+id: 99999999-9999-9999-9999-999999999999
+status: test
+description: Product-scoped network rule, not the generic category.
+author: Test Author
+logsource:
+  product: linux
+  category: network
+detection:
+  selection:
+    dns.question.name|endswith: '.evil.example'
+  condition: selection
+"#;
+
+    #[test]
+    fn test_ruleset_keeps_routable_generic_network_rules() {
+        let tmp = tempfile::tempdir().unwrap();
+        let rules_dir = tmp.path().join("sigma").join("rules");
+        fs::create_dir_all(&rules_dir).unwrap();
+        write_rules(
+            &rules_dir,
+            &[
+                ("good.yml", MINIMAL_RULE),
+                ("net.yml", GENERIC_NETWORK_RULE),
+            ],
+        );
+
+        let set = SigmahqRules::new_from_path(&tmp.path().join("sigma")).unwrap();
+
+        // `service: dns` is routed by the detection pipeline, so it is not an
+        // out-of-scope rule.
+        assert_eq!(set.len(), 2);
+        assert_eq!(set.stats().network_rules_out_of_scope, 0);
+        assert_eq!(set.stats().rules_parse_failed, 0);
+    }
+
+    #[test]
+    fn test_ruleset_counts_unroutable_generic_network_rules() {
+        let tmp = tempfile::tempdir().unwrap();
+        let rules_dir = tmp.path().join("sigma").join("rules");
+        fs::create_dir_all(&rules_dir).unwrap();
+        write_rules(
+            &rules_dir,
+            &[
+                ("good.yml", MINIMAL_RULE),
+                ("net.yml", UNROUTABLE_NETWORK_RULE),
+            ],
+        );
+
+        let set = SigmahqRules::new_from_path(&tmp.path().join("sigma")).unwrap();
+        assert_eq!(set.len(), 2);
+        assert_eq!(set.stats().network_rules_out_of_scope, 1);
+        assert_eq!(set.stats().rules_parse_failed, 0);
+    }
+
+    #[test]
+    fn test_ruleset_ignores_product_scoped_network_category() {
+        let tmp = tempfile::tempdir().unwrap();
+        let rules_dir = tmp.path().join("sigma").join("rules");
+        fs::create_dir_all(&rules_dir).unwrap();
+        write_rules(&rules_dir, &[("net.yml", PRODUCT_NETWORK_RULE)]);
+
+        let set = SigmahqRules::new_from_path(&tmp.path().join("sigma")).unwrap();
+        assert_eq!(set.len(), 1);
+        assert_eq!(set.stats().network_rules_out_of_scope, 0);
+    }
+
+    #[test]
+    fn test_ruleset_reports_no_network_rules_by_default() {
+        let tmp = tempfile::tempdir().unwrap();
+        let rules_dir = tmp.path().join("sigma").join("rules");
+        fs::create_dir_all(&rules_dir).unwrap();
+        write_rules(&rules_dir, &[("good.yml", MINIMAL_RULE)]);
+
+        let set = SigmahqRules::new_from_path(&tmp.path().join("sigma")).unwrap();
+        assert_eq!(set.stats().network_rules_out_of_scope, 0);
+    }
+
+    #[test]
+    fn test_ruleset_filter_keeps_generic_network_on_windows_and_linux() {
+        let tmp = tempfile::tempdir().unwrap();
+        let rules_dir = tmp.path().join("sigma").join("rules");
+        fs::create_dir_all(&rules_dir).unwrap();
+        write_rules(
+            &rules_dir,
+            &[
+                ("good.yml", MINIMAL_RULE),
+                ("net.yml", GENERIC_NETWORK_RULE),
+            ],
+        );
+
+        let sigma_dir = tmp.path().join("sigma");
+        let load = || SigmahqRules::new_from_path(&sigma_dir).unwrap();
+
+        let windows_filter = SigmaFilterConfig {
+            product: "windows".to_string(),
+            ..Default::default()
+        };
+        let on_windows = load().filter(windows_filter);
+        assert_eq!(on_windows.len(), 2);
+        assert_eq!(on_windows.stats().rules_filtered_product, 0);
+
+        let linux_filter = SigmaFilterConfig {
+            product: "linux".to_string(),
+            ..Default::default()
+        };
+        let on_linux = load().filter(linux_filter);
+        assert_eq!(on_linux.len(), 1);
+        assert_eq!(
+            on_linux.rules()[0].id.as_deref(),
+            Some("88888888-8888-8888-8888-888888888888")
+        );
+
+        let macos_filter = SigmaFilterConfig {
+            product: "macos".to_string(),
+            ..Default::default()
+        };
+        let on_macos = load().filter(macos_filter);
+        assert_eq!(on_macos.len(), 0);
+        assert_eq!(on_macos.stats().rules_filtered_product, 2);
+    }
+
+    #[test]
+    fn test_ruleset_filter_preserves_network_out_of_scope_count() {
+        let tmp = tempfile::tempdir().unwrap();
+        let rules_dir = tmp.path().join("sigma").join("rules");
+        fs::create_dir_all(&rules_dir).unwrap();
+        write_rules(
+            &rules_dir,
+            &[
+                ("good.yml", MINIMAL_RULE),
+                ("net.yml", UNROUTABLE_NETWORK_RULE),
+            ],
+        );
+
+        let set = SigmahqRules::new_from_path(&tmp.path().join("sigma")).unwrap();
+        let filtered = set.filter(SigmaFilterConfig::default());
+
+        assert_eq!(filtered.stats().network_rules_out_of_scope, 1);
     }
 
     #[test]

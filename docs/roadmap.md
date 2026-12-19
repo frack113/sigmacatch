@@ -92,11 +92,13 @@ be spec-complete.
   target evaluate without their filter conditions. The regression-data side is
   the practical hook — see the per-test-case `filters` item under
   [Regression data](#regression-data). v2.2.0 adds `filter.rules: any`.
-- Route the generic `network` logsource category. v2.1.0 added a product-less
-  `category: network` (services `connection`, `dns`) with its own generic field
-  vocabulary. No corpus rule uses it yet and sigmacatch has no network
-  telemetry collector; when rules land, decide whether they are out of scope
-  (and say so in the resolver warnings) or need a new input.
+- Route service-less generic `category: network` rules. The generic network
+  logsource is routed for its two taxonomy services (`connection` → Sysmon
+  EID 3, `dns` → EID 22); a rule that omits the service should cover both,
+  which requires splitting it across two concrete categories
+  (`network_connection` and `dns_query`) because logsource pruning matches one
+  category exactly. Such rules stay out of scope (counted and warned) until
+  then.
 - Watch the v2.2.0 branch (unreleased). Adoption candidates when it lands:
   `output_fields` replacing `fields`
   ([#225](https://github.com/SigmaHQ/sigma-specification/pull/225) — sigmacatch

@@ -33,12 +33,14 @@ pub(crate) fn resolve_channels(
 
     for rule in rules {
         let ls = &rule.logsource;
-        if !ls
+        // Product-less rules (the routed generic `category: network` ones)
+        // have no product to match on, so resolve their channel from the
+        // service/category too; product-scoped rules for another OS stay out.
+        let is_windows_product = ls
             .product
             .as_deref()
-            .map(|p| p.eq_ignore_ascii_case("windows"))
-            .unwrap_or(false)
-        {
+            .is_some_and(|p| p.eq_ignore_ascii_case("windows"));
+        if !is_windows_product && ls.product.is_some() {
             continue;
         }
 

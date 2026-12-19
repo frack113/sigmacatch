@@ -1,0 +1,77 @@
+# Sigma v2.1.0 generic network logsource (`category: network`, no product).
+#
+# Sigma defines two services for it: `connection` and `dns`, with a generic
+# dotted field vocabulary (`source.ip`, `dns.question.name`, ...). sigmacatch
+# collects Sysmon-schema network telemetry instead (EID 3 network_connection
+# and EID 22 dns_query on Windows ETW/driver and Linux eBPF), so rewrite the
+# generic rules onto that telemetry:
+#   - add the Sysmon EventID discriminator;
+#   - map the generic fields to their Event.EventData paths;
+#   - rewrite the logsource to the concrete category and `service: sysmon`.
+# Product stays unset, so the rule matches both the Windows and Linux events.
+# Fields the collected events do not carry (event.duration, byte/packet
+# counters, network.community_id, ...) stay unmapped and never match.
+name: generic_network
+priority: 5
+
+transformations:
+  # ─── service: connection -> Sysmon EID 3 network_connection ───
+  - id: generic_network_connection_event
+    type: add_condition
+    conditions:
+      Event.System.EventID: 3
+    rule_conditions:
+      - type: logsource
+        category: network
+        service: connection
+
+  - id: generic_network_connection_fields
+    type: field_name_mapping
+    mapping:
+      source.ip: Event.EventData.SourceIp
+      source.port: Event.EventData.SourcePort
+      destination.ip: Event.EventData.DestinationIp
+      destination.port: Event.EventData.DestinationPort
+      network.transport: Event.EventData.Protocol
+    rule_conditions:
+      - type: logsource
+        category: network
+        service: connection
+
+  - id: generic_network_connection_route
+    type: change_logsource
+    category: network_connection
+    service: sysmon
+    rule_conditions:
+      - type: logsource
+        category: network
+        service: connection
+
+  # ─── service: dns -> Sysmon EID 22 dns_query ───
+  - id: generic_network_dns_event
+    type: add_condition
+    conditions:
+      Event.System.EventID: 22
+    rule_conditions:
+      - type: logsource
+        category: network
+        service: dns
+
+  - id: generic_network_dns_fields
+    type: field_name_mapping
+    mapping:
+      dns.question.name: Event.EventData.QueryName
+      dns.answers.data: Event.EventData.QueryResults
+    rule_conditions:
+      - type: logsource
+        category: network
+        service: dns
+
+  - id: generic_network_dns_route
+    type: change_logsource
+    category: dns_query
+    service: sysmon
+    rule_conditions:
+      - type: logsource
+        category: network
+        service: dns
