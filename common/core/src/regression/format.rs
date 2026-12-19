@@ -236,6 +236,7 @@ mod tests {
             event_json: Arc::new(serde_json::json!({})),
             event_raw: Arc::new(event_raw),
             event_json_raw_all: None,
+            contributing: None,
         }
     }
 

@@ -862,6 +862,7 @@ mod tests {
             event_json: event.event_json.clone(),
             event_raw: event.event_raw,
             event_json_raw_all: None,
+            contributing: None,
         }
     }
 
@@ -891,6 +892,7 @@ mod tests {
             })),
             event_raw: Arc::new(raw_line.to_vec()),
             event_json_raw_all: None,
+            contributing: None,
         }
     }
 
