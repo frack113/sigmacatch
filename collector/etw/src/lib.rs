@@ -1021,6 +1021,13 @@ impl MainRouter {
         let image = self.image_of(pid);
         let user = self.user_of(pid);
         let hostname = self.lookup_hostname(pid, destination_ip);
+        let community_id = sigmacatch_core::util::community_id(
+            source_ip,
+            source_port as u16,
+            destination_ip,
+            destination_port as u16,
+            protocol,
+        );
         let fields = sigmacatch_input_etw_common::etw_sysmon::NetworkFields {
             protocol,
             initiated,
@@ -1030,6 +1037,7 @@ impl MainRouter {
             destination_port: destination_port as u16,
             destination_hostname: hostname.as_deref(),
             user: user.as_deref(),
+            community_id: community_id.as_deref(),
         };
         let xml = sigmacatch_input_etw_common::etw_sysmon::network_xml(
             &self.computer,
@@ -1066,6 +1074,7 @@ impl MainRouter {
             destination_port: 0,
             destination_hostname: None,
             user: user.as_deref(),
+            community_id: None,
         };
         let xml = sigmacatch_input_etw_common::etw_sysmon::network_xml(
             &self.computer,
@@ -1092,20 +1101,27 @@ impl MainRouter {
         }
         let status = decoded.uint("QueryStatus").unwrap_or(0).to_string();
         let results = decoded.str("QueryResults").unwrap_or("-");
+        let query_type = decoded
+            .uint("QueryType")
+            .map(|qtype| sigmacatch_core::util::dns_type_name(qtype as u16));
         self.remember_hostnames(pid, query_name, results);
 
         let image = self.image_of(pid);
+        let mut fields = vec![
+            ("QueryName", query_name),
+            ("QueryStatus", &status),
+            ("QueryResults", results),
+        ];
+        if let Some(query_type) = query_type.as_deref() {
+            fields.push(("QueryType", query_type));
+        }
         let xml = sigmacatch_input_etw_common::etw_sysmon::event_xml(
             &self.computer,
             22,
             at,
             pid,
             image.as_deref(),
-            &[
-                ("QueryName", query_name),
-                ("QueryStatus", &status),
-                ("QueryResults", results),
-            ],
+            &fields,
         );
         sigmacatch_core::types::Event::from_xml_injected(&xml, "windows", Some("sysmon")).ok()
     }

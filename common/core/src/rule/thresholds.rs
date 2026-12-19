@@ -33,6 +33,10 @@ pub struct LoadStats {
     /// filters yet. A non-zero value means the targeted rules evaluate without
     /// their filter conditions.
     pub filter_rules_dropped: u64,
+    /// Rules using the product-less generic `category: network` logsource
+    /// without a service sigmacatch can route (`connection` or `dns`). Those
+    /// rules never match collected telemetry.
+    pub network_rules_out_of_scope: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

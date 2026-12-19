@@ -330,6 +330,7 @@ impl EventBuilder {
         };
         let zero_ip = if is_v6 { "::" } else { "0.0.0.0" };
         let initiated = ev.initiated != 0;
+        let mut protocol = resolved.as_ref().map(|endpoints| endpoints.protocol);
 
         let (source_ip, source_port_s, dest_ip, dest_port_s) = if initiated {
             let (dest_ip, dest_port) = if captured_remote {
@@ -351,7 +352,10 @@ impl EventBuilder {
                             &ev.addr,
                             u16::from_be(ev.port_be),
                         )
-                        .map(|(ip, port)| (ip, port.parse::<u16>().unwrap_or(0)))
+                        .map(|(ip, port, table_protocol)| {
+                            protocol = Some(table_protocol);
+                            (ip, port.parse::<u16>().unwrap_or(0))
+                        })
                     } else {
                         None
                     }
@@ -383,6 +387,7 @@ impl EventBuilder {
                 dest_port.to_string(),
             )
         };
+        let protocol = protocol.unwrap_or("tcp");
 
         let mut data = Map::new();
         insert_str(&mut data, "UtcTime", &utc_time(&now));
@@ -390,7 +395,7 @@ impl EventBuilder {
         insert_str(&mut data, "ProcessId", &ev.pid.to_string());
         insert_str(&mut data, "Image", &image);
         insert_str(&mut data, "User", &user);
-        insert_str(&mut data, "Protocol", "tcp");
+        insert_str(&mut data, "Protocol", protocol);
         insert_str(
             &mut data,
             "Initiated",
@@ -406,6 +411,20 @@ impl EventBuilder {
         insert_str(&mut data, "DestinationHostname", "-");
         insert_str(&mut data, "DestinationPort", &dest_port_s);
         insert_str(&mut data, "DestinationPortName", "-");
+        if let Some(community_id) = sigmacatch_core::util::community_id(
+            &source_ip,
+            source_port_s.parse().unwrap_or(0),
+            &dest_ip,
+            dest_port_s.parse().unwrap_or(0),
+            protocol,
+        ) {
+            insert_str(&mut data, "CommunityId", &community_id);
+        }
+        insert_str(
+            &mut data,
+            "NetworkType",
+            if is_v6 { "ipv6" } else { "ipv4" },
+        );
         to_sysmon_event(3, &self.hostname, &now, data)
     }
 
@@ -806,7 +825,7 @@ impl EventBuilder {
         if end > ev.payload.len() {
             return None;
         }
-        let query_name = parse_query_name(&ev.payload[..end])?;
+        let question = parse_dns_question(&ev.payload[..end])?;
 
         let now = OffsetDateTime::now_utc();
         let (guid, image) = match self.parents.get(&ev.pid) {
@@ -814,15 +833,17 @@ impl EventBuilder {
             None => (new_guid(), "-".to_string()),
         };
         let user = self.user_name(ev.uid);
+        let query_type = sigmacatch_core::util::dns_type_name(question.qtype);
         let mut data = Map::new();
         insert_str(&mut data, "UtcTime", &utc_time(&now));
         insert_str(&mut data, "ProcessGuid", &guid);
         insert_str(&mut data, "ProcessId", &ev.pid.to_string());
         insert_str(&mut data, "Image", &image);
         insert_str(&mut data, "User", &user);
-        insert_str(&mut data, "QueryName", &query_name);
+        insert_str(&mut data, "QueryName", &question.name);
         insert_str(&mut data, "QueryStatus", "0");
         insert_str(&mut data, "QueryResults", "-");
+        insert_str(&mut data, "QueryType", &query_type);
         Some(to_sysmon_event(22, &self.hostname, &now, data))
     }
 
@@ -962,6 +983,31 @@ pub fn parse_query_name(payload: &[u8]) -> Option<String> {
     dns_query_name_and_rcode(payload).map(|(name, _)| name)
 }
 
+/// The first DNS question of a wire payload.
+struct DnsQuestion {
+    /// Question name.
+    name: String,
+    /// Question type (QTYPE).
+    qtype: u16,
+}
+
+/// Extract the first question name and type from a DNS query payload.
+fn parse_dns_question(payload: &[u8]) -> Option<DnsQuestion> {
+    if payload.len() < 12 {
+        return None;
+    }
+    let qdcount = u16::from_be_bytes([payload[4], payload[5]]);
+    if qdcount == 0 {
+        return None;
+    }
+    let (name, next) = parse_dns_name_with_end(payload, 12)?;
+    if next + 4 > payload.len() {
+        return None;
+    }
+    let qtype = u16::from_be_bytes([payload[next], payload[next + 1]]);
+    Some(DnsQuestion { name, qtype })
+}
+
 /// Extract the first question name and the response RCODE from a DNS payload.
 fn dns_query_name_and_rcode(payload: &[u8]) -> Option<(String, u8)> {
     if payload.len() < 12 {
@@ -978,11 +1024,18 @@ fn dns_query_name_and_rcode(payload: &[u8]) -> Option<(String, u8)> {
 /// Parse a possibly-compressed DNS name. Compression pointers are followed
 /// with a bounded visited set so malformed packets cannot loop.
 fn parse_dns_name(payload: &[u8], start: usize) -> Option<String> {
+    parse_dns_name_with_end(payload, start).map(|(name, _)| name)
+}
+
+/// Parse a DNS name and return the offset just past its wire encoding in the
+/// original stream (after the compression pointer when one was followed).
+fn parse_dns_name_with_end(payload: &[u8], start: usize) -> Option<(String, usize)> {
     let mut pos = start;
     let mut parts = Vec::new();
     let mut visited = [usize::MAX; 32];
     let mut jumps = 0usize;
     let mut wire_len = 0usize;
+    let mut end = None;
     loop {
         if pos >= payload.len() || parts.len() > 127 || wire_len > 255 {
             return None;
@@ -991,6 +1044,9 @@ fn parse_dns_name(payload: &[u8], start: usize) -> Option<String> {
         if label & 0xC0 == 0xC0 {
             if pos + 1 >= payload.len() || jumps >= visited.len() {
                 return None;
+            }
+            if end.is_none() {
+                end = Some(pos + 2);
             }
             let target = (((label & 0x3f) as usize) << 8) | payload[pos + 1] as usize;
             if target >= payload.len() || visited[..jumps].contains(&target) {
@@ -1005,6 +1061,9 @@ fn parse_dns_name(payload: &[u8], start: usize) -> Option<String> {
             return None;
         }
         if label == 0 {
+            if end.is_none() {
+                end = Some(pos + 1);
+            }
             break;
         }
         pos += 1;
@@ -1016,7 +1075,7 @@ fn parse_dns_name(payload: &[u8], start: usize) -> Option<String> {
     if parts.is_empty() {
         return None;
     }
-    Some(parts.join("."))
+    Some((parts.join("."), end.unwrap_or(pos)))
 }
 
 struct SocketEndpoints {
@@ -1025,22 +1084,24 @@ struct SocketEndpoints {
     remote_ip: String,
     remote_port: u16,
     is_v6: bool,
+    /// `tcp` or `udp`, from the `/proc/<pid>/net` table that held the inode.
+    protocol: &'static str,
 }
 
 /// Resolve both endpoints of a socket through `/proc/<pid>/fd/<fd>` and the
-/// matching inode row in `/proc/<pid>/net/{tcp,tcp6}`. This covers connected
-/// UDP sockets and `accept(..., NULL, NULL)`, where no user `sockaddr` was
-/// captured in the kernel.
+/// matching inode row in `/proc/<pid>/net/{tcp,tcp6,udp,udp6}`. This covers
+/// connected UDP sockets and `accept(..., NULL, NULL)`, where no user
+/// `sockaddr` was captured in the kernel.
 fn resolve_socket_endpoints(pid: u32, fd: i32) -> Option<SocketEndpoints> {
     if fd < 0 {
         return None;
     }
     let inode = socket_inode(pid, fd)?;
-    for (is_v6, table) in [
-        (false, "tcp"),
-        (true, "tcp6"),
-        (false, "udp"),
-        (true, "udp6"),
+    for (is_v6, table, protocol) in [
+        (false, "tcp", "tcp"),
+        (true, "tcp6", "tcp"),
+        (false, "udp", "udp"),
+        (true, "udp6", "udp"),
     ] {
         let path = format!("/proc/{pid}/net/{table}");
         let Ok(content) = fs::read_to_string(path) else {
@@ -1057,6 +1118,7 @@ fn resolve_socket_endpoints(pid: u32, fd: i32) -> Option<SocketEndpoints> {
                     remote_ip: format_proc_addr(&entry.remote_addr, is_v6),
                     remote_port: entry.remote_port,
                     is_v6,
+                    protocol,
                 });
             }
         }
@@ -1111,11 +1173,24 @@ fn resolve_source_endpoint(
     is_v6: bool,
     dest_addr: &[u8; 16],
     dest_port: u16,
-) -> Option<(String, String)> {
-    let table = if is_v6 { "tcp6" } else { "tcp" };
-    let path = format!("/proc/{pid}/net/{table}");
-    let content = fs::read_to_string(path).ok()?;
-    resolve_source_endpoint_from_proc(&content, is_v6, dest_addr, dest_port)
+) -> Option<(String, String, &'static str)> {
+    let tables = if is_v6 {
+        [("tcp6", "tcp"), ("udp6", "udp")]
+    } else {
+        [("tcp", "tcp"), ("udp", "udp")]
+    };
+    for (table, protocol) in tables {
+        let path = format!("/proc/{pid}/net/{table}");
+        let Ok(content) = fs::read_to_string(path) else {
+            continue;
+        };
+        if let Some((ip, port)) =
+            resolve_source_endpoint_from_proc(&content, is_v6, dest_addr, dest_port)
+        {
+            return Some((ip, port, protocol));
+        }
+    }
+    None
 }
 
 fn resolve_source_endpoint_from_proc(
@@ -1466,9 +1541,9 @@ fn resolve_target_or_fd(pid: u32, dirfd: i32, raw: &str, fd: i32) -> String {
 mod tests {
     use super::*;
     use crate::ebpf_common::{
-        ARG0_LEN, ARG1_LEN, ARG2_LEN, DnsResponseEvent, EVENT_DNS_RESPONSE, EVENT_EXEC,
-        EVENT_FILE_CHANGE, EVENT_FORK, EVENT_NET, ExecEvent, ExitEvent, FileChangeEvent, IMAGE_LEN,
-        NetEvent,
+        ARG0_LEN, ARG1_LEN, ARG2_LEN, DnsEvent, DnsResponseEvent, EVENT_DNS, EVENT_DNS_RESPONSE,
+        EVENT_EXEC, EVENT_FILE_CHANGE, EVENT_FORK, EVENT_NET, ExecEvent, ExitEvent,
+        FileChangeEvent, IMAGE_LEN, NetEvent,
     };
     use std::net::{TcpListener, TcpStream, UdpSocket};
     use std::os::fd::AsRawFd;
@@ -1763,6 +1838,72 @@ mod tests {
             event.event_json["Event"]["EventData"]["DestinationPort"],
             listen_port.to_string()
         );
+    }
+
+    #[test]
+    fn udp_connection_reports_udp_protocol_and_community_id() {
+        let receiver = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+        let sender = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+        let target = receiver.local_addr().unwrap();
+        sender.connect(target).unwrap();
+        let source_port = sender.local_addr().unwrap().port();
+
+        let mut b = EventBuilder::new();
+        let event = b.net_event(&NetEvent {
+            kind: EVENT_NET,
+            pid: std::process::id(),
+            uid: 0,
+            gid: 0,
+            fd: sender.as_raw_fd(),
+            family: 2,
+            _pad0: 0,
+            port_be: target.port().to_be(),
+            initiated: 1,
+            _pad1: 0,
+            _pad2: 0,
+            addr: [127, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            comm: [0; 16],
+        });
+        let data = &event.event_json["Event"]["EventData"];
+        assert_eq!(data["Protocol"], "udp");
+        assert_eq!(data["NetworkType"], "ipv4");
+        assert_eq!(data["SourcePort"], source_port.to_string());
+        let expected = sigmacatch_core::util::community_id(
+            "127.0.0.1",
+            source_port,
+            "127.0.0.1",
+            target.port(),
+            "udp",
+        )
+        .expect("community id");
+        assert_eq!(data["CommunityId"], expected.as_str());
+    }
+
+    #[test]
+    fn dns_query_event_reports_query_type() {
+        let mut payload = [0u8; 256];
+        payload[0] = 0x12;
+        payload[1] = 0x34;
+        payload[5] = 1; // QDCOUNT
+        payload[12..17].copy_from_slice(b"\x03www\x00");
+        payload[17..19].copy_from_slice(&28u16.to_be_bytes()); // AAAA
+        payload[19..21].copy_from_slice(&1u16.to_be_bytes()); // IN
+
+        let mut b = EventBuilder::new();
+        let event = b
+            .dns_event(&DnsEvent {
+                kind: EVENT_DNS,
+                pid: FAKE_PID,
+                uid: 0,
+                gid: 0,
+                payload_len: 21,
+                _pad0: 0,
+                comm: [0; 16],
+                payload,
+            })
+            .expect("valid DNS query");
+        assert_eq!(event.event_json["Event"]["EventData"]["QueryName"], "www");
+        assert_eq!(event.event_json["Event"]["EventData"]["QueryType"], "AAAA");
     }
 
     #[test]

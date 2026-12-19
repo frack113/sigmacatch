@@ -105,6 +105,23 @@ common form. The five standard names are `Administrators`,
 are accepted. SigmaHQ's `rules-placeholder` bucket uses custom placeholders, so
 check the rule's `|expand` value for the exact spelling and case.
 
+## A generic `category: network` rule never matches
+
+**Symptom:** startup logs `Rule '<title>' (<path>) uses the generic category: network logsource without the connection or dns service`, the `Loaded ...` line reports `N generic network rules out of scope`, and `--dry-run` prints the matching `WARNING`.
+
+**Cause:** a compiled rule carries one concrete category, so sigmacatch routes
+only the two services defined by the Sigma taxonomy for the generic network
+logsource: `connection` (Sysmon EID 3 `network_connection`) and `dns` (Sysmon
+EID 22 `dns_query`). A rule with no service, or with another service, cannot be
+mapped onto that telemetry and never matches.
+
+**Fix:** give the rule `service: connection` or `service: dns`. The routed rule
+then matches the Sysmon-schema telemetry collected on Windows (ETW/driver) and
+Linux (eBPF). Fields with no collected equivalent (`event.duration`,
+`source.bytes`, `source.packets`, `network.state`, `network.history`, DNS
+ids/flags/answers TTL, …) stay unmapped and do not match; macOS has no IP
+network telemetry input.
+
 ## A rule stops being re-captured after failures
 
 **Cause:** after `regression.max_failed_cycles` (default 3) consecutive

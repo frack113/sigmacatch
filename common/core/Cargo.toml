@@ -18,6 +18,7 @@ dunce = "1.0.5"
 [dependencies]
 anyhow = "1.0.105"
 async-trait = "0.1.92"
+base64 = "0.23.1"
 evtx = "0.17.0"
 linux-audit-parser = "0.3.0"
 phf = { version = "0.14.0", features = ["macros"] }

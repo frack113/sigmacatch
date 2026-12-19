@@ -122,6 +122,9 @@ pub struct NetworkFields<'a> {
     pub destination_hostname: Option<&'a str>,
     /// `User` of the process that opened the socket, when it could be read.
     pub user: Option<&'a str>,
+    /// Community ID v1 of the flow, when both endpoints are known
+    /// (`network.community_id` in the generic network vocabulary).
+    pub community_id: Option<&'a str>,
 }
 
 /// Render a Sysmon **EID 3 (NetworkConnect)** or **EID 500 (network
@@ -170,6 +173,14 @@ pub fn network_xml(
         &fields.destination_port.to_string(),
     );
     field(&mut data, "DestinationPortName", "-");
+    if let Some(community_id) = fields.community_id {
+        field(&mut data, "CommunityId", community_id);
+    }
+    field(
+        &mut data,
+        "NetworkType",
+        if source_v6 { "ipv6" } else { "ipv4" },
+    );
     if let Some(user) = fields.user {
         field(&mut data, "User", user);
     }
@@ -541,5 +552,30 @@ mod tests {
         let xml = process_start_xml("VM", &bare, None);
         assert!(!xml.contains("CommandLine"));
         assert!(!xml.contains("Image"));
+    }
+
+    #[test]
+    fn renders_network_community_id_and_network_type() {
+        let fields = NetworkFields {
+            protocol: "tcp",
+            initiated: true,
+            source_ip: "128.232.110.120",
+            source_port: 34855,
+            destination_ip: "66.35.250.204",
+            destination_port: 80,
+            destination_hostname: None,
+            user: None,
+            community_id: Some("1:LQU9qZlK+B5F3KDmev6m5PMibrg="),
+        };
+        let xml = network_xml(
+            "VM",
+            3,
+            utc_at(2026, 12, 19, 10, 0, 0),
+            42,
+            Some("cmd.exe"),
+            &fields,
+        );
+        assert!(xml.contains(r#"<Data Name="CommunityId">1:LQU9qZlK+B5F3KDmev6m5PMibrg=</Data>"#));
+        assert!(xml.contains(r#"<Data Name="NetworkType">ipv4</Data>"#));
     }
 }

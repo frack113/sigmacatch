@@ -78,15 +78,18 @@ pub const LNX_LOGSOURCE_PIPELINE: &str = include_str!("./pipelines/3_lnx_logsour
 /// Linux field_name_mapping transformations.
 pub const LNX_FIELD_PIPELINE: &str = include_str!("./pipelines/4_lnx_field_name.yml");
 
+/// Generic `category: network` routing transformations (Sigma v2.1.0).
+pub const GENERIC_NETWORK_PIPELINE: &str = include_str!("./pipelines/5_generic_network.yml");
+
 mod channel_resolver;
 
 /// Version tag of the HIR cache file format. Bump whenever the cache key
 /// derivation or the on-disk layout changes.
-const HIR_CACHE_VERSION: &str = "sigmacatch-hir-cache-v3";
+const HIR_CACHE_VERSION: &str = "sigmacatch-hir-cache-v4";
 
 /// Derive the cache key for a rule set.
 ///
-/// Versioned tag + the five embedded pipelines (their content feeds the
+/// Versioned tag + the six embedded pipelines (their content feeds the
 /// lowered HIR stored in the blob) + the placeholder variables (they are
 /// substituted into the rules before lowering) + the rule-set fingerprint.
 /// rsigma-eval additionally rejects blobs whose schema version differs from
@@ -104,6 +107,7 @@ fn hir_cache_key(rules: &dyn RuleProvider, placeholders: &HashMap<String, Vec<St
     hasher.update(WIN_FIELD_PIPELINE.as_bytes());
     hasher.update(LNX_LOGSOURCE_PIPELINE.as_bytes());
     hasher.update(LNX_FIELD_PIPELINE.as_bytes());
+    hasher.update(GENERIC_NETWORK_PIPELINE.as_bytes());
     hasher.update(b"\n");
     hasher.update(rules.fingerprint().as_bytes());
     // Sorted keys and length-prefixed strings so the encoding is unambiguous
@@ -160,10 +164,12 @@ struct Pipelines {
     /// Linux-specific pipelines for Sysmon-for-Linux events (product: linux).
     lnx_logsource: Pipeline,
     lnx_field: Pipeline,
+    /// Generic `category: network` routing (Sigma v2.1.0, product-less).
+    generic_network: Pipeline,
 }
 
 impl Pipelines {
-    /// Parse the five embedded pipelines, in `priority` order, feeding the
+    /// Parse the six embedded pipelines, in `priority` order, feeding the
     /// configured placeholder variables to the priority-0 placeholder policy.
     fn parse(placeholders: &BTreeMap<String, Vec<String>>) -> Result<Self, DetectionError> {
         let mut placeholder_pipeline =
@@ -178,17 +184,19 @@ impl Pipelines {
             win_field: parse_embedded_pipeline("win_field", WIN_FIELD_PIPELINE)?,
             lnx_logsource: parse_embedded_pipeline("lnx_logsource", LNX_LOGSOURCE_PIPELINE)?,
             lnx_field: parse_embedded_pipeline("lnx_field", LNX_FIELD_PIPELINE)?,
+            generic_network: parse_embedded_pipeline("generic_network", GENERIC_NETWORK_PIPELINE)?,
         })
     }
 
     /// The pipelines in the order [`apply_pipelines`] must see them.
-    fn ordered(&self) -> [&Pipeline; 5] {
+    fn ordered(&self) -> [&Pipeline; 6] {
         [
             &self.placeholders,
             &self.win_logsource,
             &self.win_field,
             &self.lnx_logsource,
             &self.lnx_field,
+            &self.generic_network,
         ]
     }
 
@@ -1036,6 +1044,152 @@ detection:
         engine.put_events(vec![event]);
         engine.process_events();
         assert_eq!(engine.get_alerts().len(), 1);
+    }
+
+    /// A generic `category: network` / `service: connection` rule is mapped
+    /// onto the Sysmon EID 3 network_connection telemetry (Windows ETW/driver
+    /// and Linux eBPF) with the generic field vocabulary.
+    #[test]
+    fn test_generic_network_connection_rule_matches_eid3() {
+        let dir = tempfile::tempdir().unwrap();
+        let sigma_dir = dir.path().join("sigma");
+        let rules_dir = sigma_dir.join("rules");
+        fs::create_dir_all(&rules_dir).unwrap();
+        fs::write(
+            rules_dir.join("generic_connection.yml"),
+            r#"title: Generic Network Connection
+id: 44444444-4444-4444-4444-444444444444
+status: test
+author: Test Author
+logsource:
+  category: network
+  service: connection
+detection:
+  selection:
+    source.ip: 128.232.110.120
+    destination.ip|cidr: 66.35.250.0/24
+    destination.port: 80
+    network.transport: tcp
+    network.type: ipv4
+    network.community_id: "1:LQU9qZlK+B5F3KDmev6m5PMibrg="
+  condition: selection
+"#,
+        )
+        .unwrap();
+
+        let rules = SigmahqRules::new_from_path(&sigma_dir).unwrap();
+        let mut engine = DetectionEngine::new(&rules).unwrap();
+        assert_eq!(engine.rule_count(), 1);
+
+        let event = |event_id: u32, source_ip: &str| {
+            let json = serde_json::json!({
+                "Event": {
+                    "System": {
+                        "Channel": "Microsoft-Windows-Sysmon/Operational",
+                        "EventID": event_id
+                    },
+                    "EventData": {
+                        "SourceIp": source_ip,
+                        "SourcePort": "34855",
+                        "DestinationIp": "66.35.250.204",
+                        "DestinationPort": "80",
+                        "Protocol": "tcp",
+                        "NetworkType": "ipv4",
+                        "CommunityId": "1:LQU9qZlK+B5F3KDmev6m5PMibrg="
+                    }
+                }
+            });
+            let mut event = Event::new(json.clone(), json, Vec::new());
+            event.inject_logsource_fields_for("windows", None);
+            event
+        };
+
+        engine.put_events(vec![event(3, "128.232.110.120")]);
+        engine.process_events();
+        assert_eq!(engine.get_alerts().len(), 1);
+
+        // Wrong source IP and a DNS event must not match.
+        engine.put_events(vec![event(3, "10.0.0.9"), event(22, "128.232.110.120")]);
+        engine.process_events();
+        assert_eq!(engine.get_alerts().len(), 0);
+    }
+
+    /// A generic `category: network` / `service: dns` rule is mapped onto the
+    /// Sysmon EID 22 dns_query telemetry on Windows and Linux.
+    #[test]
+    fn test_generic_network_dns_rule_matches_eid22() {
+        let dir = tempfile::tempdir().unwrap();
+        let sigma_dir = dir.path().join("sigma");
+        let rules_dir = sigma_dir.join("rules");
+        fs::create_dir_all(&rules_dir).unwrap();
+        fs::write(
+            rules_dir.join("generic_dns.yml"),
+            r#"title: Generic DNS Query
+id: 55555555-5555-5555-5555-555555555555
+status: test
+author: Test Author
+logsource:
+  category: network
+  service: dns
+detection:
+  selection:
+    dns.question.name|endswith: '.evil.example'
+    dns.question.type: A
+  condition: selection
+"#,
+        )
+        .unwrap();
+
+        let rules = SigmahqRules::new_from_path(&sigma_dir).unwrap();
+        let mut engine = DetectionEngine::new(&rules).unwrap();
+
+        let event = |channel: &str, product: &str, query: &str| {
+            let json = serde_json::json!({
+                "Event": {
+                    "System": {
+                        "Channel": channel,
+                        "EventID": 22
+                    },
+                    "EventData": {
+                        "QueryName": query,
+                        "QueryStatus": "0",
+                        "QueryType": "A"
+                    }
+                }
+            });
+            let mut event = Event::new(json.clone(), json, Vec::new());
+            event.inject_logsource_fields_for(product, None);
+            event
+        };
+
+        // Windows Sysmon channel and Linux-Sysmon (eBPF) channel both resolve
+        // to service sysmon + category dns_query.
+        engine.put_events(vec![
+            event(
+                "Microsoft-Windows-Sysmon/Operational",
+                "windows",
+                "host.evil.example",
+            ),
+            event("Linux-Sysmon/Operational", "linux", "host.evil.example"),
+        ]);
+        engine.process_events();
+        assert_eq!(engine.get_alerts().len(), 2);
+
+        engine.put_events(vec![event(
+            "Microsoft-Windows-Sysmon/Operational",
+            "windows",
+            "host.good.example",
+        )]);
+        engine.process_events();
+        assert_eq!(engine.get_alerts().len(), 0);
+    }
+
+    #[test]
+    fn test_resolve_channels_generic_network_rule() {
+        // After the generic-network pipeline the rule carries service: sysmon,
+        // so the Windows collector resolves the Sysmon channel from it.
+        let channels = channels_for("  category: network\n  service: dns\n");
+        assert_eq!(channels, vec!["Microsoft-Windows-Sysmon/Operational"]);
     }
 
     #[test]

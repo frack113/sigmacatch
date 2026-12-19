@@ -314,7 +314,7 @@ pub async fn run_with_cli<C: CollectorKind>(
     let stats = rules.stats();
 
     info!(
-        "Loaded {} rules ({} skipped by existing regression, {} filtered by product, {} filtered by status, {} filtered by level, {} filtered by author, {} rule files failed to parse, {} rules ignore their timeframe, {} correlation rules dropped, {} filter rules dropped)",
+        "Loaded {} rules ({} skipped by existing regression, {} filtered by product, {} filtered by status, {} filtered by level, {} filtered by author, {} rule files failed to parse, {} rules ignore their timeframe, {} correlation rules dropped, {} filter rules dropped, {} generic network rules out of scope)",
         stats.rules_loaded,
         existing_rules.len(),
         stats.rules_filtered_product,
@@ -325,6 +325,7 @@ pub async fn run_with_cli<C: CollectorKind>(
         stats.rules_timeframe_ignored,
         stats.correlation_rules_dropped,
         stats.filter_rules_dropped,
+        stats.network_rules_out_of_scope,
     );
 
     if stats.rules_loaded == 0 {
@@ -771,6 +772,14 @@ fn run_dry(config: &Config) -> Result<()> {
             "WARNING — {} filter rule(s) were dropped: sigmacatch does not apply \
              global filter documents yet (see the warnings above)",
             stats.filter_rules_dropped
+        );
+    }
+    if stats.network_rules_out_of_scope > 0 {
+        eprintln!(
+            "WARNING — {} rule(s) use the generic `category: network` logsource without \
+             the `connection` or `dns` service; sigmacatch only routes those two services \
+             to collected network telemetry — those rules will never match",
+            stats.network_rules_out_of_scope
         );
     }
     Ok(())
