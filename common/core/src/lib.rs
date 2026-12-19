@@ -24,6 +24,9 @@ pub mod config;
 /// EVTX file parsing (cross-platform).
 pub mod evtx_reader;
 
+/// Event-time extraction shared by the live runner and `regressiondata-check`.
+pub mod event_time;
+
 /// Logging bootstrap shared by the collector and `regressiondata-check`.
 pub mod logging;
 

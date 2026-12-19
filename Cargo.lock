@@ -2386,6 +2386,7 @@ dependencies = [
  "sigmacatch-repo",
  "tempfile",
  "thiserror",
+ "time",
  "tokio",
  "tracing",
  "tracing-appender",
