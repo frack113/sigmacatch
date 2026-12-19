@@ -62,7 +62,7 @@ use uuid::Uuid;
 
 mod correlation;
 pub use correlation::CorrelationOptions;
-use correlation::CorrelationState;
+use correlation::{CorrelationState, CorrelationTemplate};
 
 mod indexed_event;
 use indexed_event::IndexedEvent;
@@ -259,6 +259,8 @@ pub struct DetectionEngine {
     engine_config: EngineConfig,
     /// Correlation state, present when the rule set carries correlations.
     correlation: Option<CorrelationState>,
+    /// Rebuild blueprint for stateless correlation replay (regressiondata-check).
+    correlation_template: Option<CorrelationTemplate>,
     /// Internal base rules of multi-document correlation files: they feed
     /// their correlation but never emit a regression alert of their own.
     internal_rule_ids: HashSet<Uuid>,
@@ -544,7 +546,10 @@ impl DetectionEngine {
             .filter_map(|r| Uuid::parse_str(r.id.as_deref()?).ok())
             .filter(|id| rules.is_internal_rule(id))
             .collect();
-        let correlation = CorrelationState::build(rules, &pipelines, correlation_options);
+        let correlation_template = CorrelationTemplate::from_rules(rules);
+        let correlation = correlation_template
+            .as_ref()
+            .and_then(|t| CorrelationState::build(t, &pipelines, correlation_options));
 
         Ok(Self {
             engine,
@@ -558,6 +563,7 @@ impl DetectionEngine {
             hir_cache_path,
             engine_config: engine_config.clone(),
             correlation,
+            correlation_template,
             internal_rule_ids,
         })
     }
@@ -601,6 +607,7 @@ impl DetectionEngine {
             .filter(|id| rules.is_internal_rule(id))
             .collect();
 
+        let correlation_template = CorrelationTemplate::from_rules(rules);
         Ok((
             Self {
                 engine,
@@ -614,6 +621,7 @@ impl DetectionEngine {
                 hir_cache_path: None,
                 engine_config,
                 correlation: None,
+                correlation_template,
                 internal_rule_ids,
             },
             failed,
@@ -658,6 +666,7 @@ impl DetectionEngine {
             .filter_map(|r| Uuid::parse_str(r.id.as_deref()?).ok())
             .filter(|id| rules.is_internal_rule(id))
             .collect();
+        self.correlation_template = CorrelationTemplate::from_rules(rules);
 
         // Persist HIR cache after re-compilation, keyed by the fresh rule set.
         if let Some(ref cache_path) = self.hir_cache_path
@@ -1058,6 +1067,46 @@ impl DetectionEngine {
             .as_mut()
             .map(|state| state.advance_clock(to_secs))
             .unwrap_or_default()
+    }
+
+    /// Stateless replay of `events` for `regressiondata-check`: detection
+    /// alerts plus correlation alerts from a fresh correlation state, with
+    /// the event time taken from the events (fallback reference `reference_secs`,
+    /// the `info.yml` date) and the clock advanced past pending absence
+    /// deadlines at the end. Does not touch the live FIFO or counters.
+    pub fn evaluate_with_correlations(&self, events: &[Event], reference_secs: i64) -> Vec<Alert> {
+        let Some(template) = &self.correlation_template else {
+            return self.evaluate(events);
+        };
+        let replay_options = CorrelationOptions {
+            max_timespan_secs: i64::MAX as u64,
+            event_count_max: usize::MAX,
+        };
+        let Some(mut state) = CorrelationState::build(template, &self.pipelines, replay_options)
+        else {
+            return self.evaluate(events);
+        };
+
+        let all_matches = self.evaluate_matches(events);
+        let mut alerts = Vec::new();
+        let mut last_ts = reference_secs;
+        for (event, detections) in events.iter().zip(all_matches) {
+            let detection_alerts = self.alerts_for_event(event, &detections);
+            let timestamp_secs = event.event_time_or_fallback(reference_secs);
+            last_ts = last_ts.max(timestamp_secs);
+            alerts.extend(detection_alerts.iter().cloned());
+            alerts.extend(state.process_event(
+                event,
+                detections,
+                timestamp_secs,
+                &detection_alerts,
+            ));
+        }
+        let advance_to = last_ts
+            .saturating_add(template.max_timespan_secs.min(i64::MAX as u64) as i64)
+            .saturating_add(1);
+        alerts.extend(state.advance_clock(advance_to));
+        alerts
     }
 }
 

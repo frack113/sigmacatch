@@ -98,6 +98,7 @@ fn check_entry(
     regression: &SigmahqRegression,
     engine: &DetectionEngine,
     loaded: &HashSet<Uuid>,
+    correlation_ids: &HashSet<Uuid>,
     ignore_invalid: bool,
 ) -> EntryResult {
     let mut r = EntryResult::default();
@@ -204,108 +205,152 @@ fn check_entry(
             format!("test[{case_idx}] {}", case.name)
         };
 
-        // A correlation test lists one file per Path. Replaying several files
-        // as one chronological stream is not implemented yet: report it
-        // explicitly instead of silently checking only the first file.
-        if case.path.is_multi() {
-            r.total += 1;
-            r.failed.push(CheckFail {
-                rule_name: entry.rule_name.clone(),
-                error: format!(
-                    "{label}: multiple sample paths ({}) — multi-path replay not supported yet",
-                    case.path.display()
-                ),
-            });
-            continue;
+        // One file (a plain detection test) or one file per Path (a correlation
+        // test): every file is read with its own format, then the records are
+        // merged into one stream ordered by event time.
+        let declared_paths = case.path.paths();
+        let mut data_paths: Vec<PathBuf> = Vec::with_capacity(declared_paths.len());
+        let mut path_error: Option<String> = None;
+        for (j, declared) in declared_paths.iter().enumerate() {
+            match sigmacatch::regression::resolve_declared_path(info_dir, declared) {
+                Some(path) => data_paths.push(path),
+                None => {
+                    let where_ = if declared_paths.len() > 1 {
+                        format!("{label} path[{j}]")
+                    } else {
+                        label.clone()
+                    };
+                    path_error = Some(format!("{where_}: path not found: {declared}"));
+                    break;
+                }
+            }
         }
-        let declared = case.path.first().unwrap_or_default();
-
-        // `validate_declared_tests` resolved every path above, so a failure
-        // here can only be a race with the filesystem.
-        let Some(data_path) = sigmacatch::regression::resolve_declared_path(info_dir, declared)
-        else {
+        if let Some(error) = path_error {
             r.total += 1;
             r.failed.push(CheckFail {
                 rule_name: entry.rule_name.clone(),
-                error: format!("{label}: path not found: {declared}"),
-            });
-            continue;
-        };
-
-        let logtype = resolve_case_logtype(&case.test_type, &data_path, entry.logtype);
-
-        // Cheap structural check before the file is read whole: EVTX header,
-        // UTF-8 text, JSON prefix, and the 64 MiB bound. A broken or oversized
-        // sample is rejected here instead of after `std::fs::read`.
-        if let Some(problem) = structural_problem(&data_path, logtype) {
-            r.total += 1;
-            r.failed.push(CheckFail {
-                rule_name: entry.rule_name.clone(),
-                error: format!("{label}: {problem}"),
+                error,
             });
             continue;
         }
 
-        // A JSON sample is held to the same layout as the auxiliary export.
-        if matches!(logtype, LogType::Json)
-            && let Some(err) = validate_json_file(&data_path)
-        {
-            r.total += 1;
-            r.failed.push(CheckFail {
-                rule_name: entry.rule_name.clone(),
-                error: format!("{label}: {err}"),
-            });
-            continue;
-        }
+        let mut events = Vec::new();
+        let mut case_logtype: Option<LogType> = None;
+        let mut sample_failed = false;
+        let mut raw_skipped = false;
+        for (j, data_path) in data_paths.iter().enumerate() {
+            let declared = &declared_paths[j];
+            let logtype = resolve_case_logtype(&case.test_type, data_path, entry.logtype);
+            if let Some(prev) = case_logtype {
+                if prev != logtype {
+                    r.total += 1;
+                    r.failed.push(CheckFail {
+                        rule_name: entry.rule_name.clone(),
+                        error: format!(
+                            "{label}: sample paths mix formats ({prev:?} and {logtype:?}) — \
+                             formats are never mixed"
+                        ),
+                    });
+                    sample_failed = true;
+                    break;
+                }
+            } else {
+                case_logtype = Some(logtype);
+            }
 
-        let raw = match std::fs::read(&data_path) {
-            Ok(raw) => raw,
-            Err(e) => {
+            // Cheap structural check before the file is read whole: EVTX
+            // header, UTF-8 text, JSON prefix, and the 64 MiB bound.
+            if let Some(problem) = structural_problem(data_path, logtype) {
                 r.total += 1;
                 r.failed.push(CheckFail {
                     rule_name: entry.rule_name.clone(),
-                    error: format!("{label}: cannot read {}: {e}", data_path.display()),
+                    error: format!("{label}: {problem}"),
                 });
-                continue;
+                sample_failed = true;
+                break;
             }
-        };
 
-        let (events, _) = match logtype {
-            LogType::Evtx => match sigmacatch::evtx_reader::parse_evtx_bytes(&raw) {
-                Ok(events) => (events, 0),
+            // A JSON sample is held to the same layout as the auxiliary export.
+            if matches!(logtype, LogType::Json)
+                && let Some(err) = validate_json_file(data_path)
+            {
+                r.total += 1;
+                r.failed.push(CheckFail {
+                    rule_name: entry.rule_name.clone(),
+                    error: format!("{label}: {err}"),
+                });
+                sample_failed = true;
+                break;
+            }
+
+            let raw = match std::fs::read(data_path) {
+                Ok(raw) => raw,
                 Err(e) => {
                     r.total += 1;
                     r.failed.push(CheckFail {
                         rule_name: entry.rule_name.clone(),
-                        error: format!("{label}: EVTX parse error: {e}"),
+                        error: format!("{label}: cannot read {}: {e}", data_path.display()),
                     });
-                    continue;
+                    sample_failed = true;
+                    break;
                 }
-            },
-            LogType::Log => parse_auditd_lines(&raw),
-            LogType::Json => (parse_json_events(&raw, &case.provider), 0),
-            LogType::Raw => {
-                r.skipped += 1;
-                r.total += 1;
-                continue;
-            }
-        };
+            };
 
-        if events.is_empty() {
-            let msg = format!("{label}: EMPTY — no events produced from {declared}");
-            if ignore_invalid {
-                r.ignored += 1;
-            } else {
-                r.total += 1;
-                r.failed.push(CheckFail {
-                    rule_name: entry.rule_name.clone(),
-                    error: msg.clone(),
-                });
+            let parsed = match logtype {
+                LogType::Evtx => match sigmacatch::evtx_reader::parse_evtx_bytes(&raw) {
+                    Ok(events) => events,
+                    Err(e) => {
+                        r.total += 1;
+                        r.failed.push(CheckFail {
+                            rule_name: entry.rule_name.clone(),
+                            error: format!("{label}: EVTX parse error: {e}"),
+                        });
+                        sample_failed = true;
+                        break;
+                    }
+                },
+                LogType::Log => parse_auditd_lines(&raw).0,
+                LogType::Json => parse_json_events(&raw, &case.provider),
+                LogType::Raw => {
+                    r.skipped += 1;
+                    r.total += 1;
+                    raw_skipped = true;
+                    break;
+                }
+            };
+
+            if parsed.is_empty() {
+                let msg = format!("{label}: EMPTY — no events produced from {declared}");
+                if ignore_invalid {
+                    r.ignored += 1;
+                } else {
+                    r.total += 1;
+                    r.failed.push(CheckFail {
+                        rule_name: entry.rule_name.clone(),
+                        error: msg.clone(),
+                    });
+                }
+                sample_failed = true;
+                break;
             }
+            events.extend(parsed);
+        }
+        if sample_failed || raw_skipped {
             continue;
         }
 
-        let alerts = engine.evaluate(&events);
+        // Merge every file's records into one chronological stream. Stable
+        // sort: equal timestamps keep file and line order.
+        events.sort_by_key(|event| event.event_time().unwrap_or(i64::MIN));
+
+        let is_correlation =
+            info.rules.iter().any(|r| correlation_ids.contains(&r.id)) || case.path.is_multi();
+        let reference_secs = sigmacatch_core::event_time::parse_date_secs(&info.date).unwrap_or(0);
+        let alerts = if is_correlation {
+            engine.evaluate_with_correlations(&events, reference_secs)
+        } else {
+            engine.evaluate(&events)
+        };
         for rule in &info.rules {
             if !loaded.contains(&rule.id) {
                 // `validate_references` already failed this id; replaying it
@@ -444,7 +489,16 @@ fn main() -> anyhow::Result<()> {
         i += 1;
     }
 
-    let rules = SigmahqRules::new_from_path(&sigma_path)?;
+    // Correlations are loaded for replay; the checker has no capture limits
+    // (it reads the whole sample at once).
+    let rules = SigmahqRules::new_from_path_with_correlations(
+        &sigma_path,
+        sigmacatch_core::rule::CorrelationLoadConfig {
+            enabled: true,
+            max_timespan_secs: u64::MAX,
+            event_count_max: usize::MAX,
+        },
+    )?;
 
     // A rule that fails to parse never enters the set, so its regression entry
     // would be reported as a missing rule rather than a real mismatch. Refuse
@@ -523,10 +577,16 @@ fn main() -> anyhow::Result<()> {
 
     // Ids the replay can attribute a hit to. A rule named by an entry but
     // absent from the set is reported once, by `validate_references`.
-    let loaded: HashSet<Uuid> = rules
+    let mut loaded: HashSet<Uuid> = rules
         .iter()
         .filter_map(|rule| rule.id.as_deref().and_then(|id| Uuid::parse_str(id).ok()))
         .collect();
+    let correlation_ids: HashSet<Uuid> = rules
+        .correlations()
+        .iter()
+        .filter_map(|c| c.id.as_deref().and_then(|id| Uuid::parse_str(id).ok()))
+        .collect();
+    loaded.extend(correlation_ids.iter().copied());
 
     let n_entries = regression.len();
     // The `[i/n]` counter and the stdout lock inside `println!` make the stream
@@ -536,7 +596,14 @@ fn main() -> anyhow::Result<()> {
     let results: Vec<(usize, EntryResult)> = (0..n_entries)
         .into_par_iter()
         .map(|idx| {
-            let r = check_entry(idx, &regression, &engine, &loaded, ignore_invalid);
+            let r = check_entry(
+                idx,
+                &regression,
+                &engine,
+                &loaded,
+                &correlation_ids,
+                ignore_invalid,
+            );
             let n = progress.fetch_add(1, Ordering::SeqCst) + 1;
             let name = regression
                 .get_entry(idx)
@@ -648,7 +715,10 @@ fn validate_references(
 
     for (info_path, info, _entry) in regression.iter_entries() {
         for rule_ref in &info.rules {
-            if rules.get(&rule_ref.id).is_some() {
+            let is_correlation = rules.correlations().iter().any(|c| {
+                c.id.as_deref().and_then(|id| Uuid::parse_str(id).ok()) == Some(rule_ref.id)
+            });
+            if rules.get(&rule_ref.id).is_some() || is_correlation {
                 continue;
             }
             let error = format!(
@@ -1004,7 +1074,7 @@ mod tests {
             .iter()
             .filter_map(|rule| rule.id.as_deref().and_then(|id| Uuid::parse_str(id).ok()))
             .collect();
-        check_entry(0, regression, &engine, &loaded, false)
+        check_entry(0, regression, &engine, &loaded, &HashSet::new(), false)
     }
 
     /// The sample decides when the spelling is ambiguous: `ndjson` over an
@@ -1039,6 +1109,136 @@ mod tests {
             LogType::Evtx,
             "no extension: the entry's format is the last resort"
         );
+    }
+
+    /// A correlation entry lists one file per Path; the checker merges their
+    /// events by time and counts the correlation firing (not the base events).
+    #[test]
+    fn correlation_entry_replays_merged_path_list() {
+        let tmp = fresh_tmp("regressiondata-check-correlation-paths");
+        let sigma_root = tmp.join("sigma");
+        let rules_dir = sigma_root.join("rules");
+        let info_dir = sigma_root.join("regression_data/rules/test/corr");
+        fs::create_dir_all(&rules_dir).unwrap();
+        fs::create_dir_all(&info_dir).unwrap();
+        write_file(
+            &rules_dir.join("base.yml"),
+            "title: Base\nid: 11111111-1111-1111-1111-111111111111\nstatus: stable\n\
+             level: low\nlogsource:\n  product: windows\ndetection:\n  selection:\n    \
+             event_id: 1\n  condition: selection\n",
+        );
+        write_file(
+            &rules_dir.join("corr.yml"),
+            "title: Burst\nid: 55555555-5555-5555-5555-555555555555\nstatus: experimental\n\
+             correlation:\n  type: event_count\n  rules:\n    - \
+             11111111-1111-1111-1111-111111111111\n  timespan: 5m\n  condition:\n    gte: 2\n",
+        );
+        write_file(
+            &info_dir.join("info.yml"),
+            "id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\ndescription: test\ndate: 2026-01-01\n\
+             author: test\nrules:\n    - id: 55555555-5555-5555-5555-555555555555\n\
+             test_cases:\n    - name: test\n      type: json\n      match_count: 1\n      path:\n\
+             \x20         - regression_data/rules/test/corr/a.json\n\
+             \x20         - regression_data/rules/test/corr/b.json\n",
+        );
+        // Deliberately out of chronological order across the two files.
+        write_file(
+            &info_dir.join("a.json"),
+            "{\"event_id\":1,\"UtcTime\":\"2026-01-01 00:00:02.000\"}\n",
+        );
+        write_file(
+            &info_dir.join("b.json"),
+            "{\"event_id\":1,\"UtcTime\":\"2026-01-01 00:00:01.000\"}\n",
+        );
+
+        let rules = SigmahqRules::new_from_path_with_correlations(
+            &sigma_root,
+            sigmacatch_core::rule::CorrelationLoadConfig {
+                enabled: true,
+                max_timespan_secs: u64::MAX,
+                event_count_max: usize::MAX,
+            },
+        )
+        .unwrap();
+        let regression =
+            SigmahqRegression::new_from_path(&sigma_root.join("regression_data")).unwrap();
+        let (engine, failed) = DetectionEngine::new_lenient(&rules).unwrap();
+        assert!(failed.is_empty());
+        let corr_id = Uuid::parse_str("55555555-5555-5555-5555-555555555555").unwrap();
+        let mut loaded: HashSet<Uuid> = rules
+            .iter()
+            .filter_map(|rule| rule.id.as_deref().and_then(|id| Uuid::parse_str(id).ok()))
+            .collect();
+        loaded.insert(corr_id);
+        let correlation_ids: HashSet<Uuid> = [corr_id].into_iter().collect();
+
+        let r = check_entry(0, &regression, &engine, &loaded, &correlation_ids, false);
+        assert_eq!((r.total, r.passed), (1, 1), "failed: {:?}", r.failed);
+
+        fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    /// An absence sample holds only the positive event; the checker advances
+    /// the correlation clock past the deadline at the end of the replay.
+    #[test]
+    fn correlation_entry_absence_fires_at_end_of_replay() {
+        let tmp = fresh_tmp("regressiondata-check-correlation-absence");
+        let sigma_root = tmp.join("sigma");
+        let rules_dir = sigma_root.join("rules");
+        let info_dir = sigma_root.join("regression_data/rules/test/absence");
+        fs::create_dir_all(&rules_dir).unwrap();
+        fs::create_dir_all(&info_dir).unwrap();
+        write_file(
+            &rules_dir.join("a.yml"),
+            "title: Rule A\nname: rule_a\nid: 11111111-1111-1111-1111-111111111111\n\
+             status: stable\nlevel: low\nlogsource:\n  product: windows\ndetection:\n  \
+             selection:\n    event_id: 1\n  condition: selection\n",
+        );
+        write_file(
+            &rules_dir.join("b.yml"),
+            "title: Rule B\nname: rule_b\nid: 22222222-2222-2222-2222-222222222222\n\
+             status: stable\nlevel: low\nlogsource:\n  product: windows\ndetection:\n  \
+             selection:\n    event_id: 2\n  condition: selection\n",
+        );
+        write_file(
+            &rules_dir.join("corr.yml"),
+            "title: Missing B\nid: 88888888-8888-4888-8888-888888888888\n\
+             status: experimental\ncorrelation:\n  type: temporal\n  rules:\n    - rule_a\n    \
+             - rule_b\n  timespan: 5m\n  condition: rule_a and not rule_b\n",
+        );
+        write_file(
+            &info_dir.join("info.yml"),
+            "id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\ndescription: test\ndate: 2026-01-01\n\
+             author: test\nrules:\n    - id: 88888888-8888-4888-8888-888888888888\n\
+             test_cases:\n    - name: test\n      type: json\n      match_count: 1\n      \
+             path: regression_data/rules/test/absence/a.json\n",
+        );
+        write_file(
+            &info_dir.join("a.json"),
+            "{\"event_id\":1,\"UtcTime\":\"2026-01-01 00:00:01.000\"}\n",
+        );
+
+        let rules = SigmahqRules::new_from_path_with_correlations(
+            &sigma_root,
+            sigmacatch_core::rule::CorrelationLoadConfig {
+                enabled: true,
+                max_timespan_secs: u64::MAX,
+                event_count_max: usize::MAX,
+            },
+        )
+        .unwrap();
+        let regression =
+            SigmahqRegression::new_from_path(&sigma_root.join("regression_data")).unwrap();
+        let (engine, failed) = DetectionEngine::new_lenient(&rules).unwrap();
+        assert!(failed.is_empty());
+        let corr_id = Uuid::parse_str("88888888-8888-4888-8888-888888888888").unwrap();
+        let loaded: HashSet<Uuid> = std::iter::once(corr_id).collect();
+        let correlation_ids = loaded.clone();
+
+        let r = check_entry(0, &regression, &engine, &loaded, &correlation_ids, false);
+        assert_eq!((r.total, r.passed), (1, 1), "failed: {:?}", r.failed);
+
+        fs::remove_dir_all(&tmp).unwrap();
     }
 
     #[test]

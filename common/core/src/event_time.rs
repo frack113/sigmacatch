@@ -155,6 +155,20 @@ fn truncate_fraction(s: &str) -> String {
     format!("{}{}", &s[..dot + 1 + 9], &s[dot + 1 + digits..])
 }
 
+/// Parse a `YYYY-MM-DD` date (the `info.yml` `date`) as Unix epoch seconds at
+/// UTC midnight. `None` when the string is not a valid date.
+pub fn parse_date_secs(value: &str) -> Option<i64> {
+    let mut parts = value.trim().split('-');
+    let year: i32 = parts.next()?.parse().ok()?;
+    let month: u8 = parts.next()?.parse().ok()?;
+    let day: u8 = parts.next()?.parse().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    let date = Date::from_calendar_date(year, Month::try_from(month).ok()?, day).ok()?;
+    Some(date.midnight().assume_utc().unix_timestamp())
+}
+
 /// Reconstruct an RFC3164 syslog timestamp (`Mmm dd hh:mm:ss`) from the raw
 /// line, using the year and local UTC offset of `reference_secs`.
 ///
@@ -333,6 +347,14 @@ mod tests {
         .assume_offset(offset)
         .unix_timestamp();
         assert_eq!(got, expected);
+    }
+
+    #[test]
+    fn date_parses_as_utc_midnight() {
+        assert_eq!(parse_date_secs("2024-01-01"), Some(1_704_067_200));
+        assert_eq!(parse_date_secs("2026-12-19"), Some(1_797_638_400));
+        assert_eq!(parse_date_secs("not-a-date"), None);
+        assert_eq!(parse_date_secs("2026-02-31"), None);
     }
 
     #[test]

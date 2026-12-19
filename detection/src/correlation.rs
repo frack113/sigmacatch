@@ -12,6 +12,7 @@ use std::sync::Arc;
 use rsigma_eval::{
     CorrelationConfig, CorrelationEngine, CorrelationEventMode, EvaluationResult, TimestampFallback,
 };
+use rsigma_parser::{CorrelationRule, SigmaRule};
 use serde_json::Value;
 use sigmacatch_core::exchange::Alert;
 use sigmacatch_core::rule::RuleProvider;
@@ -19,6 +20,86 @@ use uuid::Uuid;
 
 use crate::Pipelines;
 use crate::indexed_event::IndexedEvent;
+
+/// Everything needed to rebuild a fresh [`CorrelationState`] for one replay
+/// entry (the base rules its correlations reference and the correlations
+/// themselves), independent of the live detection engine.
+#[derive(Clone)]
+pub(crate) struct CorrelationTemplate {
+    /// Base rules referenced by at least one correlation.
+    base_rules: Vec<SigmaRule>,
+    /// Kept correlation rules.
+    correlations: Vec<CorrelationRule>,
+    /// Correlation id → source file path.
+    correlation_paths: HashMap<Uuid, PathBuf>,
+    /// Largest correlation `timespan`, used to advance the replay clock past
+    /// pending absence deadlines.
+    pub(crate) max_timespan_secs: u64,
+}
+
+impl CorrelationTemplate {
+    /// Collect the template from a rule provider; `None` when no correlation
+    /// is loaded.
+    pub(crate) fn from_rules(rules: &dyn RuleProvider) -> Option<Self> {
+        if rules.correlations().is_empty() {
+            return None;
+        }
+        let mut ref_to_id: HashMap<String, Uuid> = HashMap::new();
+        for rule in rules.rules() {
+            let Some(uuid) = rule.id.as_deref().and_then(|id| Uuid::parse_str(id).ok()) else {
+                continue;
+            };
+            if let Some(id) = rule.id.as_deref() {
+                ref_to_id.insert(id.to_string(), uuid);
+            }
+            if let Some(name) = rule.name.as_deref() {
+                ref_to_id.insert(name.to_string(), uuid);
+            }
+            if !rule.title.is_empty() {
+                ref_to_id.entry(rule.title.clone()).or_insert(uuid);
+            }
+        }
+
+        let mut referenced: HashSet<Uuid> = HashSet::new();
+        for correlation in rules.correlations() {
+            for reference in &correlation.rules {
+                if let Some(id) = ref_to_id.get(reference) {
+                    referenced.insert(*id);
+                }
+            }
+        }
+        let base_rules: Vec<SigmaRule> = rules
+            .rules()
+            .iter()
+            .filter(|rule| {
+                rule.id
+                    .as_deref()
+                    .and_then(|id| Uuid::parse_str(id).ok())
+                    .is_some_and(|id| referenced.contains(&id))
+            })
+            .cloned()
+            .collect();
+        let mut correlation_paths = HashMap::new();
+        let mut max_timespan_secs = 0u64;
+        for correlation in rules.correlations() {
+            max_timespan_secs = max_timespan_secs.max(correlation.timespan.seconds);
+            if let Some(id) = correlation
+                .id
+                .as_deref()
+                .and_then(|id| Uuid::parse_str(id).ok())
+                && let Some(path) = rules.correlation_path(&id)
+            {
+                correlation_paths.insert(id, path);
+            }
+        }
+        Some(Self {
+            base_rules,
+            correlations: rules.correlations().to_vec(),
+            correlation_paths,
+            max_timespan_secs,
+        })
+    }
+}
 
 /// Correlation limits from the `regression` config section.
 #[derive(Debug, Clone, Copy)]
@@ -72,18 +153,13 @@ pub(crate) struct CorrelationState {
 }
 
 impl CorrelationState {
-    /// Build the correlation state for `rules`. Returns `Ok(None)` when no
-    /// correlation is loaded (or none could be compiled).
+    /// Build the correlation state for `template`. Returns `None` when no
+    /// correlation could be compiled.
     pub(crate) fn build(
-        rules: &dyn RuleProvider,
+        template: &CorrelationTemplate,
         pipelines: &Pipelines,
         options: CorrelationOptions,
     ) -> Option<Self> {
-        let correlations = rules.correlations();
-        if correlations.is_empty() {
-            return None;
-        }
-
         // reorder_window stays 0: with a reorder window rsigma serializes held
         // events and loses our overridden event_id(), breaking ref mapping.
         let config = CorrelationConfig {
@@ -101,7 +177,7 @@ impl CorrelationState {
         // Reference string (id, name or title) → rule UUID, as rsigma resolves
         // correlation `rules:` entries.
         let mut ref_to_id: HashMap<String, Uuid> = HashMap::new();
-        for rule in rules.rules() {
+        for rule in &template.base_rules {
             let Some(uuid) = rule.id.as_deref().and_then(|id| Uuid::parse_str(id).ok()) else {
                 continue;
             };
@@ -118,7 +194,7 @@ impl CorrelationState {
 
         let mut loaded: Vec<LoadedCorrelation> = Vec::new();
         let mut added_rule_ids: HashSet<Uuid> = HashSet::new();
-        for correlation in correlations {
+        for correlation in &template.correlations {
             let mut base_rule_ids = HashSet::new();
             for reference in &correlation.rules {
                 match ref_to_id.get(reference) {
@@ -133,7 +209,7 @@ impl CorrelationState {
                 }
             }
 
-            for rule in rules.rules() {
+            for rule in &template.base_rules {
                 let Some(uuid) = rule.id.as_deref().and_then(|id| Uuid::parse_str(id).ok()) else {
                     continue;
                 };
@@ -164,7 +240,7 @@ impl CorrelationState {
                 .unwrap_or(Uuid::nil());
             loaded.push(LoadedCorrelation {
                 id,
-                path: rules.correlation_path(&id),
+                path: template.correlation_paths.get(&id).cloned(),
                 base_rule_ids,
             });
         }
