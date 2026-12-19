@@ -29,6 +29,7 @@
 //!     event_json: std::sync::Arc::new(json!({"event_id": 4624})),
 //!     event_raw: std::sync::Arc::new(b"raw".to_vec()),
 //!     event_json_raw_all: None,
+//!     contributing: None,
 //! };
 //! assert_eq!(Product::Windows.as_str(), "windows");
 //! # Ok(())
@@ -1211,9 +1212,18 @@ pub struct Alert {
     /// For Winevt: single entry (the original event).
     /// Populated by collectors that group multiple records (e.g., auditd).
     pub event_json_raw_all: Option<Arc<Vec<Value>>>,
+    /// Base-rule alerts whose events triggered this correlation firing, when
+    /// this alert is a correlation result; `None` for a plain detection alert.
+    pub contributing: Option<Vec<Alert>>,
 }
 
 impl Alert {
+    /// True when this alert was produced by a correlation rule rather than a
+    /// detection rule.
+    pub fn is_correlation(&self) -> bool {
+        self.contributing.is_some()
+    }
+
     /// Channel extracted from the event System section (empty when absent).
     pub fn channel(&self) -> &str {
         self.event_json
@@ -2096,6 +2106,7 @@ mod tests {
             event_json: event.event_json.clone(),
             event_raw: event.event_raw,
             event_json_raw_all: None,
+            contributing: None,
         };
 
         assert!(

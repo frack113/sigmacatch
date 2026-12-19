@@ -19,7 +19,7 @@ use sigmacatch_core::regression::{DataFormat, RegressionSink, RegressionSinkFact
 use sigmacatch_core::repo::SigmaRepo;
 use sigmacatch_core::rule::SigmahqRules;
 use sigmacatch_core::types::{Event, EventProducer};
-use sigmacatch_detection::DetectionEngine;
+use sigmacatch_detection::{CorrelationOptions, DetectionEngine};
 use tokio::signal;
 use tokio::sync::mpsc;
 use tracing::{error, info, warn};
@@ -351,11 +351,12 @@ pub async fn run_with_cli<C: CollectorKind>(
     let custom_map = sigmacatch_core::config::load_custom_channel_mapping(
         PathBuf::from("custom_channels.yaml").as_path(),
     );
-    let engine = DetectionEngine::new_with_options(
+    let engine = DetectionEngine::new_with_correlation_options(
         &rules,
         config.hir_cache.as_ref().map(PathBuf::from),
         &config.engine,
         &config.placeholders,
+        correlation_options(&config),
     )?;
     let cycle_channels = match kind.channels(&engine, &custom_map) {
         Some(channels) => {
@@ -697,6 +698,14 @@ fn correlation_load_config(config: &Config) -> SigmahqRulesCorrelationConfig {
     }
 }
 
+/// Correlation runtime limits derived from the `regression` config section.
+fn correlation_options(config: &Config) -> CorrelationOptions {
+    CorrelationOptions {
+        max_timespan_secs: config.regression.correlation_max_timespan_secs(),
+        event_count_max: config.regression.event_count_max,
+    }
+}
+
 type SigmahqRulesCorrelationConfig = sigmacatch_core::rule::CorrelationLoadConfig;
 
 /// -n/--dry-run: validate that the rules under the configured
@@ -732,11 +741,12 @@ fn run_dry(config: &Config) -> Result<()> {
     // the cache instead of always recompiling. A cache that loads cleanly is
     // itself a validation; a rejected one is reported and recompiled.
     let hir_cache_path: Option<PathBuf> = config.hir_cache.as_ref().map(PathBuf::from);
-    let engine = DetectionEngine::new_with_options(
+    let engine = DetectionEngine::new_with_correlation_options(
         &rules,
         hir_cache_path.clone(),
         &config.engine,
         &config.placeholders,
+        correlation_options(config),
     )?;
     eprintln!(
         "Dry-run OK — {} rules loaded ({} candidates), {} filtered by product, {} by status, {} by level, {} by author",
@@ -792,8 +802,8 @@ fn run_dry(config: &Config) -> Result<()> {
     }
     if stats.correlations_loaded > 0 {
         eprintln!(
-            "WARNING — {} correlation rule(s) were loaded but are not evaluated yet \
-             (the correlation engine wiring needs Sigma spec v2.2.0, issue #196)",
+            "NOTE — {} correlation rule(s) were loaded and evaluated by the correlation engine; \
+             their regression output is not written yet (issue #196)",
             stats.correlations_loaded
         );
     }
@@ -897,13 +907,32 @@ pub fn process_and_generate(mut pipeline: Pipeline) -> (Pipeline, Vec<(Uuid, Vec
     let mut batches: Vec<(Uuid, Vec<String>)> = Vec::new();
     let mut retired_ids: Vec<Uuid> = Vec::new();
     for alert in alerts {
+        if alert.is_correlation() {
+            // Correlation regression output is not written yet (writer step);
+            // keep the correlation active instead of feeding it to the
+            // detection writer.
+            warn!(
+                rule_id = %alert.rule_id,
+                rule_title = %alert.rule_title,
+                "correlation firing not persisted yet — skipped"
+            );
+            continue;
+        }
         if let Some(files) = pipeline.regression.add(&alert) {
-            retired_ids.push(alert.rule_id);
             batches.push((alert.rule_id, files));
+            if pipeline.engine.is_locked_rule(&alert.rule_id) {
+                info!(
+                    "Rule {} is a base rule of an uncaptured correlation — kept in the engine",
+                    alert.rule_id
+                );
+            } else {
+                retired_ids.push(alert.rule_id);
+            }
         }
     }
 
     retired_ids.extend(pipeline.regression.take_blocked());
+    retired_ids.retain(|id| !pipeline.engine.is_locked_rule(id));
 
     if !retired_ids.is_empty() {
         for id in &retired_ids {

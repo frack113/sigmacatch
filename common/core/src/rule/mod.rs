@@ -160,6 +160,24 @@ pub trait RuleProvider {
 
     /// Rule UUID → source file path, for alert metadata and retirement.
     fn rule_paths(&self) -> &HashMap<Uuid, PathBuf>;
+
+    /// Correlation rules kept for evaluation (empty when correlation capture
+    /// is disabled or none are loaded).
+    fn correlations(&self) -> &[CorrelationRule] {
+        &[]
+    }
+
+    /// Source file path for one correlation id, when known.
+    fn correlation_path(&self, _id: &Uuid) -> Option<PathBuf> {
+        None
+    }
+
+    /// True when the rule is an internal base rule of a multi-document
+    /// correlation file: it feeds its correlation but never produces
+    /// regression data of its own.
+    fn is_internal_rule(&self, _id: &Uuid) -> bool {
+        false
+    }
 }
 
 impl RuleProvider for SigmahqRules {
@@ -181,6 +199,18 @@ impl RuleProvider for SigmahqRules {
 
     fn rule_paths(&self) -> &HashMap<Uuid, PathBuf> {
         SigmahqRules::rule_paths(self)
+    }
+
+    fn correlations(&self) -> &[CorrelationRule] {
+        SigmahqRules::correlations(self)
+    }
+
+    fn correlation_path(&self, id: &Uuid) -> Option<PathBuf> {
+        SigmahqRules::get_correlation_path(self, id).map(Path::to_path_buf)
+    }
+
+    fn is_internal_rule(&self, id: &Uuid) -> bool {
+        SigmahqRules::is_internal_rule(self, id)
     }
 }
 

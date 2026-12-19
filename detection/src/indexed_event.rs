@@ -28,10 +28,19 @@ pub(crate) struct IndexedEvent<'a> {
     /// True when a miss in `paths` is not proof of absence: the event holds an
     /// array, a key containing `.`, `[` or `\`, or its root is not an object.
     fallback: bool,
+    /// Opaque sigmacatch event identity (a per-pipeline sequence number),
+    /// exposed to rsigma through [`RsigmaEvent::event_id`] so correlation
+    /// refs map back to the buffered raw alert. `None` for detection-only
+    /// evaluation.
+    id: Option<u64>,
 }
 
 impl<'a> IndexedEvent<'a> {
     pub(crate) fn new(root: &'a Value) -> Self {
+        Self::with_id(root, None)
+    }
+
+    pub(crate) fn with_id(root: &'a Value, id: Option<u64>) -> Self {
         let mut paths = HashMap::new();
         let mut fallback = false;
         match root.as_object() {
@@ -60,6 +69,7 @@ impl<'a> IndexedEvent<'a> {
             inner: JsonEvent::borrow(root),
             paths,
             fallback,
+            id,
         }
     }
 }
@@ -124,6 +134,10 @@ impl RsigmaEvent for IndexedEvent<'_> {
 
     fn to_json(&self) -> Value {
         self.inner.to_json()
+    }
+
+    fn event_id(&self) -> Option<String> {
+        self.id.map(|id| id.to_string())
     }
 
     fn field_keys(&self) -> Vec<Cow<'_, str>> {
