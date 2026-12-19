@@ -72,7 +72,8 @@ A validation run goes like this:
    against the older revision and compare the two outputs.
 5. Check rule loading read-only: `./sigmacatch-new --dry-run --offline -v`.
    Watch the `Loaded ...` line for `rules_parse_failed`,
-   `rules_timeframe_ignored` and `correlation_rules_dropped`.
+   `rules_timeframe_ignored`, `correlation_rules_dropped` and
+   `filter_rules_dropped`.
 6. Install the binary as `/usr/local/bin/sigmacatch-linux`, start a live
    capture with `sc_start.sh`, wait, then read `~/logs/sc_run.log` for the same
    counters. Stop with `sc_stop.sh`.
