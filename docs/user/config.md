@@ -41,7 +41,7 @@ engine:
   cross_rule_ac: false          # rsigma-eval cross-rule Aho-Corasick prefilter (off: slower on the SigmaHQ ruleset)
   bloom_prefilter: false        # rsigma-eval bloom prefilter for substring matchers (off: slower on the SigmaHQ ruleset)
 placeholders: {}                # Sigma |expand variables (empty = unresolved placeholders still reject their rules)
-  # Servers: ["srv-*"]        # name without %...%; one string or a non-empty list
+  # Servers: "srv-01,srv-02"   # name without %...%; CSV, one string, or a non-empty list
   # Administrators: ['*\Administrator']
 hir_cache: null                 # path to a persistent HIR cache file (warm-start engine);
                                 # unset = compile every run
@@ -118,14 +118,17 @@ Both prefilters are optional and never change which rules match, only how fast t
 ## placeholders
 
 Variables substituted for Sigma `|expand` placeholders (`%name%`). Keys are the
-placeholder names without the surrounding `%…%`; each value is a non-empty list
-of replacement strings (a single string is accepted as a one-element list).
+placeholder names without the surrounding `%…%`. A value is a non-empty list of
+replacement strings; a scalar string is accepted either as a single value or as
+a comma-separated list (the common form: `Servers: "srv-01,srv-02,srv-03"`),
+split on commas with each item trimmed. Use the list form when a replacement
+must contain a literal comma.
 
 ```yaml
 placeholders:
   Administrators: ['*\Administrator', 'Administrator']
   JumpServers: ["jump*"]
-  Workstations: ["ws-*"]
+  Workstations: "ws-01,ws-02"
   Servers: ["srv-*"]
   DomainControllers: ["dc-*"]
 ```

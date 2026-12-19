@@ -97,8 +97,9 @@ rule is skipped instead of silently mis-matching; the rest of the rule set
 loads normally.
 
 **Fix:** add the placeholder to the `placeholders:` block of `config.yaml`, as
-a name without the surrounding `%…%` mapped to a non-empty list of values (a
-single string works too). The five standard names are `Administrators`,
+a name without the surrounding `%…%` mapped to a non-empty list of values; a
+scalar string works too and is split on commas (`"srv-01,srv-02"`), which is
+the common form. The five standard names are `Administrators`,
 `JumpServers`, `Workstations`, `Servers` and `DomainControllers`; custom names
 are accepted. SigmaHQ's `rules-placeholder` bucket uses custom placeholders, so
 check the rule's `|expand` value for the exact spelling and case.

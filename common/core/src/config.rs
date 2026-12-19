@@ -265,8 +265,9 @@ pub struct EngineConfig {
 ///
 /// Keys are placeholder names without the surrounding `%…%`; each value is a
 /// non-empty list of replacement strings. A single string is accepted as a
-/// one-element list. Unconfigured placeholders stay unresolved, so a rule
-/// that uses one is still rejected at load time.
+/// one-element list, or as a comma-separated list of values. Unconfigured
+/// placeholders stay unresolved, so a rule that uses one is still rejected at
+/// load time.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
 pub struct PlaceholderConfig(pub BTreeMap<String, Vec<String>>);
@@ -296,7 +297,14 @@ impl<'de> Deserialize<'de> for PlaceholderConfig {
             raw.into_iter()
                 .map(|(name, value)| {
                     let values = match value {
-                        Value::One(value) => vec![value],
+                        // A scalar is commonly a CSV list (`srv-01,srv-02`), the
+                        // same way SigmaHQ documents placeholder values; split
+                        // on commas and trim each item. A literal comma needs
+                        // the list form.
+                        Value::One(value) => value
+                            .split(',')
+                            .map(|item| item.trim().to_string())
+                            .collect(),
                         Value::Many(values) => values,
                     };
                     (name, values)
@@ -1560,7 +1568,7 @@ mod tests {
     #[test]
     fn test_placeholders_accept_list_and_scalar() {
         let parsed = Config::parse_yaml(
-            "placeholders:\n  Servers:\n    - srv-*\n    - srv2-*\n  Administrators: '*\\Administrator'\n",
+            "placeholders:\n  Servers:\n    - srv-*\n    - srv2-*\n  Administrators: '*\\Administrator'\n  Workstations: 'ws-*, ws2-*'\n",
         )
         .unwrap();
         assert_eq!(
@@ -1570,6 +1578,10 @@ mod tests {
         assert_eq!(
             parsed.placeholders.get("Administrators"),
             Some(&vec!["*\\Administrator".to_string()])
+        );
+        assert_eq!(
+            parsed.placeholders.get("Workstations"),
+            Some(&vec!["ws-*".to_string(), "ws2-*".to_string()])
         );
         assert!(Config::default().placeholders.is_empty());
     }
@@ -1584,6 +1596,10 @@ mod tests {
             ),
             ("placeholders:\n  Servers: []\n", "lists no values"),
             ("placeholders:\n  Servers: ''\n", "empty replacement"),
+            (
+                "placeholders:\n  Servers: 'srv-*, ,srv2-*'\n",
+                "empty replacement",
+            ),
         ] {
             let config = Config::parse_yaml(yaml).unwrap();
             let err = config
