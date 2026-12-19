@@ -16,14 +16,6 @@ not a commitment, just the current intent.
 
 ## Collectors
 
-- Resolve the disabled `init_module` eBPF tracepoints. Attaching
-  `sys_enter_init_module`/`sys_exit_init_module` caused a startup segfault on
-  the AlmaLinux test VM; the attachments are commented out in
-  `collector/ebpf/src/ebpf.rs` while the probe handlers remain in the BPF
-  object. The investigation is pending and the gap is tracked nowhere else —
-  either fix the attach path, or drop the handlers and state that legacy
-  `init_module` loads are not captured (`finit_module` and `delete_module`
-  still are).
 - Decide the kernel-driver distribution story. The release zip ships the
   `driver`-feature client binary but not the driver itself, a distributable
   build needs an EV certificate, and the test VM runs test-signed

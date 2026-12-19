@@ -18,7 +18,8 @@ The `sysmon` and `ebpf` features add a dedicated collector:
 - **Sysmon eBPF (feature `ebpf`)** — embedded Aya probes
   (`sensor/ebpf`, nightly+bpf-linker, excluded from workspace). Coverage includes
   process creation/termination (EID 1/5), writes (EID 2, regular files only), network
-  connect/accept/listen (EID 3/500), image load (EID 6), process access (EID 10), file
+  connect/accept/listen (EID 3/500), image load (EID 6, including legacy
+  `init_module` and `finit_module` module loads), process access (EID 10), file
   create/delete (EID 11/23), pipe creation (EID 17), DNS query/response (EID 22/508),
   process tampering (EID 25), and extensions 501-507 for credential/capability changes,
   rename/chmod/chown/truncate and module unload. Events are rendered as nested
