@@ -19,7 +19,8 @@
 //!
 //! The blocking tail loop runs in `spawn_blocking`; stopping is via the `stop`
 //! watch or by dropping the receiver. Log rotation (inode change) is detected
-//! and the file re-opened. Non-Linux → silent stub.
+//! and the file re-opened. The crate is Linux-only: on any other target it
+//! compiles to nothing.
 
 #![cfg(target_os = "linux")]
 
@@ -44,7 +45,6 @@ pub const CRON_LOG_PATHS: &[&str] = &["/var/log/cron", "/var/log/cron.log"];
 /// service injected for programs that carry no explicit mapping: an unknown
 /// program writing to the authpriv file is Sigma service `auth`, one writing
 /// to the cron file is `cron` (Sigma taxonomy appendix).
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum SourceKind {
     Central,
@@ -53,7 +53,6 @@ enum SourceKind {
 }
 
 impl SourceKind {
-    #[cfg(target_os = "linux")]
     fn paths(self) -> &'static [&'static str] {
         match self {
             Self::Central => DEFAULT_LOG_PATHS,
@@ -70,7 +69,6 @@ impl SourceKind {
         }
     }
 
-    #[cfg(target_os = "linux")]
     fn all() -> [Self; 3] {
         [Self::Central, Self::Auth, Self::Cron]
     }
@@ -91,7 +89,6 @@ pub fn discover_default_path() -> Option<&'static str> {
 }
 
 /// Every existing default file across all groups (central + authpriv + cron).
-#[cfg(target_os = "linux")]
 fn discover_sources() -> Vec<(&'static str, SourceKind)> {
     SourceKind::all()
         .into_iter()
@@ -106,10 +103,7 @@ fn discover_sources() -> Vec<(&'static str, SourceKind)> {
 
 /// True when any default syslog path exists on disk.
 pub fn default_log_exists() -> bool {
-    #[cfg(target_os = "linux")]
-    return !discover_sources().is_empty();
-    #[cfg(not(target_os = "linux"))]
-    return discover_default_path().is_some();
+    !discover_sources().is_empty()
 }
 
 /// A parsed syslog line: host, program tag, message and the original bytes.
@@ -165,9 +159,7 @@ fn build_event(kind: SourceKind, raw: &[u8], record: &Record) -> Event {
 /// Linux syslog event collector (implements `EventProducer` directly).
 pub struct EventCollector {
     /// Pinned path, or `None` to discover the first existing default path.
-    #[cfg(target_os = "linux")]
     path: Option<String>,
-    #[cfg(target_os = "linux")]
     tail: sigmacatch_input_tail::TailOptions,
 }
 
@@ -180,14 +172,9 @@ impl Default for EventCollector {
 impl EventCollector {
     /// Create a new collector discovering every existing default file.
     pub fn new() -> Self {
-        #[cfg(target_os = "linux")]
         let path = None::<String>;
-        #[cfg(not(target_os = "linux"))]
-        let _ = ();
         Self {
-            #[cfg(target_os = "linux")]
             path,
-            #[cfg(target_os = "linux")]
             tail: sigmacatch_input_tail::TailOptions::default(),
         }
     }
@@ -195,14 +182,9 @@ impl EventCollector {
     /// Create a new collector pinned to a single custom path, or `None` to
     /// discover all defaults.
     pub fn with_path(path: Option<impl Into<String>>) -> Self {
-        #[cfg(target_os = "linux")]
         let path = path.map(Into::into);
-        #[cfg(not(target_os = "linux"))]
-        let _ = &path;
         Self {
-            #[cfg(target_os = "linux")]
             path,
-            #[cfg(target_os = "linux")]
             tail: sigmacatch_input_tail::TailOptions::default(),
         }
     }
@@ -210,14 +192,7 @@ impl EventCollector {
     /// Override the tail timing and READY barrier (tests). Production keeps
     /// the 100 ms default and no barrier when this is not called.
     pub fn tail_options(mut self, options: sigmacatch_input_tail::TailOptions) -> Self {
-        #[cfg(target_os = "linux")]
-        {
-            self.tail = options;
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            let _ = &options;
-        }
+        self.tail = options;
         self
     }
 }
@@ -229,80 +204,70 @@ impl EventProducer for EventCollector {
         tx: mpsc::Sender<Event>,
         stop: watch::Receiver<bool>,
     ) -> Result<(), ProducerError> {
-        #[cfg(target_os = "linux")]
-        {
-            let sources = match &self.path {
-                Some(p) => vec![(p.clone(), SourceKind::Central)],
-                None => discover_sources()
-                    .into_iter()
-                    .map(|(p, kind)| (p.to_string(), kind))
-                    .collect(),
-            };
-            if sources.is_empty() {
-                return Err(ProducerError::Message("no syslog source found".to_string()));
-            }
-            // A READY barrier can only be fired once: give it to the first
-            // source (tests pin a single path; production never arms it).
-            let sigmacatch_input_tail::TailOptions {
-                poll_interval,
-                ready,
-            } = self.tail;
-            let mut ready = ready;
-            let mut tasks = Vec::with_capacity(sources.len());
-            for (index, (path, kind)) in sources.into_iter().enumerate() {
-                let ready = if index == 0 { ready.take() } else { None };
-                let tx = tx.clone();
-                let stop = stop.clone();
-                tasks.push(tokio::task::spawn_blocking(move || {
-                    tracing::info!("builtin syslog collector starting (tail {path})");
-                    sigmacatch_input_tail::run(
-                        &path,
-                        SyslogHandler { kind },
-                        tx,
-                        stop,
-                        sigmacatch_input_tail::TailOptions {
-                            poll_interval,
-                            ready,
-                        },
-                    )
-                }));
-            }
-            drop(tx);
-            let mut result: Result<(), ProducerError> = Ok(());
-            for task in tasks {
-                match task.await {
-                    Ok(Ok(())) => {}
-                    Ok(Err(e)) if result.is_ok() => {
-                        result = Err(ProducerError::Collector(e.into()));
-                    }
-                    Ok(Err(_)) => {}
-                    Err(e) if result.is_ok() => {
-                        result = Err(ProducerError::Collector(
-                            anyhow::anyhow!("syslog tail task panicked: {e}").into(),
-                        ));
-                    }
-                    Err(_) => {}
+        let sources = match &self.path {
+            Some(p) => vec![(p.clone(), SourceKind::Central)],
+            None => discover_sources()
+                .into_iter()
+                .map(|(p, kind)| (p.to_string(), kind))
+                .collect(),
+        };
+        if sources.is_empty() {
+            return Err(ProducerError::Message("no syslog source found".to_string()));
+        }
+        // A READY barrier can only be fired once: give it to the first
+        // source (tests pin a single path; production never arms it).
+        let sigmacatch_input_tail::TailOptions {
+            poll_interval,
+            ready,
+        } = self.tail;
+        let mut ready = ready;
+        let mut tasks = Vec::with_capacity(sources.len());
+        for (index, (path, kind)) in sources.into_iter().enumerate() {
+            let ready = if index == 0 { ready.take() } else { None };
+            let tx = tx.clone();
+            let stop = stop.clone();
+            tasks.push(tokio::task::spawn_blocking(move || {
+                tracing::info!("builtin syslog collector starting (tail {path})");
+                sigmacatch_input_tail::run(
+                    &path,
+                    SyslogHandler { kind },
+                    tx,
+                    stop,
+                    sigmacatch_input_tail::TailOptions {
+                        poll_interval,
+                        ready,
+                    },
+                )
+            }));
+        }
+        drop(tx);
+        let mut result: Result<(), ProducerError> = Ok(());
+        for task in tasks {
+            match task.await {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) if result.is_ok() => {
+                    result = Err(ProducerError::Collector(e.into()));
                 }
+                Ok(Err(_)) => {}
+                Err(e) if result.is_ok() => {
+                    result = Err(ProducerError::Collector(
+                        anyhow::anyhow!("syslog tail task panicked: {e}").into(),
+                    ));
+                }
+                Err(_) => {}
             }
-            result
         }
-        #[cfg(not(target_os = "linux"))]
-        {
-            let _ = (tx, stop);
-            Ok(())
-        }
+        result
     }
 }
 
 /// Handles one tailed syslog file: parses each line and emits one [`Event`]
 /// per valid line, excluding `sysmon` lines (handled exclusively by the sysmon
 /// collector to prevent double-capture).
-#[cfg(target_os = "linux")]
 struct SyslogHandler {
     kind: SourceKind,
 }
 
-#[cfg(target_os = "linux")]
 impl sigmacatch_input_tail::LineHandler for SyslogHandler {
     fn on_line(&mut self, line: &[u8]) -> anyhow::Result<Vec<Event>> {
         let Some(record) = parse_line(line) else {
@@ -332,7 +297,6 @@ mod tests {
         assert_eq!(mapped_service("rsyslogd"), Some("syslog"));
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn test_source_kind_fallback_service() {
         let su = b"Aug 23 10:00:00 sigmacatch-linux su[999]: pam_unix(su:session): session opened";

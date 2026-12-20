@@ -15,7 +15,7 @@
 //! required for the `.log` regression data file. The blocking tail loop runs in
 //! `spawn_blocking`; stopping is done via the `stop` watch or by dropping the
 //! receiver. Log rotation (inode change) is detected and the file re-opened.
-//! Non-Linux → silent stub.
+//! The crate is Linux-only: on any other target it compiles to nothing.
 
 #![cfg(target_os = "linux")]
 
@@ -157,9 +157,7 @@ fn extract_raw_fields(lines: &[u8]) -> Map<String, JsonValue> {
 
 /// Linux auditd event collector (implements `EventProducer` directly).
 pub struct EventCollector {
-    #[cfg(target_os = "linux")]
     path: String,
-    #[cfg(target_os = "linux")]
     tail: sigmacatch_input_tail::TailOptions,
 }
 
@@ -177,14 +175,9 @@ impl EventCollector {
 
     /// Create a new collector on a custom audit log path.
     pub fn with_path(path: impl Into<String>) -> Self {
-        #[cfg(target_os = "linux")]
         let path = path.into();
-        #[cfg(not(target_os = "linux"))]
-        let _ = &path;
         Self {
-            #[cfg(target_os = "linux")]
             path,
-            #[cfg(target_os = "linux")]
             tail: sigmacatch_input_tail::TailOptions::default(),
         }
     }
@@ -192,14 +185,7 @@ impl EventCollector {
     /// Override the tail timing and READY barrier (tests). Production keeps
     /// the 100 ms default and no barrier when this is not called.
     pub fn tail_options(mut self, options: sigmacatch_input_tail::TailOptions) -> Self {
-        #[cfg(target_os = "linux")]
-        {
-            self.tail = options;
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            let _ = &options;
-        }
+        self.tail = options;
         self
     }
 }
@@ -211,22 +197,13 @@ impl EventProducer for EventCollector {
         tx: mpsc::Sender<Event>,
         stop: watch::Receiver<bool>,
     ) -> Result<(), ProducerError> {
-        #[cfg(target_os = "linux")]
-        {
-            tail_loop(&self.path, tx, stop, self.tail)
-                .await
-                .map_err(|e| ProducerError::Collector(e.into()))
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            let _ = (tx, stop);
-            Ok(())
-        }
+        tail_loop(&self.path, tx, stop, self.tail)
+            .await
+            .map_err(|e| ProducerError::Collector(e.into()))
     }
 }
 
 /// Run the blocking tail on `path` in `spawn_blocking`.
-#[cfg(target_os = "linux")]
 async fn tail_loop(
     path: &str,
     tx: mpsc::Sender<Event>,
@@ -253,14 +230,12 @@ async fn tail_loop(
 /// complete original audit event lines — required for the `.log` regression
 /// data file. A group is flushed when a record with a different id arrives or
 /// when the tail reports an idle poll.
-#[cfg(target_os = "linux")]
 struct AuditdHandler {
     group_seq: Option<linux_audit_parser::EventID>,
     group_lines: Vec<u8>,
     group_records: Vec<Record>,
 }
 
-#[cfg(target_os = "linux")]
 impl AuditdHandler {
     fn new() -> Self {
         Self {
@@ -325,7 +300,6 @@ impl AuditdHandler {
     }
 }
 
-#[cfg(target_os = "linux")]
 impl sigmacatch_input_tail::LineHandler for AuditdHandler {
     fn on_line(&mut self, line: &[u8]) -> anyhow::Result<Vec<Event>> {
         let Some(record) = parse_line(line) else {
@@ -417,13 +391,11 @@ mod tests {
 
     #[test]
     fn test_default_path() {
-        #[cfg(target_os = "linux")]
         assert_eq!(EventCollector::new().path, "/var/log/audit/audit.log");
     }
 
     #[test]
     fn test_custom_path() {
-        #[cfg(target_os = "linux")]
         assert_eq!(
             EventCollector::with_path("/tmp/audit.log").path,
             "/tmp/audit.log"

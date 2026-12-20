@@ -24,7 +24,8 @@
 //!
 //! The blocking tail loop runs in `spawn_blocking`; stopping is via the `stop`
 //! watch or by dropping the receiver. Log rotation (inode change) is detected
-//! and the file re-opened. Non-Linux → silent stub.
+//! and the file re-opened. The crate is Linux-only: on any other target it
+//! compiles to nothing.
 
 #![cfg(target_os = "linux")]
 
@@ -40,9 +41,7 @@ use tokio::sync::{mpsc, watch};
 /// Sysmon for Linux event collector (implements `EventProducer` directly).
 pub struct EventCollector {
     /// Pinned path, or `None` to discover the first existing default path.
-    #[cfg(target_os = "linux")]
     path: Option<String>,
-    #[cfg(target_os = "linux")]
     tail: sigmacatch_input_tail::TailOptions,
 }
 
@@ -55,28 +54,18 @@ impl Default for EventCollector {
 impl EventCollector {
     /// Create a new collector discovering the first existing default path.
     pub fn new() -> Self {
-        #[cfg(target_os = "linux")]
         let path = None::<String>;
-        #[cfg(not(target_os = "linux"))]
-        let _ = ();
         Self {
-            #[cfg(target_os = "linux")]
             path,
-            #[cfg(target_os = "linux")]
             tail: sigmacatch_input_tail::TailOptions::default(),
         }
     }
 
     /// Create a new collector pinned to a custom path, or `None` to discover.
     pub fn with_path(path: Option<impl Into<String>>) -> Self {
-        #[cfg(target_os = "linux")]
         let path = path.map(Into::into);
-        #[cfg(not(target_os = "linux"))]
-        let _ = &path;
         Self {
-            #[cfg(target_os = "linux")]
             path,
-            #[cfg(target_os = "linux")]
             tail: sigmacatch_input_tail::TailOptions::default(),
         }
     }
@@ -84,18 +73,10 @@ impl EventCollector {
     /// Override the tail timing and READY barrier (tests). Production keeps
     /// the 100 ms default and no barrier when this is not called.
     pub fn tail_options(mut self, options: sigmacatch_input_tail::TailOptions) -> Self {
-        #[cfg(target_os = "linux")]
-        {
-            self.tail = options;
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            let _ = &options;
-        }
+        self.tail = options;
         self
     }
 
-    #[cfg(target_os = "linux")]
     fn resolved_path(&self) -> String {
         match &self.path {
             Some(p) => p.clone(),
@@ -113,28 +94,19 @@ impl EventProducer for EventCollector {
         tx: mpsc::Sender<Event>,
         stop: watch::Receiver<bool>,
     ) -> Result<(), ProducerError> {
-        #[cfg(target_os = "linux")]
-        {
-            let path = self.resolved_path();
-            if !std::path::Path::new(&path).exists() {
-                return Err(ProducerError::Message(format!(
-                    "default syslog not found at {path}"
-                )));
-            }
-            tail_loop(&path, tx, stop, self.tail)
-                .await
-                .map_err(|e| ProducerError::Collector(e.into()))
+        let path = self.resolved_path();
+        if !std::path::Path::new(&path).exists() {
+            return Err(ProducerError::Message(format!(
+                "default syslog not found at {path}"
+            )));
         }
-        #[cfg(not(target_os = "linux"))]
-        {
-            let _ = (tx, stop);
-            Ok(())
-        }
+        tail_loop(&path, tx, stop, self.tail)
+            .await
+            .map_err(|e| ProducerError::Collector(e.into()))
     }
 }
 
 /// Run the blocking tail on `path` in `spawn_blocking`.
-#[cfg(target_os = "linux")]
 async fn tail_loop(
     path: &str,
     tx: mpsc::Sender<Event>,
@@ -155,10 +127,8 @@ async fn tail_loop(
 /// Keeps the `sysmon` RFC3164 lines and emits one [`Event`] per parsed XML
 /// body. Truncated XML (rsyslog size limits) is skipped with a warning;
 /// collection continues.
-#[cfg(target_os = "linux")]
 struct SysmonHandler;
 
-#[cfg(target_os = "linux")]
 impl sigmacatch_input_tail::LineHandler for SysmonHandler {
     fn on_line(&mut self, line: &[u8]) -> anyhow::Result<Vec<Event>> {
         let Some(record) = parse_line(line) else {
@@ -237,7 +207,6 @@ mod tests {
         );
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn test_default_and_custom_path() {
         assert_eq!(EventCollector::new().path, None);
@@ -247,7 +216,7 @@ mod tests {
         );
     }
 
-    #[cfg(all(test, target_os = "linux"))]
+    #[cfg(test)]
     mod tail {
         use super::*;
         use sigmacatch_input_tail::TailOptions;
