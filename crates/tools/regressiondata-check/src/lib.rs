@@ -60,8 +60,9 @@ use crate::report::{
 /// Run the checker on `args` (the process argv, program name first).
 ///
 /// Prints the report and exits the process with status 1 when a check fails
-/// and 2 on a usage error; returns `Ok` when every check passed (or after
-/// `--help` / `--version`).
+/// or `--path` has no usable value, and 2 on any other usage error (an
+/// unknown flag, `--json` with `--github`); returns `Ok` when every check
+/// passed (or after `--help` / `--version`).
 pub fn run(args: Vec<String>) -> anyhow::Result<()> {
     let mut json_output = false;
     let mut github_output = false;

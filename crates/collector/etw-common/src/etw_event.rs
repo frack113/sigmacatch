@@ -131,8 +131,6 @@ pub enum PropertyValue {
     Bin(String),
 }
 
-impl PropertyValue {}
-
 /// Decode one record, or `None` when TDH cannot describe it.
 ///
 /// Failure is expected for providers without a manifest (the classic
