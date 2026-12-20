@@ -22,8 +22,9 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use linux_audit_parser::{Parser, Value as AuditValue};
+use linux_audit_parser::Parser;
 use serde_json::{Map, Value, Value as JsonValue};
+use sigmacatch_core::audit_reader::value_to_json;
 use sigmacatch_core::types::{Event, EventProducer, ProducerError};
 use tokio::sync::{mpsc, watch};
 
@@ -63,42 +64,6 @@ pub fn parse_line(line: &[u8]) -> Option<Record> {
         ty: message.ty.to_string(),
         fields,
     })
-}
-
-fn value_to_json(value: &AuditValue<'_>) -> Option<JsonValue> {
-    match value {
-        AuditValue::Empty => Some(JsonValue::String(String::new())),
-        AuditValue::Str(bytes, _) => Some(JsonValue::String(
-            String::from_utf8_lossy(bytes).into_owned(),
-        )),
-        AuditValue::Owned(bytes) => Some(JsonValue::String(
-            String::from_utf8_lossy(bytes.as_slice()).into_owned(),
-        )),
-        AuditValue::Number(n) => Some(JsonValue::String(n.to_string())),
-        AuditValue::List(items) | AuditValue::StringifiedList(items) => {
-            let arr: Vec<JsonValue> = items.iter().filter_map(value_to_json).collect();
-            if arr.is_empty() {
-                None
-            } else {
-                Some(JsonValue::Array(arr))
-            }
-        }
-        AuditValue::Map(pairs) => {
-            let mut map = Map::new();
-            for (key, item) in pairs {
-                if let Some(json) = value_to_json(item) {
-                    map.insert(key.to_string(), json);
-                }
-            }
-            if map.is_empty() {
-                None
-            } else {
-                Some(JsonValue::Object(map))
-            }
-        }
-        AuditValue::Literal(s) => Some(JsonValue::String((*s).to_string())),
-        AuditValue::Segments(_) | AuditValue::Skipped(_) => None,
-    }
 }
 
 /// Extract raw key=value fields from audit log lines, preserving hex strings as-is.
@@ -197,31 +162,16 @@ impl EventProducer for EventCollector {
         tx: mpsc::Sender<Event>,
         stop: watch::Receiver<bool>,
     ) -> Result<(), ProducerError> {
-        tail_loop(&self.path, tx, stop, self.tail)
-            .await
-            .map_err(|e| ProducerError::Collector(e.into()))
-    }
-}
-
-/// Run the blocking tail on `path` in `spawn_blocking`.
-async fn tail_loop(
-    path: &str,
-    tx: mpsc::Sender<Event>,
-    stop: watch::Receiver<bool>,
-    options: sigmacatch_input_tail::TailOptions,
-) -> anyhow::Result<()> {
-    use tracing::info;
-
-    info!("auditd collector starting (tail {path})");
-    let path = path.to_string();
-
-    let task = tokio::task::spawn_blocking(move || {
-        sigmacatch_input_tail::run(&path, AuditdHandler::new(), tx, stop, options)
-    });
-
-    match task.await {
-        Ok(res) => res,
-        Err(e) => Err(anyhow::anyhow!("audit tail task panicked: {e}")),
+        sigmacatch_input_tail::spawn(
+            "auditd",
+            self.path,
+            AuditdHandler::new(),
+            tx,
+            stop,
+            self.tail,
+        )
+        .await
+        .map_err(|e| ProducerError::Collector(e.into()))
     }
 }
 

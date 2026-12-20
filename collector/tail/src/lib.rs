@@ -103,6 +103,23 @@ impl TailOptions {
     }
 }
 
+/// [`run`] on a blocking thread (`spawn_blocking`), for an async
+/// [`EventProducer`](sigmacatch_core::types::EventProducer). `name` labels the
+/// start-up log line and the panic error.
+pub async fn spawn<H: LineHandler + Send + 'static>(
+    name: &'static str,
+    path: String,
+    handler: H,
+    tx: mpsc::Sender<Event>,
+    stop: watch::Receiver<bool>,
+    options: TailOptions,
+) -> anyhow::Result<()> {
+    tracing::info!("{name} collector starting (tail {path})");
+    tokio::task::spawn_blocking(move || run(&path, handler, tx, stop, options))
+        .await
+        .map_err(|e| anyhow::anyhow!("{name} tail task panicked: {e}"))?
+}
+
 /// Tail `path` in a blocking loop, driving `handler` with every new line.
 ///
 /// Starts at end-of-file, detects log rotation by (dev, ino) identity change,

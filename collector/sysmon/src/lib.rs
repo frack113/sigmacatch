@@ -100,28 +100,10 @@ impl EventProducer for EventCollector {
                 "default syslog not found at {path}"
             )));
         }
-        tail_loop(&path, tx, stop, self.tail)
+        sigmacatch_input_tail::spawn("sysmon", path, SysmonHandler, tx, stop, self.tail)
             .await
             .map_err(|e| ProducerError::Collector(e.into()))
     }
-}
-
-/// Run the blocking tail on `path` in `spawn_blocking`.
-async fn tail_loop(
-    path: &str,
-    tx: mpsc::Sender<Event>,
-    stop: watch::Receiver<bool>,
-    options: sigmacatch_input_tail::TailOptions,
-) -> anyhow::Result<()> {
-    tracing::info!("sysmon collector starting (tail {path})");
-    let path = path.to_string();
-
-    let task = tokio::task::spawn_blocking(move || {
-        sigmacatch_input_tail::run(&path, SysmonHandler, tx, stop, options)
-    });
-
-    task.await
-        .map_err(|e| anyhow::anyhow!("sysmon tail task panicked: {e}"))?
 }
 
 /// Keeps the `sysmon` RFC3164 lines and emits one [`Event`] per parsed XML
