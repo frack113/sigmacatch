@@ -29,10 +29,10 @@ use aya_ebpf::{
 };
 
 // Shared wire-format types: same single source as the userspace loader
-// (collector/ebpf/src/ebpf_common.rs, included via #[path]). The probe
+// (crates/collector/ebpf/src/ebpf_common.rs, included via #[path]). The probe
 // only uses the constants and struct layouts; the `from_bytes`/`*_str`
 // accessors are userspace-only, hence the targeted allow.
-#[path = "../../../collector/ebpf/src/ebpf_common.rs"]
+#[path = "../../../crates/collector/ebpf/src/ebpf_common.rs"]
 #[allow(dead_code)]
 mod ebpf_common;
 

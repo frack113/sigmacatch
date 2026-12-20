@@ -19,7 +19,7 @@ anyhow.workspace = true
 async-trait.workspace = true
 sha1.workspace = true
 sigmacatch-core = { path = "../../common/core" }
-sigmacatch-driver-protocol = { path = "../../sensor/windows/protocol" }
+sigmacatch-driver-protocol = { path = "../../../sensor/windows/protocol" }
 sigmacatch-input-etw-common = { path = "../etw-common" }
 sigmacatch-sysmon-format = { path = "../../common/sysmon-format" }
 time.workspace = true

@@ -5,12 +5,12 @@ on:
     branches: [main]
     paths:
       - 'sensor/windows/**'
-      - 'collector/etw-driver/**'
+      - 'crates/collector/etw-driver/**'
       - '.github/workflows/driver.yml'
   pull_request:
     paths:
       - 'sensor/windows/**'
-      - 'collector/etw-driver/**'
+      - 'crates/collector/etw-driver/**'
       - '.github/workflows/driver.yml'
   # `release: true` by hand checks the release packaging without a release.
   workflow_dispatch:

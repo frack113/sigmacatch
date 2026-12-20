@@ -142,7 +142,7 @@ jobs:
         run: |
           Copy-Item target/x86_64-pc-windows-msvc/release/sigmacatch.exe `
             target/x86_64-pc-windows-msvc/release/sigmacatch-windows-etw.exe -Force
-      # The version embedded in the VERSIONINFO resource (sigmacatch/build.rs),
+      # The version embedded in the VERSIONINFO resource (crates/sigmacatch/build.rs),
       # which the signing request declares.
       - name: Read sigmacatch version
         id: version

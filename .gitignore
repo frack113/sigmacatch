@@ -3,7 +3,7 @@
 
 # Rust
 /target/
-# Nested probe build (collector/ebpf/build.rs)
+# Nested probe build (crates/collector/ebpf/build.rs)
 /sensor/ebpf/target/
 
 # application
@@ -13,8 +13,8 @@ config.yaml
 regression_data/
 !docs/regression_data/
 !docs/regression_data/**
-!tools/regressiondata-check/tests/fixtures/**/regression_data/
-!tools/regressiondata-check/tests/fixtures/**/*.log
+!crates/tools/regressiondata-check/tests/fixtures/**/regression_data/
+!crates/tools/regressiondata-check/tests/fixtures/**/*.log
 !sigma_rules_test/config.yaml
 !sigma_rules_test/regression_data/
 !sigma_rules_test/**/*.log
@@ -30,10 +30,6 @@ AGENTS.md
 .agents/
 .opencode/
 .archify/
-
-# tooling (local use only — not for commit)
-tools/vm/
-tools/winrm/
 
 # docs build
 /site/

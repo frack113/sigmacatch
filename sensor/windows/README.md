@@ -17,7 +17,7 @@ while the rest of the project keeps building from Linux with `cargo xwin`.
 
 ## Why
 
-The user-mode collector (`collector/etw*/src/`) already produces
+The user-mode collector (`crates/collector/etw*/src/`) already produces
 EID 1 (from the live process), 3, 5, 7, 11/23, 12/13/14, 22 and rename
 events from ETW. What it cannot produce without Sysmon is:
 
