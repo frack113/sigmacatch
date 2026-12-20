@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 sigmacatch contributors
 
 use super::*;
+use serde_json::Value;
 
 /// Stub resolver: the macOS collector never resolves channels.
 struct NoChannels;
