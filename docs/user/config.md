@@ -150,7 +150,9 @@ and skipped with a warning. The specification requires a tool that cannot
 resolve a placeholder to reject the rule: left to rsigma-eval, a missing field
 would be filled at match time as `""` and `contains ""` would match everything.
 Configure every placeholder the rules use to keep those rules in the evaluated
-set. Changing a value invalidates the HIR cache (the compiled rules embed the
+set. `regressiondata-check` reads this block from `<root>/config.yaml` when the
+Sigma root it replays holds one, so samples captured from a self-contained root
+replay with the same values. Changing a value invalidates the HIR cache (the compiled rules embed the
 expanded values).
 
 ## hir_cache

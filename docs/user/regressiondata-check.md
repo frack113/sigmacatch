@@ -5,8 +5,12 @@ regression data. It loads the Sigma rules and every regression entry, replays
 each stored event through the detection engine, and verifies that the expected
 rule still matches.
 
-It reads no configuration file: `--path` and the flags below are its whole
-input, so it runs as is in any CI.
+Its input is `--path` and the flags below, so it runs as is in any CI. The
+one file it reads besides the Sigma root is optional: when the root holds a
+`config.yaml` (a self-contained root such as sigmacatch's
+`sigma_rules_test/`), its `placeholders:` block resolves the `|expand` rules
+the way the collector did when it captured them; every other key is ignored.
+A SigmaHQ clone has none, so its `|expand` rules stay rejected.
 
 ## Get it
 
@@ -61,8 +65,10 @@ logtype is skipped.
 ### Pipeline
 
 1. Loads all Sigma rules from the sigma root (`./sigma` by default, `--path <DIR>` to override)
-2. Builds the `DetectionEngine` once in **lenient** mode (`new_lenient`): rules that fail
-   to compile are skipped with a warning, never a failure
+2. Builds the `DetectionEngine` once in **lenient** mode (`new_lenient_with_placeholders`,
+   with the `placeholders:` of `<DIR>/config.yaml` when it exists): rules that fail to
+   compile — an unresolved `|expand` placeholder included — are skipped with a warning,
+   and an entry naming one fails as `RULE NOT MATCHED`
 3. Loads regression entries from `<DIR>/regression_data`
 4. Id-reference validation for the id references that replaced
    `regression_tests_path` (SigmaHQ/sigma#6471): every `rules[].id` in an
