@@ -39,7 +39,7 @@ mod attack;
 // Note: init_from_sigma_path was removed; use SigmahqRules::new() for production,
 // SigmahqRules::new_from_path() for tests with custom directories.
 
-use crate::util::to_hex;
+use sigmacatch_sysmon_format::to_hex;
 use rsigma_parser::{
     AbsenceKind, ConditionOperator, CorrelationCondition, CorrelationRule, CorrelationType,
     analyze_absence,

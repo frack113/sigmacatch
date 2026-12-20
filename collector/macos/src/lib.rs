@@ -911,16 +911,7 @@ mod es {
             i128::try_from(nanos).unwrap_or_default(),
         )
         .unwrap_or(time::OffsetDateTime::UNIX_EPOCH);
-        format!(
-            "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:06}Z",
-            datetime.year(),
-            datetime.month() as u8,
-            datetime.day(),
-            datetime.hour(),
-            datetime.minute(),
-            datetime.second(),
-            datetime.nanosecond() / 1_000
-        )
+        sigmacatch_sysmon_format::rfc3339_micros(datetime)
     }
 
     /// Create the client, subscribe, and hold it until `stop` is set.

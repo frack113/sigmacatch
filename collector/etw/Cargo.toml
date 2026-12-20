@@ -19,6 +19,7 @@ anyhow = "1.0.105"
 async-trait = "0.1.92"
 sigmacatch-core = { path = "../../common/core" }
 sigmacatch-input-etw-common = { path = "../etw-common" }
+sigmacatch-sysmon-format = { path = "../../common/sysmon-format" }
 time = "0.3.55"
 tokio = { version = "1.54.2", features = ["rt", "sync", "time"] }
 tracing.workspace = true

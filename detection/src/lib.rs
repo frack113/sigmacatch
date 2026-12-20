@@ -53,7 +53,7 @@ use sha1::{Digest, Sha1};
 use sigmacatch_core::config::EngineConfig;
 use sigmacatch_core::exchange::{Alert, ChannelResolver, Event};
 use sigmacatch_core::rule::RuleProvider;
-use sigmacatch_core::util::to_hex;
+use sigmacatch_sysmon_format::to_hex;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

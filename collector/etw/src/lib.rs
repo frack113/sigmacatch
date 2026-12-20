@@ -957,7 +957,7 @@ impl MainRouter {
         let image = self.image_of(pid);
         let user = self.user_of(pid);
         let hostname = self.lookup_hostname(pid, destination_ip);
-        let community_id = sigmacatch_core::util::community_id(
+        let community_id = sigmacatch_sysmon_format::community_id(
             source_ip,
             source_port as u16,
             destination_ip,
@@ -1039,7 +1039,7 @@ impl MainRouter {
         let results = decoded.str("QueryResults").unwrap_or("-");
         let query_type = decoded
             .uint("QueryType")
-            .map(|qtype| sigmacatch_core::util::dns_type_name(qtype as u16));
+            .map(|qtype| sigmacatch_sysmon_format::dns_type_name(qtype as u16));
         self.remember_hostnames(pid, query_name, results);
 
         let image = self.image_of(pid);

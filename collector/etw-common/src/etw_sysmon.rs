@@ -10,7 +10,7 @@
 //! always better than an approximated one for committed regression data.
 
 use crate::etw_process::ProcessFacts;
-use crate::sysmon_format::{rfc3339_nanos, sysmon_utc};
+use sigmacatch_sysmon_format::{rfc3339_nanos, sysmon_utc};
 use time::OffsetDateTime;
 
 /// `sigmacatch` provider id. The events are Sysmon-*schema* (same EventIDs

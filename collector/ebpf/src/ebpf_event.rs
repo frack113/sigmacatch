@@ -36,6 +36,7 @@ use crate::ebpf_common::{
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use sigmacatch_core::types::Event;
+use sigmacatch_sysmon_format::{rfc3339_auto, sysmon_utc, to_hex};
 use time::OffsetDateTime;
 
 /// Bounded memoization of image hashes keyed by resolved path, invalidated
@@ -208,7 +209,7 @@ impl EventBuilder {
 
         let (stat_session, tty_nr) = read_stat_session_tty(ev.pid);
         let mut data = Map::new();
-        insert_str(&mut data, "UtcTime", &utc_time(&now));
+        insert_str(&mut data, "UtcTime", &sysmon_utc(now));
         insert_str(&mut data, "ProcessGuid", &guid);
         insert_str(&mut data, "ProcessId", &ev.pid.to_string());
         insert_str(&mut data, "Image", &image);
@@ -291,7 +292,7 @@ impl EventBuilder {
         let info = self.parents.remove(&ev.pid)?;
         let now = OffsetDateTime::now_utc();
         let mut data = Map::new();
-        insert_str(&mut data, "UtcTime", &utc_time(&now));
+        insert_str(&mut data, "UtcTime", &sysmon_utc(now));
         insert_str(&mut data, "ProcessGuid", &info.guid);
         insert_str(&mut data, "ProcessId", &ev.pid.to_string());
         insert_str(&mut data, "Image", &info.image);
@@ -390,7 +391,7 @@ impl EventBuilder {
         let protocol = protocol.unwrap_or("tcp");
 
         let mut data = Map::new();
-        insert_str(&mut data, "UtcTime", &utc_time(&now));
+        insert_str(&mut data, "UtcTime", &sysmon_utc(now));
         insert_str(&mut data, "ProcessGuid", &guid);
         insert_str(&mut data, "ProcessId", &ev.pid.to_string());
         insert_str(&mut data, "Image", &image);
@@ -411,7 +412,7 @@ impl EventBuilder {
         insert_str(&mut data, "DestinationHostname", "-");
         insert_str(&mut data, "DestinationPort", &dest_port_s);
         insert_str(&mut data, "DestinationPortName", "-");
-        if let Some(community_id) = sigmacatch_core::util::community_id(
+        if let Some(community_id) = sigmacatch_sysmon_format::community_id(
             &source_ip,
             source_port_s.parse().unwrap_or(0),
             &dest_ip,
@@ -447,7 +448,7 @@ impl EventBuilder {
         };
 
         let mut data = Map::new();
-        insert_str(&mut data, "UtcTime", &utc_time(&now));
+        insert_str(&mut data, "UtcTime", &sysmon_utc(now));
         insert_str(&mut data, "ProcessGuid", &guid);
         insert_str(&mut data, "ProcessId", &ev.pid.to_string());
         insert_str(&mut data, "Image", &image);
@@ -483,12 +484,12 @@ impl EventBuilder {
         let user = self.user_name(ev.uid);
         let target = resolve_target(ev);
         let mut data = Map::new();
-        insert_str(&mut data, "UtcTime", &utc_time(&now));
+        insert_str(&mut data, "UtcTime", &sysmon_utc(now));
         insert_str(&mut data, "ProcessGuid", &guid);
         insert_str(&mut data, "ProcessId", &ev.pid.to_string());
         insert_str(&mut data, "Image", &image);
         insert_str(&mut data, "TargetFilename", &target);
-        insert_str(&mut data, "CreationUtcTime", &utc_time(&now));
+        insert_str(&mut data, "CreationUtcTime", &sysmon_utc(now));
         insert_str(&mut data, "User", &user);
         to_sysmon_event(11, &self.hostname, &now, data)
     }
@@ -503,7 +504,7 @@ impl EventBuilder {
         let user = self.user_name(ev.uid);
         let target = resolve_target_path(ev.pid, ev.dirfd, ev.path_str());
         let mut data = Map::new();
-        insert_str(&mut data, "UtcTime", &utc_time(&now));
+        insert_str(&mut data, "UtcTime", &sysmon_utc(now));
         insert_str(&mut data, "ProcessGuid", &guid);
         insert_str(&mut data, "ProcessId", &ev.pid.to_string());
         insert_str(&mut data, "User", &user);
@@ -534,7 +535,7 @@ impl EventBuilder {
             resolve_target_path(ev.pid, ev.new_dirfd, ev.new_path_str())
         };
         let mut data = Map::new();
-        insert_str(&mut data, "UtcTime", &utc_time(&now));
+        insert_str(&mut data, "UtcTime", &sysmon_utc(now));
         insert_str(&mut data, "ProcessGuid", &guid);
         insert_str(&mut data, "ProcessId", &ev.pid.to_string());
         insert_str(&mut data, "Image", &image);
@@ -557,7 +558,7 @@ impl EventBuilder {
         let user = self.user_name(ev.uid);
         let target = resolve_target_or_fd(ev.pid, ev.dirfd, ev.path_str(), ev.fd);
         let mut data = Map::new();
-        insert_str(&mut data, "UtcTime", &utc_time(&now));
+        insert_str(&mut data, "UtcTime", &sysmon_utc(now));
         insert_str(&mut data, "ProcessGuid", &guid);
         insert_str(&mut data, "ProcessId", &ev.pid.to_string());
         insert_str(&mut data, "Image", &image);
@@ -580,7 +581,7 @@ impl EventBuilder {
         let user = self.user_name(ev.uid);
         let target = resolve_target_or_fd(ev.pid, ev.dirfd, ev.path_str(), ev.fd);
         let mut data = Map::new();
-        insert_str(&mut data, "UtcTime", &utc_time(&now));
+        insert_str(&mut data, "UtcTime", &sysmon_utc(now));
         insert_str(&mut data, "ProcessGuid", &guid);
         insert_str(&mut data, "ProcessId", &ev.pid.to_string());
         insert_str(&mut data, "Image", &image);
@@ -604,7 +605,7 @@ impl EventBuilder {
         let user = self.user_name(ev.uid);
         let target = resolve_target_or_fd(ev.pid, -100, ev.path_str(), ev.fd);
         let mut data = Map::new();
-        insert_str(&mut data, "UtcTime", &utc_time(&now));
+        insert_str(&mut data, "UtcTime", &sysmon_utc(now));
         insert_str(&mut data, "ProcessGuid", &guid);
         insert_str(&mut data, "ProcessId", &ev.pid.to_string());
         insert_str(&mut data, "Image", &image);
@@ -636,7 +637,7 @@ impl EventBuilder {
         };
         let user = self.user_name(ev.uid);
         let mut data = Map::new();
-        insert_str(&mut data, "UtcTime", &utc_time(&now));
+        insert_str(&mut data, "UtcTime", &sysmon_utc(now));
         insert_str(&mut data, "ProcessGuid", &guid);
         insert_str(&mut data, "ProcessId", &ev.pid.to_string());
         insert_str(&mut data, "Image", &image);
@@ -656,7 +657,7 @@ impl EventBuilder {
         };
         let user = self.user_name(ev.uid);
         let mut data = Map::new();
-        insert_str(&mut data, "UtcTime", &utc_time(&now));
+        insert_str(&mut data, "UtcTime", &sysmon_utc(now));
         insert_str(&mut data, "ProcessGuid", &guid);
         insert_str(&mut data, "ProcessId", &ev.pid.to_string());
         insert_str(&mut data, "Image", &image);
@@ -675,7 +676,7 @@ impl EventBuilder {
         let source_user = self.user_name(ev.source_uid);
         let granted = format!("0x{:x}", ev.request);
         let mut data = Map::new();
-        insert_str(&mut data, "UtcTime", &utc_time(&now));
+        insert_str(&mut data, "UtcTime", &sysmon_utc(now));
         insert_str(&mut data, "SourceProcessGUID", &src_guid);
         insert_str(&mut data, "SourceProcessId", &ev.source_pid.to_string());
         insert_str(&mut data, "SourceThreadId", &ev.source_tid.to_string());
@@ -706,7 +707,7 @@ impl EventBuilder {
         let (guid, image) = self.resolve_process_info(ev.pid);
         let device = resolve_target_path(ev.pid, ev.dirfd, ev.path_str());
         let mut data = Map::new();
-        insert_str(&mut data, "UtcTime", &utc_time(&now));
+        insert_str(&mut data, "UtcTime", &sysmon_utc(now));
         insert_str(&mut data, "ProcessGuid", &guid);
         insert_str(&mut data, "ProcessId", &ev.pid.to_string());
         insert_str(&mut data, "Image", &image);
@@ -726,7 +727,7 @@ impl EventBuilder {
             resolve_target_path(ev.pid, ev.dirfd, raw)
         };
         let mut data = Map::new();
-        insert_str(&mut data, "UtcTime", &utc_time(&now));
+        insert_str(&mut data, "UtcTime", &sysmon_utc(now));
         insert_str(&mut data, "ProcessGuid", &guid);
         insert_str(&mut data, "ProcessId", &ev.pid.to_string());
         insert_str(&mut data, "PipeName", &pipe_name);
@@ -749,7 +750,7 @@ impl EventBuilder {
             "-".to_string()
         };
         let mut data = Map::new();
-        insert_str(&mut data, "UtcTime", &utc_time(&now));
+        insert_str(&mut data, "UtcTime", &sysmon_utc(now));
         insert_str(&mut data, "ProcessGuid", &guid);
         insert_str(&mut data, "ProcessId", &ev.pid.to_string());
         insert_str(&mut data, "Image", &image);
@@ -768,7 +769,7 @@ impl EventBuilder {
         let (guid, image) = self.resolve_process_info(ev.source_pid);
         let user = self.user_name(ev.uid);
         let mut data = Map::new();
-        insert_str(&mut data, "UtcTime", &utc_time(&now));
+        insert_str(&mut data, "UtcTime", &sysmon_utc(now));
         insert_str(&mut data, "ProcessGuid", &guid);
         insert_str(&mut data, "ProcessId", &ev.source_pid.to_string());
         insert_str(&mut data, "Image", &image);
@@ -784,7 +785,7 @@ impl EventBuilder {
         let user = self.user_name(ev.uid);
         let syscall = cred_syscall_name(ev.syscall);
         let mut data = Map::new();
-        insert_str(&mut data, "UtcTime", &utc_time(&now));
+        insert_str(&mut data, "UtcTime", &sysmon_utc(now));
         insert_str(&mut data, "ProcessGuid", &guid);
         insert_str(&mut data, "ProcessId", &ev.pid.to_string());
         insert_str(&mut data, "Image", &image);
@@ -805,7 +806,7 @@ impl EventBuilder {
         let user = self.user_name(ev.uid);
         let syscall = cap_syscall_name(ev.syscall);
         let mut data = Map::new();
-        insert_str(&mut data, "UtcTime", &utc_time(&now));
+        insert_str(&mut data, "UtcTime", &sysmon_utc(now));
         insert_str(&mut data, "ProcessGuid", &guid);
         insert_str(&mut data, "ProcessId", &ev.pid.to_string());
         insert_str(&mut data, "Image", &image);
@@ -833,9 +834,9 @@ impl EventBuilder {
             None => (new_guid(), "-".to_string()),
         };
         let user = self.user_name(ev.uid);
-        let query_type = sigmacatch_core::util::dns_type_name(question.qtype);
+        let query_type = sigmacatch_sysmon_format::dns_type_name(question.qtype);
         let mut data = Map::new();
-        insert_str(&mut data, "UtcTime", &utc_time(&now));
+        insert_str(&mut data, "UtcTime", &sysmon_utc(now));
         insert_str(&mut data, "ProcessGuid", &guid);
         insert_str(&mut data, "ProcessId", &ev.pid.to_string());
         insert_str(&mut data, "Image", &image);
@@ -865,7 +866,7 @@ impl EventBuilder {
         };
         let user = self.user_name(ev.uid);
         let mut data = Map::new();
-        insert_str(&mut data, "UtcTime", &utc_time(&now));
+        insert_str(&mut data, "UtcTime", &sysmon_utc(now));
         insert_str(&mut data, "ProcessGuid", &guid);
         insert_str(&mut data, "ProcessId", &ev.pid.to_string());
         insert_str(&mut data, "Image", &image);
@@ -930,7 +931,7 @@ fn compute_sha256(path: &Path) -> Option<String> {
         }
         hasher.update(&buf[..n]);
     }
-    Some(hex::encode(hasher.finalize()))
+    Some(to_hex(&hasher.finalize()))
 }
 
 const NULL_GUID: &str = "{00000000-0000-0000-0000-000000000000}";
@@ -959,7 +960,7 @@ fn to_sysmon_event(
     system.insert("EventID".into(), Value::Number(event_id.into()));
     system.insert(
         "TimeCreated".into(),
-        serde_json::json!({ "#attributes": { "SystemTime": rfc3339_auto(now) } }),
+        serde_json::json!({ "#attributes": { "SystemTime": rfc3339_auto(*now) } }),
     );
     system.insert("Computer".into(), Value::String(hostname.to_string()));
     system.insert(
@@ -1300,46 +1301,6 @@ fn parse_proc_ipv6(hex: &str) -> Option<[u8; 16]> {
     Some(out)
 }
 
-/// RFC 3339 with the automatic subsecond precision chrono's `to_rfc3339()`
-/// produced (`AutoSi`): no fractional part at whole seconds, milliseconds
-/// when the nanoseconds are a whole number of milliseconds, microseconds when
-/// a whole number of microseconds, nine digits otherwise — and a `+00:00`
-/// offset, never `Z`. Built by hand so the field keeps its exact shape.
-fn rfc3339_auto(at: &OffsetDateTime) -> String {
-    let fraction = at.nanosecond();
-    let suffix = if fraction == 0 {
-        String::new()
-    } else if fraction.is_multiple_of(1_000_000) {
-        format!(".{:03}", fraction / 1_000_000)
-    } else if fraction.is_multiple_of(1_000) {
-        format!(".{:06}", fraction / 1_000)
-    } else {
-        format!(".{fraction:09}")
-    };
-    format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}{suffix}+00:00",
-        at.year(),
-        at.month() as u8,
-        at.day(),
-        at.hour(),
-        at.minute(),
-        at.second()
-    )
-}
-
-fn utc_time(now: &OffsetDateTime) -> String {
-    format!(
-        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:03}",
-        now.year(),
-        now.month() as u8,
-        now.day(),
-        now.hour(),
-        now.minute(),
-        now.second(),
-        now.nanosecond() / 1_000_000
-    )
-}
-
 fn new_guid() -> String {
     format!("{{{}}}", uuid::Uuid::new_v4())
 }
@@ -1632,39 +1593,6 @@ mod tests {
         assert_eq!(raw["Event"]["System"]["EventID"], 1);
     }
 
-    /// The hand-rolled renderers must keep chrono's exact output shapes:
-    /// `rfc3339_auto` reproduces `to_rfc3339()`'s AutoSi subsecond ladder
-    /// (none / 3 / 6 / 9 digits) with a `+00:00` offset, `utc_time` the fixed
-    /// millisecond Sysmon `UtcTime`. Pinned byte-for-byte so a refactor of the
-    /// precision ladder cannot silently change the committed event shape.
-    #[test]
-    fn rfc3339_auto_and_utc_time_keep_chrono_shapes() {
-        let at = |nanos: i128| {
-            OffsetDateTime::from_unix_timestamp_nanos(1_768_490_000_000_000_000_i128 + nanos)
-                .expect("valid instant")
-        };
-        // Whole second: no fractional part.
-        assert_eq!(rfc3339_auto(&at(0)), "2026-01-15T15:13:20+00:00");
-        // Millisecond: three digits.
-        assert_eq!(
-            rfc3339_auto(&at(123_000_000)),
-            "2026-01-15T15:13:20.123+00:00"
-        );
-        // Microsecond: six digits.
-        assert_eq!(
-            rfc3339_auto(&at(123_456_000)),
-            "2026-01-15T15:13:20.123456+00:00"
-        );
-        // Nanosecond: nine digits.
-        assert_eq!(
-            rfc3339_auto(&at(123_456_789)),
-            "2026-01-15T15:13:20.123456789+00:00"
-        );
-        // UtcTime always carries exactly three fractional digits.
-        assert_eq!(utc_time(&at(123_456_789)), "2026-01-15 15:13:20.123");
-        assert_eq!(utc_time(&at(0)), "2026-01-15 15:13:20.000");
-    }
-
     #[test]
     fn net_event_emits_sysmon_linux_json() {
         let mut b = EventBuilder::new();
@@ -1863,7 +1791,7 @@ mod tests {
         assert_eq!(data["Protocol"], "udp");
         assert_eq!(data["NetworkType"], "ipv4");
         assert_eq!(data["SourcePort"], source_port.to_string());
-        let expected = sigmacatch_core::util::community_id(
+        let expected = sigmacatch_sysmon_format::community_id(
             "127.0.0.1",
             source_port,
             "127.0.0.1",

@@ -20,6 +20,7 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha1 = "0.11.0"
 sigmacatch-core = { path = "../common/core" }
+sigmacatch-sysmon-format = { path = "../common/sysmon-format" }
 thiserror.workspace = true
 tracing.workspace = true
 uuid = { version = "1.29.3", features = ["v4", "serde"] }

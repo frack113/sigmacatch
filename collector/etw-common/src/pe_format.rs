@@ -15,7 +15,6 @@
 //! where `pefile` resolves them to a name — that difference is documented and
 //! only affects binaries importing those two by ordinal.
 
-use std::fmt::Write as _;
 
 /// `IMAGE_DIRECTORY_ENTRY_IMPORT`.
 const IMPORT_DIRECTORY: usize = 1;
@@ -202,12 +201,7 @@ pub fn imphash(bytes: &[u8]) -> Option<String> {
     use md5::{Digest, Md5};
     let mut hasher = Md5::new();
     hasher.update(joined.as_bytes());
-    let digest = hasher.finalize();
-    let mut hex = String::with_capacity(32);
-    for byte in digest {
-        let _ = write!(hex, "{byte:02x}");
-    }
-    Some(hex)
+    Some(sigmacatch_sysmon_format::to_hex(&hasher.finalize()))
 }
 
 #[cfg(test)]

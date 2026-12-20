@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: MIT
+# SPDX-FileCopyrightText: 2026 sigmacatch contributors
+
+[package]
+name = "sigmacatch-sysmon-format"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Sysmon-schema field rendering shared by every sigmacatch input (times, hex, Community ID, DNS types)"
+license.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+base64 = "0.23.1"
+sha1 = "0.11.0"
+time = "0.3.55"
+
+[lints]
+workspace = true

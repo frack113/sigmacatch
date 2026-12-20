@@ -176,9 +176,7 @@ pub fn hashes_of(path: &str) -> Option<String> {
         hasher.update(&bytes);
         let digest = hasher.finalize();
         out.push_str("SHA1=");
-        for byte in digest.iter() {
-            out.push_str(&format!("{byte:02x}"));
-        }
+        out.push_str(&sigmacatch_sysmon_format::to_hex(&digest));
     }
     {
         use sha2::{Digest as D2, Sha256};
@@ -186,9 +184,7 @@ pub fn hashes_of(path: &str) -> Option<String> {
         hasher.update(&bytes);
         let digest = hasher.finalize();
         out.push_str(",SHA256=");
-        for byte in digest.iter() {
-            out.push_str(&format!("{byte:02x}"));
-        }
+        out.push_str(&sigmacatch_sysmon_format::to_hex(&digest));
     }
     {
         use md5::{Digest as D3, Md5};
@@ -196,9 +192,7 @@ pub fn hashes_of(path: &str) -> Option<String> {
         hasher.update(&bytes);
         let digest = hasher.finalize();
         out.push_str(",MD5=");
-        for byte in digest.iter() {
-            out.push_str(&format!("{byte:02x}"));
-        }
+        out.push_str(&sigmacatch_sysmon_format::to_hex(&digest));
     }
     if let Some(imphash) = crate::pe_format::imphash(&bytes) {
         out.push_str(",IMPHASH=");

@@ -32,7 +32,7 @@ use sigmacatch_input_etw_common::etw_sysmon::{
     process_access_xml, process_start_xml, process_terminate_xml,
 };
 use sigmacatch_input_etw_common::signature::Signature;
-use sigmacatch_input_etw_common::sysmon_format::sysmon_utc;
+use sigmacatch_sysmon_format::sysmon_utc;
 
 pub use sigmacatch_driver_protocol::{
     IOCTL_GET_VERSION, IOCTL_READ_EVENTS, RING_CAPACITY, SIGMACATCH_PROTOCOL_VERSION, SensorEvent,
@@ -156,8 +156,7 @@ fn sha1_of_nt_path(path: &str) -> Option<String> {
     use sha1::{Digest, Sha1};
     let mut hasher = Sha1::new();
     hasher.update(&bytes);
-    let digest = hasher.finalize();
-    let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    let hex = sigmacatch_sysmon_format::to_hex(&hasher.finalize());
     Some(format!("SHA1={hex}"))
 }
 

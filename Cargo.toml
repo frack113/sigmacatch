@@ -13,6 +13,7 @@ members = [
   "runner",
   "common/repo",
   "common/sigma-regression",
+  "common/sysmon-format",
   "collector/ebpf",
   "collector/tail",
   "collector/etw-common",

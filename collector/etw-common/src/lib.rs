@@ -8,7 +8,6 @@
 
 pub mod pe_format;
 pub mod registry_format;
-pub mod sysmon_format;
 pub mod wmi_format;
 
 #[cfg(target_os = "windows")]

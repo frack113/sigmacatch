@@ -46,5 +46,3 @@ pub mod rule;
 /// Shared domain types (Event, Alert, EventProducer…).
 pub mod types;
 
-/// Small helpers shared across core modules and the detection engine.
-pub mod util;
