@@ -310,6 +310,47 @@ mod tests {
     /// other than `<rule_id>.<ext>` still counts, and so does every rule it
     /// lists. Only a sample of the asked-for format counts.
     #[test]
+    fn committed_ids_need_every_file_of_a_path_list() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().join("regression_data");
+        let dir = base.join("rules").join("corr");
+        std::fs::create_dir_all(&dir).unwrap();
+        let id = Uuid::new_v4();
+        let mut info = InfoYml::new(
+            &id,
+            1,
+            "regression_data/rules/corr/Security.evtx",
+            "tester",
+            "N/A",
+            &sigma_regression::info::TestConfig {
+                test_type: "evtx".to_string(),
+                provider: "Microsoft-Windows-Security-Auditing".to_string(),
+            },
+        );
+        info.test_cases[0].path = sigma_regression::info::SamplePath::from(vec![
+            "regression_data/rules/corr/Security.evtx".to_string(),
+            "regression_data/rules/corr/System.evtx".to_string(),
+        ]);
+        info.save(&dir.join("info.yml")).unwrap();
+        std::fs::write(dir.join("Security.evtx"), b"ElfFile\0rest").unwrap();
+
+        assert!(
+            committed_rule_ids(&base, DataFormat::Evtx).is_empty(),
+            "a half-written correlation entry is not covered"
+        );
+        let info_path = dir.join("info.yml");
+        let loaded = InfoYml::load(&info_path).unwrap();
+        assert!(resolve_entry_data_files(&info_path, &loaded).is_none());
+
+        std::fs::write(dir.join("System.evtx"), b"ElfFile\0rest").unwrap();
+        assert_eq!(committed_rule_ids(&base, DataFormat::Evtx), vec![id]);
+        assert_eq!(
+            resolve_entry_data_files(&info_path, &loaded).map(|f| f.len()),
+            Some(2)
+        );
+    }
+
+    #[test]
     fn committed_ids_resolve_the_declared_sample() {
         let tmp = tempfile::tempdir().unwrap();
         let base = tmp.path().join("regression_data");

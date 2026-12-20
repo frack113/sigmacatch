@@ -1109,8 +1109,9 @@ impl DetectionEngine {
 
     /// Stateless replay of `events` for `regressiondata-check`: detection
     /// alerts plus correlation alerts from a fresh correlation state, with
-    /// the event time taken from the events (fallback reference `reference_secs`,
-    /// the `info.yml` date) and the clock advanced past pending absence
+    /// the event time taken from the events (dateless lines read in UTC from
+    /// the reference `reference_secs`, the `info.yml` date; see
+    /// `Event::replay_event_time`) and the clock advanced past pending absence
     /// deadlines at the end. Does not touch the live FIFO or counters.
     ///
     /// Only the correlations in `correlation_ids` (the entry's `rules`) are
@@ -1142,7 +1143,7 @@ impl DetectionEngine {
         let mut last_ts = reference_secs;
         for (event, detections) in events.iter().zip(all_matches) {
             let detection_alerts = self.alerts_for_event(event, &detections);
-            let timestamp_secs = event.event_time_or_fallback(reference_secs);
+            let timestamp_secs = event.replay_event_time(reference_secs);
             last_ts = last_ts.max(timestamp_secs);
             alerts.extend(detection_alerts.iter().cloned());
             alerts.extend(state.process_event(
@@ -2937,9 +2938,10 @@ correlation:
         );
     }
 
-    /// Event stamped at `secs` (the auditd epoch shape `event_time` reads).
+    /// Event stamped at `secs` (the auditd shape `event_time` reads: integer
+    /// epoch milliseconds).
     fn wall_event(kind: u64, secs: i64) -> Event {
-        let json = serde_json::json!({ "event_id": kind, "stamp": { "timestamp": secs } });
+        let json = serde_json::json!({ "event_id": kind, "stamp": { "timestamp": secs * 1000 } });
         Event::new(json.clone(), json, b"raw".to_vec())
     }
 

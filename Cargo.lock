@@ -2377,6 +2377,7 @@ dependencies = [
  "linux-audit-parser",
  "phf",
  "rayon",
+ "regex",
  "roxmltree",
  "rsigma-parser",
  "serde",
@@ -2524,8 +2525,6 @@ version = "0.10.0"
 dependencies = [
  "anyhow",
  "async-trait",
- "regex",
- "serde_json",
  "sigmacatch-core",
  "sigmacatch-input-tail",
  "tokio",

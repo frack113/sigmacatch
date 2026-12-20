@@ -545,6 +545,22 @@ impl SigmahqRegression {
             self.note_generation_failure(rule_id);
             return None;
         }
+        // A dateless syslog line is replayed in UTC. Mixed with timed events,
+        // its replay only reproduces the capture if the capture host was on
+        // UTC too: refuse a sample whose replay would depend on time zones.
+        if replay_depends_on_time_zone(
+            contributing,
+            sigmacatch_core::event_time::local_offset().is_utc(),
+        ) {
+            error!(
+                "Correlation {:?} mixes dateless syslog lines with timed events on a host whose \
+                 UTC offset is {} — the sample would not replay the same in UTC; capture refused",
+                alert.rule_title,
+                sigmacatch_core::event_time::local_offset()
+            );
+            self.note_generation_failure(rule_id);
+            return None;
+        }
         let provider = match fmt.resolve_provider(first) {
             Ok(provider) => provider,
             Err(e) => {
@@ -740,6 +756,17 @@ impl SigmahqRegression {
         files.push(format!("{rel_dir}/info.yml"));
         Some(files)
     }
+}
+
+/// True when a sample mixes dateless lines with timed events and the capture
+/// host is not on UTC: the replay reads dateless lines in UTC, so it would not
+/// reproduce the capture.
+fn replay_depends_on_time_zone(contributing: &[Alert], host_is_utc: bool) -> bool {
+    let dateless = contributing
+        .iter()
+        .filter(|a| a.event_time().is_none())
+        .count();
+    !host_is_utc && dateless > 0 && dateless < contributing.len()
 }
 
 /// Remove partially written correlation files, and the rule directory when
@@ -1596,6 +1623,28 @@ mod tests {
             "audit.log is a directory: the write fails"
         );
         assert!(dir.join("keep.txt").exists());
+    }
+
+    /// Dateless syslog lines mixed with timed auditd lines replay the same
+    /// only when the capture host was on UTC.
+    #[test]
+    fn test_mixed_dateless_sample_depends_on_the_capture_time_zone() {
+        let mut syslog = synthetic_log_alert(Uuid::new_v4());
+        syslog.event_json_raw = Arc::new(serde_json::json!({ "program": "sshd" }));
+        syslog.event_json = Arc::new(serde_json::json!({ "program": "sshd", "service": "sshd" }));
+        syslog.event_raw = Arc::new(b"Jan  1 00:00:01 host sshd[1]: hello\n".to_vec());
+        let mut audit = synthetic_log_alert(Uuid::new_v4());
+        audit.event_json = Arc::new(serde_json::json!({ "stamp": { "timestamp": 1.0 } }));
+        assert!(audit.event_time().is_some() && syslog.event_time().is_none());
+
+        let mixed = vec![syslog.clone(), audit.clone()];
+        assert!(replay_depends_on_time_zone(&mixed, false));
+        assert!(!replay_depends_on_time_zone(&mixed, true));
+        assert!(!replay_depends_on_time_zone(
+            &[syslog.clone(), syslog],
+            false
+        ));
+        assert!(!replay_depends_on_time_zone(&[audit], false));
     }
 
     /// The size bound applies to each Path file, not only to each event.

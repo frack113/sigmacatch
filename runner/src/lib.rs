@@ -1312,6 +1312,151 @@ correlation:
         assert!(!pipeline.engine.is_locked_rule(&corr_id));
     }
 
+    /// Sink writing every detection alert (and reporting it retired), and
+    /// either capturing or blocking every correlation.
+    struct RetiringSink {
+        block_correlations: bool,
+        retired: HashSet<Uuid>,
+        blocked: Vec<Uuid>,
+    }
+
+    impl RegressionSink for RetiringSink {
+        fn set_author(&mut self, _author: String) {}
+        fn set_max_failed_cycles(&mut self, _cycles: u32) {}
+        fn set_format(&mut self, _format: DataFormat) {}
+        fn set_add_json_output(&mut self, _enabled: bool) {}
+        fn active_rule_ids(&self) -> Vec<Uuid> {
+            Vec::new()
+        }
+        fn is_empty(&self) -> bool {
+            false
+        }
+        fn begin_cycle(&mut self) {}
+        fn add(&mut self, alert: &Alert) -> Option<Vec<String>> {
+            if self.retired.contains(&alert.rule_id) {
+                return None;
+            }
+            if alert.is_correlation() && self.block_correlations {
+                self.blocked.push(alert.rule_id);
+                self.retired.insert(alert.rule_id);
+                return None;
+            }
+            self.retired.insert(alert.rule_id);
+            Some(vec![format!("{}/info.yml", alert.rule_id)])
+        }
+        fn take_blocked(&mut self) -> Vec<Uuid> {
+            std::mem::take(&mut self.blocked)
+        }
+        fn is_retired(&self, id: &Uuid) -> bool {
+            self.retired.contains(id)
+        }
+    }
+
+    /// Base rule `1111…` and an event_count ≥ 3 correlation `5555…` over it.
+    fn correlation_pipeline(block_correlations: bool) -> (tempfile::TempDir, Pipeline) {
+        let tmp = tempdir().unwrap();
+        let rules_dir = tmp.path().join("sigma").join("rules");
+        std::fs::create_dir_all(&rules_dir).unwrap();
+        std::fs::write(
+            rules_dir.join("base.yml"),
+            "title: Base\nid: 11111111-1111-1111-1111-111111111111\nstatus: stable\nlevel: low\n\
+             logsource:\n  product: windows\ndetection:\n  selection:\n    EventID: 1\n  \
+             condition: selection\n",
+        )
+        .unwrap();
+        std::fs::write(
+            rules_dir.join("corr.yml"),
+            "title: Corr\nid: 55555555-5555-5555-5555-555555555555\nstatus: experimental\n\
+             correlation:\n  type: event_count\n  rules:\n    - \
+             11111111-1111-1111-1111-111111111111\n  timespan: 5m\n  condition:\n    gte: 3\n",
+        )
+        .unwrap();
+        let rules = SigmahqRules::new_from_path_with_correlations(
+            &tmp.path().join("sigma"),
+            sigmacatch_core::rule::CorrelationLoadConfig {
+                enabled: true,
+                max_timespan_secs: 900,
+                event_count_max: 100,
+            },
+        )
+        .unwrap();
+        let engine = DetectionEngine::new_with_correlation_options(
+            &rules,
+            None,
+            &sigmacatch_core::config::EngineConfig::default(),
+            &std::collections::BTreeMap::new(),
+            CorrelationOptions::default(),
+        )
+        .unwrap();
+        let pipeline = Pipeline {
+            engine,
+            rules,
+            regression: Box::new(RetiringSink {
+                block_correlations,
+                retired: HashSet::new(),
+                blocked: Vec::new(),
+            }),
+        };
+        (tmp, pipeline)
+    }
+
+    fn put_sysmon_events(pipeline: &mut Pipeline, seconds: std::ops::RangeInclusive<u32>) {
+        for sec in seconds {
+            let xml = format!(
+                r#"<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+  <System>
+    <Provider Name="Microsoft-Windows-Sysmon" Guid="{{22FB2CD6-0E7B-422B-A0C7-2FAD1FD0E716}}"/>
+    <EventID>1</EventID>
+    <TimeCreated SystemTime="2026-01-01T00:00:{sec:02}Z"/>
+    <Channel>Microsoft-Windows-Sysmon/Operational</Channel>
+    <Computer>localhost</Computer>
+  </System>
+  <EventData><Data Name="Image">C:\Windows\System32\cmd.exe</Data></EventData>
+</Event>"#
+            );
+            pipeline
+                .engine
+                .put_event(Event::from_xml(&xml).expect("synthetic XML parses"));
+        }
+    }
+
+    /// A base rule whose own entry is written stays in the engine while its
+    /// correlation is uncaptured, and is retired once the capture unlocks it.
+    #[test]
+    fn process_and_generate_retires_a_written_base_rule_after_the_capture() {
+        let base_id = Uuid::parse_str("11111111-1111-1111-1111-111111111111").unwrap();
+        let (_tmp, mut pipeline) = correlation_pipeline(false);
+
+        put_sysmon_events(&mut pipeline, 1..=2);
+        let (mut pipeline, batches) = process_and_generate(pipeline);
+        assert_eq!(batches.len(), 1, "the base rule's own entry is batched");
+        assert_eq!(batches[0].0, base_id);
+        assert!(pipeline.rules.get(&base_id).is_some(), "kept: still locked");
+        assert!(pipeline.engine.is_locked_rule(&base_id));
+
+        put_sysmon_events(&mut pipeline, 3..=3);
+        let (pipeline, batches) = process_and_generate(pipeline);
+        assert!(batches.is_empty(), "the correlation is never batched");
+        assert!(pipeline.rules.correlations().is_empty());
+        assert!(
+            pipeline.rules.get(&base_id).is_none(),
+            "unlocked and already written: retired"
+        );
+    }
+
+    /// A blocked correlation releases its base rules like a captured one.
+    #[test]
+    fn process_and_generate_blocked_correlation_releases_its_base_rule() {
+        let base_id = Uuid::parse_str("11111111-1111-1111-1111-111111111111").unwrap();
+        let (_tmp, mut pipeline) = correlation_pipeline(true);
+
+        put_sysmon_events(&mut pipeline, 1..=3);
+        let (pipeline, _) = process_and_generate(pipeline);
+        assert!(pipeline.rules.correlations().is_empty());
+        assert!(!pipeline.engine.is_locked_rule(&base_id));
+        assert!(pipeline.rules.get(&base_id).is_none());
+    }
+
     #[tokio::test]
     async fn bootstrap_repo_regression_offline_resolves_branch() {
         let (_tmp, sigma) = make_rule_dir();

@@ -76,8 +76,9 @@ impl DataFormat {
     /// the event XML — an empty one means a malformed event and fails
     /// generation rather than committing wrong contribution metadata (a
     /// Sysmon provider on a Windows rule discredits the whole PR). Log/JSON
-    /// events use their XML/provider field when present; plain text/json
-    /// lines with no provider fall back to the collector identity.
+    /// events use their XML/provider field when present; a syslog line (no
+    /// provider) uses its Sigma service; other lines with neither fall back
+    /// to the collector identity.
     pub fn resolve_provider(self, alert: &Alert) -> Result<String> {
         match self {
             Self::Evtx => {
@@ -92,7 +93,17 @@ impl DataFormat {
             }
             Self::Log | Self::Json => {
                 let provider = alert.provider();
-                if provider.is_empty() {
+                // A syslog line has no provider: its Sigma service names the
+                // source (`sshd`, `auth`, …), and the replay needs it to
+                // restore a source-file fallback service.
+                let service = alert
+                    .event_json
+                    .get("service")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                if provider.is_empty() && self == Self::Log && !service.is_empty() {
+                    Ok(service.to_string())
+                } else if provider.is_empty() {
                     Ok(match self {
                         Self::Log => "auditd".to_string(),
                         Self::Json => "sigmacatch-ebpf".to_string(),
@@ -263,6 +274,15 @@ mod tests {
                 .unwrap(),
             "auditd"
         );
+    }
+
+    #[test]
+    fn test_resolve_provider_syslog_line_uses_its_service() {
+        let mut alert = bare_alert(Vec::new());
+        alert.event_json = Arc::new(serde_json::json!({
+            "program": "su", "message": "x", "product": "linux", "service": "auth"
+        }));
+        assert_eq!(DataFormat::Log.resolve_provider(&alert).unwrap(), "auth");
     }
 
     #[test]

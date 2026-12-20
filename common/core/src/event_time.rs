@@ -28,7 +28,8 @@ impl Event {
     /// - `Event.EventData.UtcTime`, `EventData.UtcTime` or a top-level
     ///   `UtcTime` (Sysmon Linux, eBPF, macOS Endpoint Security):
     ///   `YYYY-MM-DD HH:MM:SS.mmm` (UTC) or RFC 3339;
-    /// - `stamp.timestamp` (auditd): epoch seconds, possibly fractional.
+    /// - `stamp.timestamp` (auditd): integer epoch milliseconds, or fractional
+    ///   epoch seconds.
     pub fn event_time(&self) -> Option<i64> {
         explicit_event_time(&self.event_json_raw).or_else(|| explicit_event_time(&self.event_json))
     }
@@ -37,17 +38,39 @@ impl Event {
     /// carries no readable date.
     ///
     /// Fallback C: an RFC3164 syslog line (`Mmm dd hh:mm:ss`) has no year and
-    /// no time zone. Its year and local UTC offset are taken from
-    /// `reference_secs` — the host clock live, the `info.yml` date at replay.
+    /// no time zone. Its year comes from `reference_secs` (the host clock
+    /// live) and its offset from the host; the replay uses
+    /// [`Self::replay_event_time`] instead.
     /// If the reconstructed time would be more than one day ahead of the
     /// reference, the previous year is used (the Dec 31 → Jan 1 rollover).
     ///
     /// When even that fails, the reference time itself is returned, so the
     /// engine always receives a timestamp.
     pub fn event_time_or_fallback(&self, reference_secs: i64) -> i64 {
+        self.event_time_or_fallback_at(reference_secs, local_offset())
+    }
+
+    /// Replay variant of [`Self::event_time_or_fallback`]: a dateless line is
+    /// read in UTC, whatever the replaying host's time zone, so a replay is
+    /// reproducible on every machine. The capture refuses a sample whose
+    /// outcome would depend on that choice (dateless lines mixed with timed
+    /// events, captured on a host whose offset is not UTC).
+    pub fn replay_event_time(&self, reference_secs: i64) -> i64 {
+        self.event_time_or_fallback_at(reference_secs, UtcOffset::UTC)
+    }
+
+    fn event_time_or_fallback_at(&self, reference_secs: i64, offset: UtcOffset) -> i64 {
         self.event_time()
-            .or_else(|| reconstruct_syslog_time(&self.event_raw, reference_secs))
+            .or_else(|| reconstruct_syslog_time_at(&self.event_raw, reference_secs, offset))
             .unwrap_or(reference_secs)
+    }
+}
+
+impl crate::exchange::Alert {
+    /// The alert's event time from its own time field (see
+    /// [`Event::event_time`]); `None` for a dateless line.
+    pub fn event_time(&self) -> Option<i64> {
+        explicit_event_time(&self.event_json_raw).or_else(|| explicit_event_time(&self.event_json))
     }
 }
 
@@ -77,10 +100,13 @@ fn explicit_event_time(json: &Value) -> Option<i64> {
         return Some(secs);
     }
 
-    // auditd structured raw view: `stamp.timestamp` in epoch seconds.
+    // auditd structured raw view: `stamp.timestamp` is the
+    // `linux-audit-parser` event id timestamp, integer epoch milliseconds
+    // (both the auditd collector and the `.log` reader write it as is). A
+    // fractional value is read as epoch seconds (`audit(1717056137.482:…)`).
     if let Some(stamp) = json.get("stamp").and_then(|s| s.get("timestamp")) {
-        if let Some(secs) = stamp.as_i64() {
-            return Some(secs);
+        if let Some(millis) = stamp.as_i64() {
+            return Some(millis.div_euclid(1000));
         }
         if let Some(secs) = stamp.as_f64() {
             return Some(secs.floor() as i64);
@@ -176,6 +202,10 @@ pub fn parse_date_secs(value: &str) -> Option<i64> {
 ///
 /// Returns `None` when the line does not start with an RFC3164 timestamp.
 pub fn reconstruct_syslog_time(raw: &[u8], reference_secs: i64) -> Option<i64> {
+    reconstruct_syslog_time_at(raw, reference_secs, local_offset())
+}
+
+fn reconstruct_syslog_time_at(raw: &[u8], reference_secs: i64, offset: UtcOffset) -> Option<i64> {
     let text = std::str::from_utf8(raw).ok()?;
     let text = text
         .trim_start()
@@ -200,7 +230,6 @@ pub fn reconstruct_syslog_time(raw: &[u8], reference_secs: i64) -> Option<i64> {
     let second: u8 = head[13..15].parse().ok()?;
 
     let reference = OffsetDateTime::from_unix_timestamp(reference_secs).ok()?;
-    let offset = local_offset();
     let reference_local = reference.to_offset(offset);
 
     let build = |year: i32| -> Option<i64> {
@@ -235,7 +264,8 @@ pub fn init_local_offset() -> UtcOffset {
     local_offset()
 }
 
-fn local_offset() -> UtcOffset {
+/// The host's local UTC offset, resolved once (see [`init_local_offset`]).
+pub fn local_offset() -> UtcOffset {
     *LOCAL_OFFSET.get_or_init(|| {
         UtcOffset::current_local_offset().unwrap_or_else(|_| {
             tracing::warn!(
@@ -325,6 +355,16 @@ mod tests {
     fn macos_rfc3339_utctime_is_read() {
         let raw = json!({ "UtcTime": "2026-11-21T10:00:00.000000Z" });
         assert_eq!(event(raw, Vec::new()).event_time(), Some(1_795_255_200));
+    }
+
+    /// The auditd collector and `.log` reader write the parser's integer
+    /// milliseconds.
+    #[test]
+    fn auditd_integer_stamp_is_milliseconds() {
+        let (events, _) = crate::audit_reader::parse_auditd_lines(
+            b"type=EXECVE msg=audit(1767225600.250:1): argc=1 a0=\"id\"\n",
+        );
+        assert_eq!(events[0].event_time(), Some(1_767_225_600));
     }
 
     #[test]

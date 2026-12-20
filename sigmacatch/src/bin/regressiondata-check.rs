@@ -309,7 +309,7 @@ fn check_entry(
                         break;
                     }
                 },
-                LogType::Log => parse_auditd_lines(&raw).0,
+                LogType::Log => parse_log_sample(&raw, data_path, &case.provider),
                 LogType::Json => parse_json_events(&raw, &case.provider),
                 LogType::Raw => {
                     r.skipped += 1;
@@ -364,7 +364,7 @@ fn check_entry(
         // Merge every file's records into one chronological stream, ordered by
         // the same time the correlation engine sees. Stable sort: equal
         // timestamps keep file and line order.
-        events.sort_by_cached_key(|event| event.event_time_or_fallback(reference_secs));
+        events.sort_by_cached_key(|event| event.replay_event_time(reference_secs));
 
         let alerts = if is_correlation {
             let tested: HashSet<Uuid> = info
@@ -838,6 +838,25 @@ fn validate_declared_tests(info: &InfoYml, info_dir: &Path) -> Vec<String> {
     errors
 }
 
+/// Read a `.log` sample: syslog lines (plain or Sysmon-for-Linux) as the
+/// syslog collectors emitted them, otherwise auditd records.
+///
+/// A syslog program without a service mapping took the Sigma service of its
+/// source file live (`auth`, `cron`); the sample keeps it as the `info.yml`
+/// provider or as the file name (`auth.log` in a correlation), so it is
+/// restored from there.
+fn parse_log_sample(raw: &[u8], data_path: &Path, provider: &str) -> Vec<Event> {
+    use sigmacatch_core::syslog_reader::{FALLBACK_SERVICES, parse_syslog_lines};
+    let stem = data_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
+    let fallback = [provider, stem]
+        .into_iter()
+        .find(|hint| FALLBACK_SERVICES.contains(hint));
+    parse_syslog_lines(raw, fallback).unwrap_or_else(|| parse_auditd_lines(raw).0)
+}
+
 fn parse_auditd_lines(raw: &[u8]) -> (Vec<Event>, usize) {
     sigmacatch_core::audit_reader::parse_auditd_lines(raw)
 }
@@ -1225,6 +1244,133 @@ mod tests {
     fn correlation_entry_orders_events_across_files() {
         let tmp = fresh_tmp("regressiondata-check-correlation-ordered");
         let (rules, regression) = ordered_correlation_tree(&tmp, "2026-01-01");
+        let r = check_correlation_entry(&rules, &regression);
+        assert_eq!((r.total, r.passed), (1, 1), "failed: {:?}", r.failed);
+        fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    /// Write a one-rule tree whose `info.yml` tests `rule_yaml` against
+    /// `sample` (`type: log`, provider `provider`).
+    fn log_entry_tree(tmp: &Path, rule_yaml: &str, provider: &str, sample: &str) -> PathBuf {
+        let sigma_root = tmp.join("sigma");
+        let rules_dir = sigma_root.join("rules");
+        let info_dir = sigma_root.join("regression_data/rules/test/log");
+        fs::create_dir_all(&rules_dir).unwrap();
+        fs::create_dir_all(&info_dir).unwrap();
+        write_file(&rules_dir.join("rule.yml"), rule_yaml);
+        write_file(
+            &info_dir.join("info.yml"),
+            &format!(
+                "id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\ndescription: test\ndate: 2026-01-01\n\
+                 author: test\nrules:\n    - id: 11111111-1111-1111-1111-111111111111\n\
+                 test_cases:\n    - name: test\n      type: log\n      provider: {provider}\n      \
+                 match_count: 1\n      path: regression_data/rules/test/log/sample.log\n"
+            ),
+        );
+        write_file(&info_dir.join("sample.log"), sample);
+        sigma_root
+    }
+
+    fn check_log_entry(sigma_root: &Path) -> EntryResult {
+        let rules = SigmahqRules::new_from_path(sigma_root).unwrap();
+        let regression =
+            SigmahqRegression::new_from_path(&sigma_root.join("regression_data")).unwrap();
+        run_entry_check(&rules, &regression)
+    }
+
+    /// A syslog `.log` sample is replayed with the syslog reader, not the
+    /// auditd parser (which would read no event from it).
+    #[test]
+    fn syslog_sample_is_replayed() {
+        let tmp = fresh_tmp("regressiondata-check-syslog-sample");
+        let root = log_entry_tree(
+            &tmp,
+            "title: SSH Failure\nid: 11111111-1111-1111-1111-111111111111\nstatus: stable\n\
+             level: low\nlogsource:\n  product: linux\n  service: sshd\ndetection:\n  \
+             keywords:\n    - 'Failed password'\n  condition: keywords\n",
+            "sshd",
+            "Jan  1 10:00:00 host sshd[1]: Failed password for root from 1.2.3.4\n",
+        );
+        let r = check_log_entry(&root);
+        assert_eq!((r.total, r.passed), (1, 1), "failed: {:?}", r.failed);
+        fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    /// An unmapped program from the authpriv file took the `auth` service
+    /// live; the `info.yml` provider restores it at replay.
+    #[test]
+    fn syslog_sample_restores_the_fallback_service() {
+        let tmp = fresh_tmp("regressiondata-check-syslog-auth");
+        let root = log_entry_tree(
+            &tmp,
+            "title: Su Session\nid: 11111111-1111-1111-1111-111111111111\nstatus: stable\n\
+             level: low\nlogsource:\n  product: linux\n  service: auth\ndetection:\n  \
+             keywords:\n    - 'session opened'\n  condition: keywords\n",
+            "auth",
+            "Jan  1 10:00:00 host su[2]: pam_unix(su:session): session opened\n",
+        );
+        let r = check_log_entry(&root);
+        assert_eq!((r.total, r.passed), (1, 1), "failed: {:?}", r.failed);
+        fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    /// A Linux correlation over auditd then sshd: the timed auditd record and
+    /// the dateless syslog line (read in UTC) are ordered across the two files.
+    #[test]
+    fn correlation_entry_mixes_auditd_and_dateless_syslog() {
+        let tmp = fresh_tmp("regressiondata-check-correlation-linux");
+        let sigma_root = tmp.join("sigma");
+        let rules_dir = sigma_root.join("rules");
+        let info_dir = sigma_root.join("regression_data/rules/test/linux");
+        fs::create_dir_all(&rules_dir).unwrap();
+        fs::create_dir_all(&info_dir).unwrap();
+        write_file(
+            &rules_dir.join("exec.yml"),
+            "title: Passwd Exec\nid: 11111111-1111-1111-1111-111111111111\nstatus: stable\n\
+             level: low\nlogsource:\n  product: linux\n  service: auditd\ndetection:\n  \
+             selection:\n    type: EXECVE\n    a0: passwd\n  condition: selection\n",
+        );
+        write_file(
+            &rules_dir.join("ssh.yml"),
+            "title: SSH Failure\nid: 22222222-2222-2222-2222-222222222222\nstatus: stable\n\
+             level: low\nlogsource:\n  product: linux\n  service: sshd\ndetection:\n  \
+             keywords:\n    - 'Failed password'\n  condition: keywords\n",
+        );
+        write_file(
+            &rules_dir.join("corr.yml"),
+            "title: Passwd then SSH failure\nid: 77777777-7777-4777-8777-777777777777\n\
+             status: experimental\ncorrelation:\n  type: temporal_ordered\n  rules:\n    - \
+             11111111-1111-1111-1111-111111111111\n    - 22222222-2222-2222-2222-222222222222\n  \
+             timespan: 5m\n  condition:\n    gte: 2\n",
+        );
+        write_file(
+            &info_dir.join("info.yml"),
+            "id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\ndescription: test\ndate: 2026-01-01\n\
+             author: test\nrules:\n    - id: 77777777-7777-4777-8777-777777777777\n\
+             test_cases:\n    - name: test\n      type: log\n      provider: auditd\n      \
+             match_count: 1\n      path:\n          - regression_data/rules/test/linux/sshd.log\n\
+             \x20         - regression_data/rules/test/linux/audit.log\n",
+        );
+        // 2026-01-01T00:00:00Z, then the SSH failure 30 s later (UTC).
+        write_file(
+            &info_dir.join("audit.log"),
+            "type=EXECVE msg=audit(1767225600.000:1): argc=1 a0=\"passwd\"\n",
+        );
+        write_file(
+            &info_dir.join("sshd.log"),
+            "Jan  1 00:00:30 host sshd[1]: Failed password for root from 1.2.3.4\n",
+        );
+        let rules = SigmahqRules::new_from_path_with_correlations(
+            &sigma_root,
+            sigmacatch_core::rule::CorrelationLoadConfig {
+                enabled: true,
+                max_timespan_secs: u64::MAX,
+                event_count_max: usize::MAX,
+            },
+        )
+        .unwrap();
+        let regression =
+            SigmahqRegression::new_from_path(&sigma_root.join("regression_data")).unwrap();
         let r = check_correlation_entry(&rules, &regression);
         assert_eq!((r.total, r.passed), (1, 1), "failed: {:?}", r.failed);
         fs::remove_dir_all(&tmp).unwrap();
