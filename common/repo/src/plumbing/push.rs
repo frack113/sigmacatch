@@ -6,7 +6,6 @@
 use super::deadline::{DeadlineGuard, map_grit_deadline};
 use super::refs::map_grit;
 use crate::plumbing::refs::read_loose_or_packed_ref;
-use crate::transport::SshMode;
 use crate::{RepoError, Result};
 use grit_lib::objects::ObjectId;
 use grit_lib::prelude::RepositoryOptions;
@@ -56,7 +55,6 @@ pub fn push_branch(
     git_dir: &Path,
     remote_url: &str,
     branch_name: &str,
-    _ssh_mode: &SshMode,
     timeout: Duration,
 ) -> Result<()> {
     let ref_name = format!("refs/heads/{}", branch_name);
@@ -175,12 +173,10 @@ mod tests {
     fn push_branch_missing_local_branch_is_state_error() {
         let tmp = tempfile::tempdir().unwrap();
         let git_dir = setup_repo(tmp.path(), "main");
-        let mode = SshMode::Program(vec![std::ffi::OsString::from("/nonexistent/ssh")]);
         let err = push_branch(
             &git_dir,
             "git@github.com:u/r.git",
             "feature",
-            &mode,
             Duration::from_secs(300),
         )
         .unwrap_err()
@@ -192,12 +188,11 @@ mod tests {
     fn push_branch_valid_branch_fails_at_connect() {
         let tmp = tempfile::tempdir().unwrap();
         let git_dir = setup_repo(tmp.path(), "main");
-        let mode = SshMode::Program(vec![std::ffi::OsString::from("/nonexistent/ssh")]);
+        // `.invalid` never resolves: the push fails at connect, offline.
         let err = push_branch(
             &git_dir,
-            "git@github.com:u/r.git",
+            "git@example.invalid:u/r.git",
             "main",
-            &mode,
             Duration::from_secs(300),
         )
         .unwrap_err()

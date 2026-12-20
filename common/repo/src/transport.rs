@@ -7,7 +7,7 @@
 //! through the system `ssh` binary (SSH agent, or `git.ssh_key_path` wired via
 //! `~/.ssh/config`), so there is no token to configure, store or leak.
 
-use tracing::{debug, info};
+use tracing::{info, warn};
 
 /// Hide credentials embedded in a URL before logging it.
 pub(crate) fn sanitize_url(url: &str) -> String {
@@ -52,34 +52,18 @@ pub fn https_to_ssh_url(url: &str) -> Option<String> {
     Some(format!("git@github.com:{}.git", repo))
 }
 
-/// How the caller should construct the SSH transport.
-/// Direct exec only — no shell dependency. Host-key verification is disabled
-/// via `~/.ssh/config` written by `ensure_ssh_host_config`.
-#[derive(Clone, Debug)]
-pub(crate) enum SshMode {
-    /// Direct `ssh` binary execution.
-    Program(#[allow(dead_code)] Vec<std::ffi::OsString>),
-}
+/// Git environment variables that choose the ssh program, which sigmacatch
+/// does not honour: the transport always runs the `ssh` binary from `PATH`
+/// (OpenSSH on Linux/macOS, the Windows OpenSSH client or Git for Windows),
+/// with the key wired through `~/.ssh/config`.
+const IGNORED_SSH_OVERRIDES: [&str; 2] = ["GIT_SSH", "GIT_SSH_COMMAND"];
 
-/// Build the SSH transport mode from environment and optional SSH key path.
-/// Direct exec (`Program`) everywhere — the key is wired via `~/.ssh/config`
-/// (`ensure_ssh_host_config`). `GIT_SSH_COMMAND` is unsupported (required `sh -c`).
-pub(crate) fn build_ssh_shell_command(_ssh_key_path: Option<&str>) -> SshMode {
-    if let Ok(cmd) = std::env::var("GIT_SSH")
-        && !cmd.is_empty()
-    {
-        debug!("Using GIT_SSH from environment");
-        return SshMode::Program(vec![cmd.into()]);
-    }
-    if let Ok(cmd) = std::env::var("GIT_SSH_COMMAND")
-        && !cmd.is_empty()
-    {
-        debug!("Ignoring GIT_SSH_COMMAND (shell command lines not supported)");
-    }
-    // Direct binary execution — no OS-resolving dependency. The `ssh` binary is
-    // provided by the runtime environment: OpenSSH on Linux/macOS, the Windows
-    // OpenSSH client (shipped since Windows 10) or Git for Windows on Windows.
-    SshMode::Program(vec![std::ffi::OsString::from("ssh")])
+/// The [`IGNORED_SSH_OVERRIDES`] that `var` reports as set and non-empty.
+fn ignored_ssh_overrides(var: impl Fn(&str) -> Option<String>) -> Vec<&'static str> {
+    IGNORED_SSH_OVERRIDES
+        .into_iter()
+        .filter(|name| var(name).is_some_and(|value| !value.is_empty()))
+        .collect()
 }
 
 /// Ensure `~/.ssh/config` disables host-key verification and points to the
@@ -97,6 +81,12 @@ pub(crate) fn build_ssh_shell_command(_ssh_key_path: Option<&str>) -> SshMode {
 /// The function is idempotent: if the config already contains the required
 /// directives it returns `Ok(())` immediately.
 pub fn ensure_ssh_host_config(ssh_key_path: Option<&str>) -> crate::Result<()> {
+    for name in ignored_ssh_overrides(|name| std::env::var(name).ok()) {
+        warn!(
+            "{name} is set but ignored: sigmacatch always runs the `ssh` binary; \
+             set git.ssh_key_path or use ~/.ssh/config instead"
+        );
+    }
     let home = std::env::var("USERPROFILE")
         .or_else(|_| std::env::var("HOME"))
         .unwrap_or_default();
@@ -236,42 +226,25 @@ mod tests {
         }
     }
 
-    // Shared with the porcelain tests: Rust test threads share one environment,
-    // so every test that mutates `GIT_SSH`/`HOME` takes this lock.
+    // Rust test threads share one environment, so every test that mutates
+    // `HOME` takes this lock.
     use crate::tests::ENV_LOCK;
 
     #[test]
-    fn test_build_ssh_shell_command_unix_is_program() {
-        let _guard = ENV_LOCK.lock().unwrap();
-        // SAFETY: the ENV_LOCK guard serializes every environment access in
-        // this test binary.
-        unsafe {
-            std::env::remove_var("GIT_SSH");
-            std::env::remove_var("GIT_SSH_COMMAND");
-        }
-        let mode = build_ssh_shell_command(None);
-        assert!(
-            matches!(mode, SshMode::Program(_)),
-            "Unix must use direct Program, not sh -c: {mode:?}"
-        );
-    }
-
-    #[test]
-    fn test_build_ssh_shell_command_git_ssh_override() {
-        let _guard = ENV_LOCK.lock().unwrap();
-        // SAFETY: the ENV_LOCK guard serializes every environment access in
-        // this test binary.
-        unsafe {
-            std::env::set_var("GIT_SSH", "/usr/bin/fake-ssh");
-        }
-        let mode = build_ssh_shell_command(Some("/some/key"));
-        match &mode {
-            SshMode::Program(args) => {
-                assert_eq!(args, &vec![std::ffi::OsString::from("/usr/bin/fake-ssh")]);
+    fn ignored_ssh_overrides_lists_the_set_variables() {
+        let env = |set: &'static [(&'static str, &'static str)]| {
+            move |name: &str| {
+                set.iter()
+                    .find(|(k, _)| *k == name)
+                    .map(|(_, v)| v.to_string())
             }
-        }
-        // SAFETY: same ENV_LOCK-guarded test thread, before releasing the guard.
-        unsafe { std::env::remove_var("GIT_SSH") };
+        };
+        assert!(ignored_ssh_overrides(env(&[])).is_empty());
+        assert!(ignored_ssh_overrides(env(&[("GIT_SSH", "")])).is_empty());
+        assert_eq!(
+            ignored_ssh_overrides(env(&[("GIT_SSH_COMMAND", "ssh -v"), ("GIT_SSH", "plink")])),
+            ["GIT_SSH", "GIT_SSH_COMMAND"]
+        );
     }
 
     #[test]

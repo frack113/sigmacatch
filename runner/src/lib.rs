@@ -152,7 +152,6 @@ pub async fn bootstrap_repo_regression(
     let mut sigma_repo = SigmaRepo::new();
     sigma_repo.set_repo_path(sigma_repo_path.to_path_buf());
     sigma_repo.set_info_user(&config.git.author, &config.git.email);
-    sigma_repo.set_info_ssh(config.git.ssh_key_path.as_deref());
     sigma_repo.set_fork_url(fork_url.clone());
 
     if config.git.needs_network()

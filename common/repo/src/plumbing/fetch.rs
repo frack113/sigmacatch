@@ -113,7 +113,6 @@ pub fn discover_default_branch(repo_url: &str) -> Result<String> {
 pub fn fetch_remote(
     git_dir: &Path,
     repo_url: &str,
-    _ssh_mode: &crate::transport::SshMode,
     opts: &FetchOptions,
     timeout: Duration,
 ) -> Result<(usize, Option<String>)> {
@@ -150,13 +149,12 @@ pub fn fetch_remote(
 pub fn discover_and_fetch(
     git_dir: &Path,
     repo_url: &str,
-    ssh_mode: &crate::transport::SshMode,
     opts_for_branch: impl FnOnce(&str) -> FetchOptions,
     timeout: Duration,
 ) -> Result<(usize, String)> {
     let default_branch = discover_default_branch(repo_url)?;
     let opts = opts_for_branch(&default_branch);
-    let (count, outcome_branch) = fetch_remote(git_dir, repo_url, ssh_mode, &opts, timeout)?;
+    let (count, outcome_branch) = fetch_remote(git_dir, repo_url, &opts, timeout)?;
     Ok((count, outcome_branch.unwrap_or(default_branch)))
 }
 

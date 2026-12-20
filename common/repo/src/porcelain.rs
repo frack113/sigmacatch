@@ -15,7 +15,7 @@ use crate::plumbing::{
     fetch_remote, init_repo, open_odb, patch_tree, read_remote_url_from_config, resolve_head,
     set_head_after_fetch, setup_sparse_checkout, symbolic_ref_target, write_index,
 };
-use crate::transport::{build_ssh_shell_command, https_to_ssh_url};
+use crate::transport::https_to_ssh_url;
 
 /// Format a `Duration` for log lines: `512 ms` under a second, `1.23 s` above.
 fn fmt_dur(d: std::time::Duration) -> String {
@@ -37,12 +37,7 @@ fn current_branch_name(git_dir: &Path) -> Result<Option<String>> {
 ///
 /// `timeout` bounds the fetch phase (`git.clone_timeout_secs`); ref discovery
 /// has no deadline (grit-lib 0.5.x `list_refs` takes no cancel token).
-pub(crate) fn git_clone(
-    url: &str,
-    dest: &Path,
-    ssh_key_path: Option<&str>,
-    timeout: Duration,
-) -> Result<()> {
+pub(crate) fn git_clone(url: &str, dest: &Path, timeout: Duration) -> Result<()> {
     let git_dir = dest.join(".git");
     if git_dir.exists() {
         info!("Repository already exists at {:?}, skipping clone", dest);
@@ -52,11 +47,9 @@ pub(crate) fn git_clone(
     info!("Cloning via SSH into {:?}", dest);
     let started = Instant::now();
     init_repo(&git_dir, dest, url)?;
-    let ssh_mode = build_ssh_shell_command(ssh_key_path);
     let (count, default_branch) = match discover_and_fetch(
         &git_dir,
         url,
-        &ssh_mode,
         |branch| {
             info!("Remote default branch: {branch}");
             fetch_options_for_branches(&[branch])
@@ -95,7 +88,6 @@ pub(crate) fn git_clone(
 pub(crate) fn git_clone_shallow(
     url: &str,
     dest: &Path,
-    ssh_key_path: Option<&str>,
     sparse_checkout: bool,
     timeout: Duration,
 ) -> Result<()> {
@@ -117,11 +109,9 @@ pub(crate) fn git_clone_shallow(
         setup_sparse_checkout(&git_dir)?;
     }
 
-    let ssh_mode = build_ssh_shell_command(ssh_key_path);
     let (count, default_branch) = match discover_and_fetch(
         &git_dir,
         url,
-        &ssh_mode,
         |branch| {
             info!("Remote default branch: {branch}");
             fetch_options_for_shallow_clone(&[branch])
@@ -157,19 +147,14 @@ pub(crate) fn git_clone_shallow(
 /// Used before push when repo was cloned with shallow_clone=true.
 ///
 /// `timeout` bounds the fetch phase (`git.fetch_timeout_secs`).
-pub(crate) fn git_unshallow(
-    git_dir: &Path,
-    ssh_key_path: Option<&str>,
-    timeout: Duration,
-) -> Result<()> {
+pub(crate) fn git_unshallow(git_dir: &Path, timeout: Duration) -> Result<()> {
     let remote_url = read_remote_url_from_config(git_dir, "origin")?;
     let ssh_url = https_to_ssh_url(&remote_url).unwrap_or(remote_url);
-    let ssh_mode = build_ssh_shell_command(ssh_key_path);
     let branch = current_branch_name(git_dir)?
         .ok_or_else(|| RepoError::State("Cannot unshallow — HEAD is detached".to_string()))?;
     let opts = fetch_options_for_unshallow(&[branch.as_str()]);
 
-    fetch_remote(git_dir, &ssh_url, &ssh_mode, &opts, timeout)?;
+    fetch_remote(git_dir, &ssh_url, &opts, timeout)?;
     crate::plumbing::pack_loose_objects(git_dir)?;
 
     let work_tree = git_dir
@@ -186,19 +171,14 @@ pub(crate) fn git_unshallow(
 /// after `switch_to_tracking_branch`, never the wildcard `+refs/heads/*`.
 ///
 /// `timeout` bounds the fetch phase (`git.fetch_timeout_secs`).
-pub(crate) fn git_pull(
-    git_dir: &Path,
-    ssh_key_path: Option<&str>,
-    timeout: Duration,
-) -> Result<()> {
+pub(crate) fn git_pull(git_dir: &Path, timeout: Duration) -> Result<()> {
     let remote_url = read_remote_url_from_config(git_dir, "origin")?;
     let ssh_url = https_to_ssh_url(&remote_url).unwrap_or(remote_url);
-    let ssh_mode = build_ssh_shell_command(ssh_key_path);
     let branch = current_branch_name(git_dir)?
         .ok_or_else(|| RepoError::State("Cannot pull — HEAD is detached".to_string()))?;
     let opts = fetch_options_for_branches(&[branch.as_str()]);
 
-    fetch_remote(git_dir, &ssh_url, &ssh_mode, &opts, timeout)?;
+    fetch_remote(git_dir, &ssh_url, &opts, timeout)?;
     fast_forward_branch(git_dir)?;
 
     crate::plumbing::pack_loose_objects(git_dir)?;
@@ -352,7 +332,7 @@ mod tests {
         std::fs::create_dir_all(&git_dir).unwrap();
         std::fs::write(git_dir.join("HEAD"), b"ref: refs/heads/main\n").unwrap();
 
-        let err = git_pull(&git_dir, None, Duration::from_secs(300))
+        let err = git_pull(&git_dir, Duration::from_secs(300))
             .unwrap_err()
             .to_string();
         assert!(err.contains("origin"), "unexpected error: {err}");
@@ -364,7 +344,7 @@ mod tests {
         let (git_dir, _, oid) = setup_repo(tmp.path());
         std::fs::write(git_dir.join("HEAD"), format!("{oid}\n")).unwrap();
 
-        let err = git_pull(&git_dir, None, Duration::from_secs(300))
+        let err = git_pull(&git_dir, Duration::from_secs(300))
             .unwrap_err()
             .to_string();
         assert!(err.contains("detached"), "unexpected error: {err}");
@@ -379,7 +359,6 @@ mod tests {
         git_clone(
             "git@github.com:u/r.git",
             tmp.path(),
-            None,
             Duration::from_secs(600),
         )
         .unwrap();
@@ -390,23 +369,16 @@ mod tests {
     /// repository with no refs. Shallow is the default path, so pin it there.
     #[test]
     fn git_clone_shallow_removes_git_dir_when_fetch_fails() {
-        let _guard = crate::tests::ENV_LOCK.lock().unwrap();
         let tmp = tempfile::tempdir().unwrap();
         let dest = tmp.path().join("sigma");
 
-        // A nonexistent ssh binary fails immediately — no real process, no network.
-        // SAFETY: the ENV_LOCK guard above serializes every environment access
-        // in this test binary.
-        unsafe { std::env::set_var("GIT_SSH", "/nonexistent/ssh") };
+        // `.invalid` never resolves: ssh fails at once, with no network.
         let result = git_clone_shallow(
-            "git@github.com:u/r.git",
+            "git@example.invalid:u/r.git",
             &dest,
-            None,
             true,
             Duration::from_secs(600),
         );
-        // SAFETY: same ENV_LOCK-guarded test thread, before releasing the guard.
-        unsafe { std::env::remove_var("GIT_SSH") };
 
         let err = result.unwrap_err().to_string();
         assert!(!err.is_empty(), "a failed fetch must surface an error");

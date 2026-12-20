@@ -20,7 +20,6 @@
 //! let mut repo = SigmaRepo::new();
 //! repo.set_repo_path(Path::new("sigma").into());
 //! repo.set_info_user("myuser", "me@example.com");
-//! repo.set_info_ssh(None);
 //! repo.init().await?;
 //! # Ok(())
 //! # }
@@ -48,7 +47,6 @@ use crate::porcelain::{
     git_add, git_clone, git_clone_shallow, git_commit, git_pull, git_unshallow,
 };
 use crate::transport::{https_to_ssh_url, sanitize_url};
-use std::sync::Mutex;
 use std::time::Duration;
 
 /// Default SigmaHQ repository URL (SSH only).
@@ -121,7 +119,6 @@ pub struct SigmaRepo {
     // User info for git commits (defaults from Config)
     author: String,
     email: String,
-    ssh_key_path: Option<String>,
     /// SSH URL of the fork: push target and source of `sigmacatch/*` branches.
     /// `None` falls back to the `origin` remote (repos cloned before this key
     /// existed).
@@ -137,8 +134,6 @@ pub struct SigmaRepo {
     clone_timeout_secs: u64,
     fetch_timeout_secs: u64,
     max_retries: u32,
-    // Background unshallow task handle (Mutex for interior mutability)
-    unshallow_handle: Mutex<Option<tokio::task::JoinHandle<Result<()>>>>,
 }
 
 impl SigmaRepo {
@@ -150,7 +145,6 @@ impl SigmaRepo {
             working_branch: None,
             author: String::new(),
             email: String::new(),
-            ssh_key_path: None,
             fork_url: None,
             signing_key: None,
             offline: false,
@@ -160,7 +154,6 @@ impl SigmaRepo {
             clone_timeout_secs: 600,
             fetch_timeout_secs: 300,
             max_retries: 3,
-            unshallow_handle: Mutex::new(None),
         }
     }
 
@@ -173,11 +166,6 @@ impl SigmaRepo {
     /// Override the local sigma repository path (default: `./sigma`).
     pub fn set_repo_path(&mut self, path: PathBuf) {
         self.repo_path = path;
-    }
-
-    /// Configure the SSH key used by clone/fetch/push (agent when `None`).
-    pub fn set_info_ssh(&mut self, ssh_key_path: Option<&str>) {
-        self.ssh_key_path = ssh_key_path.map(String::from);
     }
 
     /// Set the SSH URL of the fork: push target and source of `sigmacatch/*`
@@ -225,50 +213,6 @@ impl SigmaRepo {
         self.clone_timeout_secs = clone_timeout_secs;
         self.fetch_timeout_secs = fetch_timeout_secs;
         self.max_retries = max_retries;
-    }
-
-    /// Start background unshallow task if shallow clone was used.
-    /// Returns immediately; the unshallow runs in the background.
-    pub fn start_unshallow_background(&self) {
-        if !self.shallow_clone {
-            return;
-        }
-        let git_dir = self.repo_path.join(".git");
-        if !git_dir.exists() {
-            return;
-        }
-        // Check if already unshallowed (no .git/shallow file)
-        if !git_dir.join("shallow").exists() {
-            return;
-        }
-
-        let ssh_key_path = self.ssh_key_path.clone();
-        let git_dir = self.repo_path.join(".git");
-        let fetch_timeout = Duration::from_secs(self.fetch_timeout_secs);
-
-        let handle = tokio::spawn(async move {
-            let _ = git_unshallow(&git_dir, ssh_key_path.as_deref(), fetch_timeout);
-            Ok(())
-        });
-
-        if let Ok(mut guard) = self.unshallow_handle.lock() {
-            *guard = Some(handle);
-        }
-    }
-
-    /// Wait for background unshallow to complete (if running).
-    /// Call before push to ensure full history is available.
-    pub async fn wait_for_unshallow(&self) {
-        let handle = if let Ok(mut guard) = self.unshallow_handle.lock() {
-            guard.take()
-        } else {
-            None
-        };
-        if let Some(handle) = handle {
-            info!("Waiting for background unshallow to complete...");
-            let _ = handle.await;
-            info!("Background unshallow completed");
-        }
     }
 
     /// Returns whether contrib (push to remote) is enabled.
@@ -329,13 +273,11 @@ impl SigmaRepo {
             let mut delay = Duration::from_secs(5);
             for attempt in 0..=max_retries {
                 let git_dir_clone = git_dir.clone();
-                let ssh_key_path = self.ssh_key_path.clone();
                 let fetch_timeout = Duration::from_secs(self.fetch_timeout_secs);
-                let outcome = tokio::task::spawn_blocking(move || {
-                    git_pull(&git_dir_clone, ssh_key_path.as_deref(), fetch_timeout)
-                })
-                .await
-                .map_err(|e| RepoError::State(format!("Pull task panicked: {}", e)))?;
+                let outcome =
+                    tokio::task::spawn_blocking(move || git_pull(&git_dir_clone, fetch_timeout))
+                        .await
+                        .map_err(|e| RepoError::State(format!("Pull task panicked: {}", e)))?;
                 if let Err(ref e) = outcome {
                     warn!(
                         "SSH pull failed ({e}) — run will abort. Check that the `ssh` \
@@ -367,8 +309,6 @@ impl SigmaRepo {
             let clone_start = std::time::Instant::now();
             self.clone_repo().await?;
             info!("Clone completed in {:.2?}", clone_start.elapsed());
-            // Start background unshallow if shallow clone was used
-            self.start_unshallow_background();
         }
 
         Ok(())
@@ -443,17 +383,14 @@ impl SigmaRepo {
         let remote_url = self.fork_remote_url(git_dir)?;
         let ssh_url = https_to_ssh_url(&remote_url).unwrap_or_else(|| remote_url.clone());
         let opts = crate::plumbing::fetch::fetch_options_for_branches(&[branch_name]);
-        let ssh_key_path = self.ssh_key_path.clone();
         let max_retries = self.max_retries;
 
         // Synchronous retry with exponential backoff
         let mut delay = Duration::from_secs(5);
         for attempt in 0..=max_retries {
-            let ssh_mode = crate::transport::build_ssh_shell_command(ssh_key_path.as_deref());
             let outcome = crate::plumbing::fetch_remote(
                 git_dir,
                 &ssh_url,
-                &ssh_mode,
                 &opts,
                 Duration::from_secs(self.fetch_timeout_secs),
             );
@@ -504,17 +441,14 @@ impl SigmaRepo {
         let remote_url = self.fork_remote_url(git_dir)?;
         let ssh_url = https_to_ssh_url(&remote_url).unwrap_or_else(|| remote_url.clone());
         let opts = crate::plumbing::fetch_options_for_sigmacatch_namespace();
-        let ssh_key_path = self.ssh_key_path.clone();
         let max_retries = self.max_retries;
 
         // Synchronous retry with exponential backoff
         let mut delay = Duration::from_secs(5);
         for attempt in 0..=max_retries {
-            let ssh_mode = crate::transport::build_ssh_shell_command(ssh_key_path.as_deref());
             let outcome = crate::plumbing::fetch_remote(
                 git_dir,
                 &ssh_url,
-                &ssh_mode,
                 &opts,
                 Duration::from_secs(self.fetch_timeout_secs),
             );
@@ -794,7 +728,6 @@ impl SigmaRepo {
                 .unwrap_or_else(|| DEFAULT_SIGMA_REPO_URL.to_string());
             let ssh_url = https_to_ssh_url(&url).unwrap_or(url);
             let path = self.repo_path.clone();
-            let ssh_key_path = self.ssh_key_path.clone();
             let shallow = self.shallow_clone;
             let sparse = self.sparse_checkout;
             let clone_timeout = Duration::from_secs(self.clone_timeout_secs);
@@ -809,15 +742,9 @@ impl SigmaRepo {
 
             let outcome = tokio::task::spawn_blocking(move || {
                 if shallow {
-                    git_clone_shallow(
-                        &ssh_url,
-                        &path,
-                        ssh_key_path.as_deref(),
-                        sparse,
-                        clone_timeout,
-                    )
+                    git_clone_shallow(&ssh_url, &path, sparse, clone_timeout)
                 } else {
-                    git_clone(&ssh_url, &path, ssh_key_path.as_deref(), clone_timeout)
+                    git_clone(&ssh_url, &path, clone_timeout)
                 }
             })
             .await
@@ -1035,12 +962,10 @@ impl SigmaRepo {
         let max_retries = self.max_retries;
         let mut delay = Duration::from_secs(5);
         for attempt in 0..=max_retries {
-            let ssh_mode = crate::transport::build_ssh_shell_command(self.ssh_key_path.as_deref());
             match crate::plumbing::push_branch(
                 &git_dir,
                 &ssh_url,
                 branch,
-                &ssh_mode,
                 Duration::from_secs(self.fetch_timeout_secs),
             ) {
                 Ok(()) => return Ok(()),
@@ -1072,15 +997,10 @@ impl SigmaRepo {
         }
 
         info!("Repository was cloned shallow — fetching full history before push...");
-        let ssh_key_path = self.ssh_key_path.clone();
         let max_retries = self.max_retries;
         let mut delay = Duration::from_secs(5);
         for attempt in 0..=max_retries {
-            match git_unshallow(
-                &git_dir,
-                ssh_key_path.as_deref(),
-                Duration::from_secs(self.fetch_timeout_secs),
-            ) {
+            match git_unshallow(&git_dir, Duration::from_secs(self.fetch_timeout_secs)) {
                 Ok(()) => return Ok(()),
                 Err(e) if attempt < max_retries && is_transient_error(&e) => {
                     warn!(
@@ -1107,7 +1027,6 @@ impl Default for SigmaRepo {
             working_branch: None,
             author: String::new(),
             email: String::new(),
-            ssh_key_path: None,
             fork_url: None,
             signing_key: None,
             offline: false,
@@ -1117,7 +1036,6 @@ impl Default for SigmaRepo {
             clone_timeout_secs: 600,
             fetch_timeout_secs: 300,
             max_retries: 3,
-            unshallow_handle: Mutex::new(None),
         }
     }
 }
@@ -1227,7 +1145,7 @@ mod tests {
     }
 
     /// Serializes every test that mutates process-wide environment variables
-    /// (`GIT_SSH`, `HOME`, `USERPROFILE`, …): Rust test threads share one
+    /// (`HOME`, `USERPROFILE`, …): Rust test threads share one
     /// environment, and the transport reads it while other tests run.
     pub(crate) static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -1670,20 +1588,6 @@ mod tests {
         repo.set_info_user("", "");
         assert_eq!(repo.author, "");
         assert_eq!(repo.email, "");
-    }
-
-    #[test]
-    fn test_set_info_ssh() {
-        let mut repo = SigmaRepo::new();
-        repo.set_info_ssh(Some("/home/user/.ssh/id"));
-        assert_eq!(repo.ssh_key_path, Some("/home/user/.ssh/id".to_string()));
-    }
-
-    #[test]
-    fn test_set_info_ssh_none() {
-        let mut repo = SigmaRepo::new();
-        repo.set_info_ssh(None);
-        assert_eq!(repo.ssh_key_path, None);
     }
 
     #[test]
