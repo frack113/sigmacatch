@@ -78,7 +78,11 @@ be spec-complete.
   upstream v2.2.0 correlation changes land
   ([#196](https://github.com/SigmaHQ/sigma-specification/pull/196),
   [#205](https://github.com/SigmaHQ/sigma-specification/pull/205)).
-  `detection.timeframe` (v1.x aggregation) stays ignored.
+  `detection.timeframe` (v1.x aggregation) stays ignored. `regressiondata-check`
+  reads every `.log` sample with the auditd parser, so syslog lines (single
+  rule or correlation) are not replayed yet; when they are, a dateless RFC3164
+  line is anchored on the replaying host's UTC offset, which only matters if a
+  sample mixes such lines with timed events.
 - Apply global filter rules. `filter:` documents are dropped, counted and
   warned about (zero in the corpus today), but not applied: the rules they
   target evaluate without their filter conditions. The regression-data side is

@@ -27,8 +27,10 @@ A set is **complete** if:
 
 For a correlation entry (`path` is a list, or `rules` names a correlation
 rule), `regressiondata-check` loads every listed file, merges their events by
-event time, replays detection plus correlation with the event-time clock, and
-advances the clock past pending absence deadlines at the end. `match_count`
+event time, replays detection plus the correlations named in `rules` with the
+event-time clock, and advances the clock past pending absence deadlines
+(timespan plus `rsigma.absence_grace` and `rsigma.absence_max_lag`) at the end.
+`date` must be `YYYY-MM-DD`: it anchors events without their own time. `match_count`
 counts correlation firings (always 1 in a captured sample), not base events.
 
 The file name itself is arbitrary: only `path` matters. A JSON sample — the data file itself, or
