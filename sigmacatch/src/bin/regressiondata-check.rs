@@ -25,6 +25,9 @@
 //!
 //! # Skip invalid entries (e.g., experimental rules with no test data)
 //! regressiondata-check --path ./sigma --ignore
+//!
+//! # In a GitHub Actions step: annotations plus a step summary
+//! regressiondata-check --path . --github
 //! ```
 
 use std::collections::{BTreeMap, HashSet};
@@ -44,6 +47,9 @@ use sigmacatch::types::{Alert, Event};
 use sigmacatch_detection::DetectionEngine;
 use uuid::Uuid;
 
+/// The version a run reports, so a remote CI log names the checker it ran.
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 #[derive(Debug, Clone, Serialize)]
 struct CheckFail {
     rule_name: String,
@@ -56,8 +62,11 @@ const HELP: &str = "regressiondata-check — validate regression data against lo
     \n\
     Options:\n\
       --json               Output one JSON payload instead of the [i/n] console stream\n\
+      --github             Also emit GitHub Actions error annotations and append a\n\
+                           summary to $GITHUB_STEP_SUMMARY (exclusive with --json)\n\
       --ignore             Skip invalid entries without counting them\n\
       --path <DIR>         Root of the sigma repository (default: ./sigma)\n\
+      --version, -V        Print the version and exit\n\
       --help, -h           Print this help and exit\n\
     \n\
     Notes:\n\
@@ -486,12 +495,14 @@ fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().collect();
 
     let mut json_output = false;
+    let mut github_output = false;
     let mut ignore_invalid = false;
     let mut sigma_path = PathBuf::from("./sigma");
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
             "--json" => json_output = true,
+            "--github" => github_output = true,
             "--ignore" => ignore_invalid = true,
             "--path" => {
                 if i + 1 >= args.len() {
@@ -510,12 +521,22 @@ fn main() -> anyhow::Result<()> {
                 println!("{HELP}");
                 return Ok(());
             }
+            "--version" | "-V" => {
+                println!("regressiondata-check {VERSION}");
+                return Ok(());
+            }
             other => {
                 eprintln!("Unknown argument: {other}\n\n{HELP}");
                 std::process::exit(2);
             }
         }
         i += 1;
+    }
+    // Annotations are workflow commands on stdout, which `--json` reserves
+    // for the payload alone.
+    if json_output && github_output {
+        eprintln!("--json and --github cannot be combined\n\n{HELP}");
+        std::process::exit(2);
     }
 
     // Correlations are loaded for replay; the checker has no capture limits
@@ -542,7 +563,33 @@ fn main() -> anyhow::Result<()> {
 
     let regression = SigmahqRegression::new_from_path(&sigma_path.join("regression_data"))?;
     if regression.is_empty() {
-        eprintln!("No regression entries found — nothing to validate");
+        let msg = "No regression entries found — nothing to validate";
+        eprintln!("{msg}");
+        // An empty corpus is a failure in every mode: a CI pointed at the
+        // wrong directory must never pass.
+        if json_output {
+            let output = serde_json::json!({
+                "version": VERSION,
+                "error": msg,
+                "total": 0,
+                "passed": 0,
+                "failed_count": 0,
+            });
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&output)
+                    .expect("serde_json Value serialization is infallible")
+            );
+        }
+        if github_output {
+            println!(
+                "::error title=regressiondata-check::{}",
+                escape_data(&format!(
+                    "{msg} in {}",
+                    display_path(&sigma_path.join("regression_data"))
+                ))
+            );
+        }
         std::process::exit(1);
     }
 
@@ -600,8 +647,16 @@ fn main() -> anyhow::Result<()> {
     // A dangling reference counts as a failure: an entry naming no loaded rule
     // can never be attributed, which is exactly what upstream CI rejects.
     let mut failed: Vec<CheckFail> = Vec::new();
+    // The `info.yml` behind each entry of `failed`, index for index.
+    let mut failed_files: Vec<Option<String>> = Vec::new();
     let reference_failures = references.missing_rule.len();
     failed.extend(references.missing_rule);
+    failed_files.extend(
+        references
+            .missing_rule_files
+            .iter()
+            .map(|p| Some(display_path(p))),
+    );
     let mut ignored = 0usize;
 
     // Ids the replay can attribute a hit to. A rule named by an entry but
@@ -653,11 +708,13 @@ fn main() -> anyhow::Result<()> {
         })
         .collect();
 
-    for (_, r) in results {
+    for (idx, r) in results {
         total += r.total;
         passed += r.passed;
         skipped += r.skipped;
         ignored += r.ignored;
+        let file = regression.get_info_path(idx).map(display_path);
+        failed_files.extend(std::iter::repeat_n(file, r.failed.len()));
         failed.extend(r.failed);
     }
 
@@ -676,7 +733,19 @@ fn main() -> anyhow::Result<()> {
     };
 
     if json_output {
+        let failed_json: Vec<JsonValue> = failed
+            .iter()
+            .zip(&failed_files)
+            .map(|(f, file)| {
+                serde_json::json!({
+                    "rule_name": f.rule_name,
+                    "error": f.error,
+                    "file": file,
+                })
+            })
+            .collect();
         let output = serde_json::json!({
+            "version": VERSION,
             "total": total,
             "passed": passed,
             "skipped": skipped,
@@ -684,7 +753,7 @@ fn main() -> anyhow::Result<()> {
             "missing_rule": missing_rule,
             "failed_count": failed.len(),
             "pass_rate": pass_rate,
-            "failed": failed,
+            "failed": failed_json,
             "warning_count": warnings.len(),
             "warnings": warnings,
         });
@@ -715,6 +784,32 @@ fn main() -> anyhow::Result<()> {
         }
     }
 
+    if github_output {
+        for (f, file) in failed.iter().zip(&failed_files) {
+            println!("{}", github_annotation(f, file.as_deref()));
+        }
+        let summary = RunSummary {
+            passed,
+            failed: &failed,
+            failed_files: &failed_files,
+            ignored,
+            skipped,
+            warnings: warnings.len(),
+            pass_rate,
+        };
+        if let Some(target) = std::env::var_os("GITHUB_STEP_SUMMARY").filter(|v| !v.is_empty()) {
+            use std::io::Write;
+            let written = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&target)
+                .and_then(|mut f| f.write_all(step_summary(&summary).as_bytes()));
+            if let Err(e) = written {
+                eprintln!("[WARN] cannot write the step summary: {e}");
+            }
+        }
+    }
+
     if !failed.is_empty() {
         std::process::exit(1);
     }
@@ -726,6 +821,8 @@ fn main() -> anyhow::Result<()> {
 struct ReferenceValidation {
     /// `rules[].id` values no loaded rule answers to.
     missing_rule: Vec<CheckFail>,
+    /// The `info.yml` naming each entry of `missing_rule`, index for index.
+    missing_rule_files: Vec<PathBuf>,
 }
 
 /// Validate the id references that replaced the rule-side
@@ -741,6 +838,7 @@ fn validate_references(
     regression: &SigmahqRegression,
 ) -> ReferenceValidation {
     let mut missing_rule = Vec::new();
+    let mut missing_rule_files = Vec::new();
 
     for (info_path, info, _entry) in regression.iter_entries() {
         for rule_ref in &info.rules {
@@ -760,10 +858,102 @@ fn validate_references(
                 rule_name: rule_ref.id.to_string(),
                 error,
             });
+            missing_rule_files.push(info_path.to_path_buf());
         }
     }
 
-    ReferenceValidation { missing_rule }
+    ReferenceValidation {
+        missing_rule,
+        missing_rule_files,
+    }
+}
+
+/// A path as a GitHub annotation expects it: relative to the working
+/// directory, without the leading `./`.
+fn display_path(path: &Path) -> String {
+    path.strip_prefix(".").unwrap_or(path).display().to_string()
+}
+
+/// Escape the message of a GitHub Actions workflow command.
+fn escape_data(s: &str) -> String {
+    s.replace('%', "%25")
+        .replace('\r', "%0D")
+        .replace('\n', "%0A")
+}
+
+/// Escape a property (`file=`, `title=`) of a GitHub Actions workflow command.
+fn escape_property(s: &str) -> String {
+    escape_data(s).replace(':', "%3A").replace(',', "%2C")
+}
+
+/// One `::error` workflow command; GitHub shows it on the `info.yml` when the
+/// file is known.
+fn github_annotation(fail: &CheckFail, file: Option<&str>) -> String {
+    let title = escape_property(&fail.rule_name);
+    let message = escape_data(&fail.error);
+    match file {
+        Some(file) => format!(
+            "::error file={},title={title}::{message}",
+            escape_property(file)
+        ),
+        None => format!("::error title={title}::{message}"),
+    }
+}
+
+/// What the step summary reports.
+struct RunSummary<'a> {
+    passed: usize,
+    failed: &'a [CheckFail],
+    failed_files: &'a [Option<String>],
+    ignored: usize,
+    skipped: usize,
+    warnings: usize,
+    pass_rate: f64,
+}
+
+/// Failures listed in the step summary; the rest is counted. GitHub caps a
+/// summary at 1 MiB.
+const SUMMARY_MAX_FAILURES: usize = 200;
+
+/// The Markdown appended to `$GITHUB_STEP_SUMMARY`.
+fn step_summary(s: &RunSummary<'_>) -> String {
+    let cell = |v: &str| v.replace('|', "\\|").replace(['\r', '\n'], " ");
+    let mut out = format!(
+        "## regressiondata-check {VERSION}\n\n\
+         | Passed | Failed | Ignored | Skipped | Warnings | Pass rate |\n\
+         |---|---|---|---|---|---|\n\
+         | {} | {} | {} | {} | {} | {:.1}% |\n",
+        s.passed,
+        s.failed.len(),
+        s.ignored,
+        s.skipped,
+        s.warnings,
+        s.pass_rate
+    );
+    if !s.failed.is_empty() {
+        out.push_str("\n### Failures\n\n| Rule | File | Error |\n|---|---|---|\n");
+        for (f, file) in s
+            .failed
+            .iter()
+            .zip(s.failed_files)
+            .take(SUMMARY_MAX_FAILURES)
+        {
+            out.push_str(&format!(
+                "| {} | {} | {} |\n",
+                cell(&f.rule_name),
+                file.as_deref().map(cell).unwrap_or_default(),
+                cell(&f.error)
+            ));
+        }
+        if s.failed.len() > SUMMARY_MAX_FAILURES {
+            out.push_str(&format!(
+                "\n…and {} more, see the step log.\n",
+                s.failed.len() - SUMMARY_MAX_FAILURES
+            ));
+        }
+    }
+    out.push('\n');
+    out
 }
 
 /// Count the declared `type` values that the SigmaHQ regression spec does not
@@ -1020,6 +1210,77 @@ mod tests {
         fs::create_dir_all(dir).unwrap();
         // EVTX files must be non-empty for data_file_exists to return true.
         fs::write(path, vec![0u8; 4096]).unwrap();
+    }
+
+    #[test]
+    fn github_annotation_escapes_the_message_and_the_properties() {
+        let fail = CheckFail {
+            rule_name: "a,b:c".to_string(),
+            error: "100% wrong\nsecond line".to_string(),
+        };
+        assert_eq!(
+            github_annotation(&fail, Some("regression_data/x,y/info.yml")),
+            "::error file=regression_data/x%2Cy/info.yml,title=a%2Cb%3Ac::100%25 wrong%0Asecond line"
+        );
+        assert_eq!(
+            github_annotation(&fail, None),
+            "::error title=a%2Cb%3Ac::100%25 wrong%0Asecond line"
+        );
+    }
+
+    #[test]
+    fn display_path_drops_the_leading_current_dir() {
+        assert_eq!(
+            display_path(Path::new("./regression_data/a/info.yml")),
+            "regression_data/a/info.yml"
+        );
+        assert_eq!(display_path(Path::new("sigma/x.yml")), "sigma/x.yml");
+    }
+
+    #[test]
+    fn step_summary_counts_and_lists_failures_with_escaped_cells() {
+        let failed = vec![CheckFail {
+            rule_name: "rule|one".to_string(),
+            error: "bad\nthing".to_string(),
+        }];
+        let files = vec![Some("regression_data/r/info.yml".to_string())];
+        let md = step_summary(&RunSummary {
+            passed: 3,
+            failed: &failed,
+            failed_files: &files,
+            ignored: 0,
+            skipped: 1,
+            warnings: 2,
+            pass_rate: 75.0,
+        });
+        assert!(md.starts_with(&format!("## regressiondata-check {VERSION}\n")));
+        assert!(md.contains("| 3 | 1 | 0 | 1 | 2 | 75.0% |"), "{md}");
+        assert!(
+            md.contains("| rule\\|one | regression_data/r/info.yml | bad thing |"),
+            "{md}"
+        );
+    }
+
+    #[test]
+    fn step_summary_caps_the_failure_list() {
+        let failed: Vec<CheckFail> = (0..SUMMARY_MAX_FAILURES + 5)
+            .map(|i| CheckFail {
+                rule_name: format!("r{i}"),
+                error: "e".to_string(),
+            })
+            .collect();
+        let files = vec![None; failed.len()];
+        let md = step_summary(&RunSummary {
+            passed: 0,
+            failed: &failed,
+            failed_files: &files,
+            ignored: 0,
+            skipped: 0,
+            warnings: 0,
+            pass_rate: 0.0,
+        });
+        assert_eq!(md.matches("| e |").count(), SUMMARY_MAX_FAILURES);
+        assert!(md.contains("…and 5 more"), "{md}");
     }
 
     const RULE_YML: &str = "title: Test Rule\nid: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\nstatus: test\nlevel: low\nlogsource:\n  product: windows\n  service: sysmon\ndetection:\n  selection:\n    EventID: 1\n  condition: selection\n";
