@@ -41,6 +41,17 @@ events, by the pure-Rust writer in `sigmacatch-output-evtx` (used through
 out between collection and export) is an error: the pipeline skips the rule
 for that cycle (no commit) and re-captures it later.
 
+A channel that reached its maximum size without retention (`wevtutil gl
+<channel>`: `retention: false`) is circular: new events overwrite the oldest
+records, so an event read during the initial drain of a full log — the
+Security log of a busy host — can be gone before its sample is written. The
+writer compares the record ids with the channel's oldest record
+(`EvtLogOldestRecordNumber`) before exporting and between retries. A
+single-event sample whose record is gone is skipped for the cycle, without the
+retries. A correlation sample, whose events are not captured again, is written
+from the captured XML by the pure-Rust writer, with an `info` line naming the
+overwritten records.
+
 The ETW and kernel-driver events (Sysmon-schema, provider `sigmacatch`) always
 take the pure-Rust writer: they are produced in-process under the
 `sigmacatch/Operational` channel, which `EvtExportLog` cannot re-query because

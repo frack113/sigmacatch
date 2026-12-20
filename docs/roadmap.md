@@ -34,12 +34,6 @@ not a commitment, just the current intent.
   per-test-case counts in the JSON, the rule directories loaded, and the
   `Mimikatz Use` double count of evtx-sigma-checker. Measured parity is in
   [regressiondata-check](user/regressiondata-check.md#parity-with-the-sigmahq-runner).
-- Find why `EvtExportLog` sometimes exports no record
-  ([#208](https://github.com/frack113/sigmacatch/issues/208)). On one Windows
-  correlation capture, the `record_id_selector` query returned a valid file
-  with 0 of the 3 selected Security records on every retry; the pure-Rust
-  writer took over, so the sample is valid but not the original records'
-  binary form.
 
 ## Sigma specification
 
