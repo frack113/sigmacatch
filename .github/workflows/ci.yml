@@ -275,6 +275,7 @@ jobs:
       - name: Test (workspace, default features)
         run: cargo test --locked --workspace --no-fail-fast
       - name: Test (winevt+evtx+etw+driver)
+        if: success() || failure()
         run: >
           cargo test --locked --no-fail-fast -p sigmacatch
           --no-default-features --features winevt,evtx,etw,driver
