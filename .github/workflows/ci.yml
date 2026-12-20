@@ -94,6 +94,9 @@ jobs:
     needs: lint
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: read
+      attestations: read  # the action test's provenance path must fail closed
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -153,6 +156,13 @@ jobs:
           out=$(./target/debug/regressiondata-check --json --path sigma_rules_test)
           printf '%s\n' "$out"
           jq -e '.total == 21 and .failed_count == 0' <<<"$out"
+      # The regression-check action's script against a local release server:
+      # the verified path passes, every tampered or unverifiable one fails.
+      # It also proves the action's default version is this build's version.
+      - name: Test the regression-check action
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: regression-check/test.sh target/debug/regressiondata-check sigma_rules_test
       - name: Negative — broken fixture fails (and --ignore must not mask it)
         run: |
           neg="$RUNNER_TEMP/regress-negative"

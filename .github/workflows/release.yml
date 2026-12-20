@@ -49,10 +49,10 @@ jobs:
       # bpf-linker and a privileged runtime, so it stays a separate artefact;
       # `--inputs` selects the sources at runtime. The standard build is the
       # superset of the former base and sysmon builds.
-      - name: Build sigmacatch (standard Linux inputs) + regressiondata-check
+      - name: Build sigmacatch (standard Linux inputs)
         run: >
           cargo build --release --locked -p sigmacatch --no-default-features
-          --features auditd,builtin,sysmon,evtx --all-targets
+          --features auditd,builtin,sysmon,evtx --bin sigmacatch
       - name: Rename sysmon flavour
         run: cp target/release/sigmacatch target/release/sigmacatch-linux-sysmon
       - name: Build sigmacatch (auditd + builtin + ebpf)
@@ -69,7 +69,40 @@ jobs:
           path: |
             target/release/sigmacatch-linux-sysmon
             target/release/sigmacatch-linux-ebpf
-            target/release/regressiondata-check
+          if-no-files-found: error
+
+  # The validator runs in other projects' CI, on whatever runner image they
+  # use: a static musl build carries no glibc requirement.
+  build-regressiondata-check:
+    name: Build regressiondata-check (static musl)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: stable
+          targets: x86_64-unknown-linux-musl
+      # tree-sitter (rsigma's YAML parser) compiles C: musl-gcc links it.
+      - name: Install musl-tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
+      - name: Build regressiondata-check
+        run: >
+          cargo build --release --locked --target x86_64-unknown-linux-musl
+          -p sigmacatch --no-default-features --bin regressiondata-check
+      - name: Check the binary is static and runs
+        run: |
+          set -euo pipefail
+          bin=target/x86_64-unknown-linux-musl/release/regressiondata-check
+          file "$bin" | grep -q 'statically linked\|static-pie linked'
+          "$bin" --version
+          "$bin" --json --path sigma_rules_test | jq -e '.failed_count == 0'
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: sigmacatch-regressiondata-check
+          path: target/x86_64-unknown-linux-musl/release/regressiondata-check
           if-no-files-found: error
 
   build-windows:
@@ -162,10 +195,12 @@ jobs:
     name: Create GitHub release
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    needs: [build-linux, build-windows, build-macos, build-driver]
+    needs: [build-linux, build-regressiondata-check, build-windows, build-macos, build-driver]
     permissions:
       contents: write
-      id-token: write # Sigstore keyless signing (cosign sign-blob)
+      id-token: write  # Sigstore keyless signing (cosign sign-blob, attestations)
+      attestations: write  # build provenance, verified by `gh attestation verify`
+      artifact-metadata: write  # the attestation's artifact storage record
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -189,6 +224,12 @@ jobs:
           pattern: sigmacatch-*
           path: artifacts
           merge-multiple: true
+      # SLSA build provenance for every binary, stored by GitHub: the
+      # regression-check action verifies it with `gh attestation verify
+      # --signer-workflow .../release.yml --source-ref refs/tags/<tag>`.
+      - uses: actions/attest@v4.2.2
+        with:
+          subject-path: artifacts/*
       # Every binary is published as is, next to `<binary>.sha256`
       # (`sha256sum -c` format) and a keyless Sigstore `<binary>.bundle`
       # (signature + certificate + Rekor timestamp), verified with
