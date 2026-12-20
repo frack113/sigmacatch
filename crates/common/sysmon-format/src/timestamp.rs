@@ -7,11 +7,20 @@
 //! digit counts (the `Rfc3339` well-known format truncates trailing zeros),
 //! and no formatter that can fail runs inside a collector callback.
 
-use time::OffsetDateTime;
+use time::{OffsetDateTime, UtcOffset};
+
+/// `at` in UTC: every renderer labels its output UTC (`Z`, `+00:00` or
+/// Sysmon's `UtcTime`), so a time carrying another offset is converted first.
+/// A conversion out of `time`'s range keeps `at` as it is rather than panic
+/// inside a collector callback.
+fn utc(at: OffsetDateTime) -> OffsetDateTime {
+    at.checked_to_offset(UtcOffset::UTC).unwrap_or(at)
+}
 
 /// RFC 3339 UTC with fixed microsecond precision (six fractional digits and
 /// `Z`), the rendering the macOS Endpoint Security events carry.
 pub fn rfc3339_micros(at: OffsetDateTime) -> String {
+    let at = utc(at);
     format!(
         "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:06}Z",
         at.year(),
@@ -28,6 +37,7 @@ pub fn rfc3339_micros(at: OffsetDateTime) -> String {
 /// nine fractional digits and `Z`) — the `TimeCreated` rendering the
 /// Sysmon-schema events carry.
 pub fn rfc3339_nanos(at: OffsetDateTime) -> String {
+    let at = utc(at);
     format!(
         "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:09}Z",
         at.year(),
@@ -42,6 +52,7 @@ pub fn rfc3339_nanos(at: OffsetDateTime) -> String {
 
 /// Sysmon's `UtcTime` format: `YYYY-MM-DD HH:MM:SS.mmm`.
 pub fn sysmon_utc(time: OffsetDateTime) -> String {
+    let time = utc(time);
     format!(
         "{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:03}",
         time.year(),
@@ -60,6 +71,7 @@ pub fn sysmon_utc(time: OffsetDateTime) -> String {
 /// a whole number of microseconds, nine digits otherwise — and a `+00:00`
 /// offset, never `Z`. Built by hand so the rendered fields keep their exact shape.
 pub fn rfc3339_auto(at: OffsetDateTime) -> String {
+    let at = utc(at);
     let fraction = at.nanosecond();
     let suffix = if fraction == 0 {
         String::new()
@@ -105,6 +117,18 @@ mod tests {
         let exact = OffsetDateTime::from_unix_timestamp_nanos(1_768_490_000_000_000_000_i128)
             .expect("valid instant");
         assert_eq!(sysmon_utc(exact), "2026-01-15 15:13:20.000");
+    }
+
+    #[test]
+    fn every_renderer_converts_to_utc() {
+        // 17:13:20 at +02:00 is 15:13:20 UTC.
+        let local = OffsetDateTime::from_unix_timestamp_nanos(1_768_490_000_123_456_789_i128)
+            .expect("valid instant")
+            .to_offset(UtcOffset::from_hms(2, 0, 0).expect("valid offset"));
+        assert_eq!(rfc3339_nanos(local), "2026-01-15T15:13:20.123456789Z");
+        assert_eq!(rfc3339_micros(local), "2026-01-15T15:13:20.123456Z");
+        assert_eq!(sysmon_utc(local), "2026-01-15 15:13:20.123");
+        assert_eq!(rfc3339_auto(local), "2026-01-15T15:13:20.123456789+00:00");
     }
 
     #[test]
