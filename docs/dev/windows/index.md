@@ -37,9 +37,9 @@ behind it:
 
 ### Environment
 
-The QEMU Windows 11 test VM. No distribution target,
-no code-signing budget: the kernel driver is test-signed there, and a
-distributable build is a separate signing effort. See
+The QEMU Windows 11 test VM. The kernel driver is a **lab-only** component:
+it is test-signed, never signed for distribution, and never meant for a
+production host (see [Distribution](driver.md#distribution)). See also
 [why the driver replaces Sysmon](driver.md#why-the-driver-replaces-sysmon).
 
 ### No ferrisetw

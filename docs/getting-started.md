@@ -3,6 +3,39 @@
 The end-to-end first run: build the binary, fill in `config.yaml`, start a
 capture, and check what was produced.
 
+## Which path is yours?
+
+| Path | For | What you need |
+|---|---|---|
+| **Discover** | A first look: run the release binary against the SigmaHQ rules on your machine and see what matches | A release binary and a copy of the rules; no account, no build — see [Discover](#discover-run-a-release-binary) |
+| **Contribute** | Capture regression data and push it to your SigmaHQ fork | A GitHub fork, an SSH key, a source build or a release binary — the rest of this page, from [What you need](#what-you-need) |
+| **Kernel lab** | Windows telemetry from the sigmacatch kernel driver, on a throwaway lab machine | Test-signing, a VM you can restore — [Kernel driver](dev/windows/driver.md), **lab only, never in production** |
+
+## Discover: run a release binary
+
+1. Download the binary for your system from the
+   [latest release](https://github.com/frack113/sigmacatch/releases/latest),
+   with its `.sha256`, and check it:
+    - Linux: `sigmacatch-linux-sysmon` (`sha256sum -c sigmacatch-linux-sysmon.sha256`,
+      then `chmod +x sigmacatch-linux-sysmon`);
+    - Windows: `sigmacatch-windows-sysmon.exe` reads the Event Log channels
+      (and Sysmon's, when installed); `sigmacatch-windows-etw.exe` adds native
+      ETW, so Sysmon is not needed. Check with
+      `Get-FileHash sigmacatch-windows-etw.exe` against the `.sha256`;
+    - macOS: `sigmacatch-macos-arm` (Apple silicon) or `sigmacatch-macos-x86`.
+2. Get the rules, read-only:
+   `git clone --depth 1 https://github.com/SigmaHQ/sigma.git`, in the folder
+   that will hold your work.
+3. Run the binary once: it writes `config.yaml` and stops. Set
+   `offline: true` in its `git:` section — no account, no fork, no key, and
+   sigmacatch never touches the clone's history.
+4. Run it again (elevated on Windows for the `Security` and `System`
+   channels). Matches are written under `./sigma/regression_data/`; stop with
+   `touch .sigmacatch.stop` or Ctrl+C.
+
+The release binaries, their `.sha256` and the Sigstore bundles are described in
+[Build](dev/build.md).
+
 ## What you need
 
 - **Rust 1.97.1+** (2024 edition, required by rsigma 0.30; the workspace declares `rust-version`). Building Windows from Linux additionally
@@ -16,9 +49,9 @@ capture, and check what was produced.
 - **A capture source**:
   - **Windows** — admin rights are required for the `Security` and `System`
     channels; the other channels work without. Sysmon is **not** required: the
-    `etw` feature captures the same telemetry natively, and the `driver`
-    feature adds the `sigmacatch` kernel driver for the ids ETW cannot reach
-    (see [Windows without Sysmon](dev/windows/index.md)).
+    `etw` feature captures the same telemetry natively (see
+    [Windows without Sysmon](dev/windows/index.md)). The kernel driver is the
+    Kernel lab path, never a requirement.
   - **Linux** — an auditd log at `/var/log/audit/audit.log` and/or the
     standard syslog files. No root needed. See
     [Linux telemetry](dev/linux/index.md).

@@ -1,5 +1,19 @@
 # Kernel driver
 
+<!-- markdownlint-configure-file { "MD046": { "style": "fenced" } } -->
+<!-- markdownlint-disable MD046 -->
+!!! danger "Lab only — never in production"
+    The sigmacatch kernel driver is an experimental, home-made driver. It is
+    **not** signed by Microsoft, not certified, and comes with **no guarantee
+    that it will not crash or damage the operating system**: a kernel bug is a
+    blue screen. Loading it requires test-signing, which lowers the security
+    of the whole host.
+
+    Use it only on a lab machine you can lose, ideally a VM restored from a
+    snapshot. **Do not install it on a production host.** The project
+    supports no other use.
+<!-- markdownlint-enable MD046 -->
+
 `sensor/windows/` is a KMDF driver outside the cargo workspace, built by
 `.github/workflows/driver.yml` on a `windows-latest` runner (WDK + LLVM). It
 supplies what user-mode ETW cannot reach and publishes Sysmon-schema events
@@ -100,8 +114,9 @@ The supported path is a test-signed driver on a host you control:
   like the other release binaries;
 - or build it locally, see [Build and load](#build-and-load).
 
-Then, elevated, on a host whose Secure Boot is off in the firmware (the same
-steps as the [test VM validation](evidence.md)):
+Then, elevated, on a **lab** host whose Secure Boot is off in the firmware
+(the same steps as the [test VM validation](evidence.md)) — take a snapshot
+first:
 
 ```pwsh
 bcdedit /set testsigning on   # then reboot
@@ -126,5 +141,9 @@ sc.exe start sigmacatch
 ```
 
 `sigmacatch-windows-etw.exe` then uses the driver; without it, the run
-continues on native ETW. Test-signing lowers the host's protection: keep it to
-test machines.
+continues on native ETW.
+
+To remove it: `sc.exe stop sigmacatch`, `sc.exe delete sigmacatch`, delete the
+`CN=sigmacatch test` certificate from the `My`, `Root` and `TrustedPublisher`
+stores of `LocalMachine` (its private key would let any local administrator
+sign code this host trusts), then `bcdedit /set testsigning off` and reboot.

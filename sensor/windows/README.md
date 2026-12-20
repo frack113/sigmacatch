@@ -1,5 +1,13 @@
 # sigmacatch-driver
 
+> [!CAUTION]
+> **Lab only — never in production.** This is an experimental, home-made
+> kernel driver: not signed by Microsoft, not certified, and with **no
+> guarantee that it will not crash or damage the operating system** (a kernel
+> bug is a blue screen). Loading it requires test-signing, which lowers the
+> security of the whole host. Use it only on a lab machine you can lose,
+> ideally a VM restored from a snapshot.
+
 Kernel sensor for the Windows flavour of sigmacatch: Sysmon-schema telemetry
 on hosts that do **not** have Sysmon installed.
 

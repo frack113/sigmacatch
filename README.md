@@ -23,8 +23,8 @@
 > ⚠️ **WIP** — under active development. APIs, config and output formats may
 > change without notice. Not production-ready.
 
-Real-time Sigma matcher: it captures Windows (Event Log, native ETW, kernel
-driver), Linux (auditd, syslog, Sysmon, eBPF) and macOS (Endpoint Security)
+Real-time Sigma matcher: it captures Windows (Event Log, native ETW, lab-only
+kernel driver), Linux (auditd, syslog, Sysmon, eBPF) and macOS (Endpoint Security)
 events, evaluates SigmaHQ rules, and writes regression data ready for
 SigmaHQ pull requests.
 

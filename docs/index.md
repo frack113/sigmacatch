@@ -2,7 +2,7 @@
 
 Headless tool that captures real OS events: on Windows the **Windows Event Log
 API** (`winevt`), **native ETW** (`etw`) and the **`sigmacatch` kernel driver**
-(`driver`) — no Sysmon required; **EVTX files** one-shot (cross-platform); on
+(`driver`, lab only) — no Sysmon required; **EVTX files** one-shot (cross-platform); on
 Linux **auditd**, **builtin syslog** (central, authpriv and cron files),
 **Sysmon-for-Linux** (XML tail) and **native eBPF probes**; and on macOS the
 **Endpoint Security framework** (`macos`). It matches them against
