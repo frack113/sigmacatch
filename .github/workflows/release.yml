@@ -265,8 +265,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          fetch-depth: 0
-          fetch-tags: true
           persist-credentials: false
       - name: Validate tag matches sigmacatch version
         run: |
@@ -276,10 +274,21 @@ jobs:
             echo "::error::Tag v${tag} does not match sigmacatch version ${version}"
             exit 1
           fi
-      - uses: taiki-e/install-action@v2.90.19
-        with:
-          tool: git-cliff@2.14.2
-      - run: git-cliff --latest -o docs/changelog.md
+      # The release notes are the tag's hand-written `## [x.y.z]` section of
+      # docs/changelog.md; a tag without one fails here, before publishing.
+      - name: Release notes from docs/changelog.md
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          awk -v head="## [${version}]" '
+            index($0, head) == 1 { on = 1; next }
+            on && /^## \[/ { exit }
+            on { print }
+          ' docs/changelog.md > "$RUNNER_TEMP/release-notes.md"
+          if ! grep -q '[^[:space:]]' "$RUNNER_TEMP/release-notes.md"; then
+            echo "::error::docs/changelog.md has no section for ${version}"
+            exit 1
+          fi
       - uses: actions/download-artifact@v8.0.2
         with:
           pattern: sigmacatch-*
@@ -312,4 +321,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         # List files only: gh cannot upload a directory, and download-artifact
         # recreates the per-artifact layout under artifacts/.
-        run: gh release create "$GITHUB_REF_NAME" --notes-file docs/changelog.md $(find artifacts -type f | sort)
+        run: gh release create "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/release-notes.md" $(find artifacts -type f | sort)

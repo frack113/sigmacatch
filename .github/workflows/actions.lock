@@ -45,7 +45,6 @@ workflows:
         - 'dtolnay/rust-toolchain@v1'
         - 'signpath/github-action-submit-signing-request@v3.3'
         - 'sigstore/cosign-installer@v4.1.4'
-        - 'taiki-e/install-action@v2.90.19'
 dependencies:
     'actions/attest@v4.2.2':
         ref: 'v4.2.2'
