@@ -17,6 +17,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Windows executables carry a `VERSIONINFO` resource (product name and version), embedded by `sigmacatch/build.rs`. (#212)
+- Release: a `sign-windows` job Authenticode-signs the Windows executables through SignPath Foundation before they are hashed, Sigstore-signed and attested. It stays off — the unsigned executables pass through — until the repository variable `SIGNPATH_ORGANIZATION_ID` is set. README gains the code signing policy. (#212)
+
+### Removed
+
+- Roadmap: anonymous `https://` cloning of SigmaHQ (#211) — sigmacatch stays SSH-only.
+
+## [0.10.0] - 2026-12-20
+
+### Added
+
 - Release: the unsigned kernel driver image ships as `sigmacatch_driver.sys`. The release calls the `Driver` workflow (`workflow_call`, `release: true`), which builds it with the pinned WDK and LLVM and no Actions cache. The project does not sign the driver: users test-sign it, as documented in the driver page's Distribution section. (#190)
 - `regressiondata-check`: `--version`/`-V`; `--github` adds one `::error` annotation per failure on its `info.yml` and appends a summary to `$GITHUB_STEP_SUMMARY`; the JSON payload carries `version` and a `file` per failure, and an empty corpus still prints one. The release ships it as a static musl build (no glibc requirement). (#187)
 - Action `regression-check` (`frack113/sigmacatch/regression-check`): downloads a release's `regressiondata-check`, verifies it against a pinned `sha256` or its GitHub build provenance (the release now attests every binary with `actions/attest`), with no unverified mode, and runs it with `--github`. CI tests its script against a local release server; a weekly workflow runs it against the latest release. (#187)
