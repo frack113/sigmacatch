@@ -1,0 +1,6 @@
+type=SYSCALL msg=audit(1797759960.093:1492): arch=c000003e syscall=59 success=yes exit=0 a0=55baa0e4aba0 a1=55baa0e4e3e0 a2=55baa0e50100 a3=55baa0e56420 items=2 ppid=2658 pid=2659 auid=1003 uid=1003 gid=1003 euid=1003 suid=1003 fsuid=1003 egid=1003 sgid=1003 fsgid=1003 tty=(none) ses=9 comm="echo" exe="/usr/bin/echo" subj=unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023 key="exec"ARCH=x86_64 SYSCALL=execve AUID="frack113" UID="frack113" GID="frack113" EUID="frack113" SUID="frack113" FSUID="frack113" EGID="frack113" SGID="frack113" FSGID="frack113"
+type=EXECVE msg=audit(1797759960.093:1492): argc=2 a0="/bin/echo" a1="mr_multi_probe"
+type=CWD msg=audit(1797759960.093:1492): cwd="/home/frack113"
+type=PATH msg=audit(1797759960.093:1492): item=0 name="/bin/echo" inode=56763 dev=fd:00 mode=0100755 ouid=0 ogid=0 rdev=00:00 obj=system_u:object_r:bin_t:s0 nametype=NORMAL cap_fp=0 cap_fi=0 cap_fe=0 cap_fver=0 cap_frootid=0OUID="root" OGID="root"
+type=PATH msg=audit(1797759960.093:1492): item=1 name="/lib64/ld-linux-x86-64.so.2" inode=141 dev=fd:00 mode=0100755 ouid=0 ogid=0 rdev=00:00 obj=system_u:object_r:ld_so_t:s0 nametype=NORMAL cap_fp=0 cap_fi=0 cap_fe=0 cap_fver=0 cap_frootid=0OUID="root" OGID="root"
+type=PROCTITLE msg=audit(1797759960.093:1492): proctitle=62617368002D6300736C65657020323B202F62696E2F6563686F206D725F6D756C74695F70726F6265

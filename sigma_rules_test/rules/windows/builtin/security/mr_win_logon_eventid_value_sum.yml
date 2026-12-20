@@ -1,0 +1,36 @@
+title: Correlation - Windows Logon Event ID Sum (Value Sum)
+id: ae7a2f13-aebb-4872-96a5-c6efc51a6af6
+status: experimental
+description: |
+    Fires when the EventID sum of logon events (4624/4625) for one account
+    reaches 9249 within five minutes (4624 + 4625). Two 4624 events sum to
+    9248 and do not fire; adding a 4625 crosses the threshold.
+author: sigmacatch
+date: 2026-12-20
+correlation:
+    type: value_sum
+    rules:
+        - win_logon_event_value_sum
+    group-by:
+        - Event.EventData.TargetUserName
+    timespan: 5m
+    condition:
+        field: Event.System.EventID
+        gte: 9249
+falsepositives:
+    - Normal failed then successful logon activity
+level: low
+---
+title: Windows Logon Event (Value Sum)
+name: win_logon_event_value_sum
+id: e9f8844e-8cb6-4fc2-b0ec-1a352d9192fa
+description: Matches Windows Security logon (4624) and failed logon (4625) events.
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID:
+            - 4624
+            - 4625
+    condition: selection

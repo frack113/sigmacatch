@@ -1,0 +1,36 @@
+title: Correlation - macOS Probe Command PID Average (Value Avg)
+id: eae619b3-6a91-4d9e-be52-b7dcdca4e662
+status: experimental
+description: |
+    Averages ProcessId over executions of /bin/echo carrying the
+    mr_macos_avg_probe marker within five minutes. macOS Endpoint Security
+    events expose only ProcessId, ParentProcessId and UserId as numeric
+    fields, so the probe fires on the first matching execution.
+author: sigmacatch
+date: 2026-12-20
+correlation:
+    type: value_avg
+    rules:
+        - macos_exec_echo_avg
+    group-by:
+        - User
+    timespan: 5m
+    condition:
+        field: ProcessId
+        gt: 0
+falsepositives:
+    - Legitimate /bin/echo usage carrying the probe marker
+level: low
+---
+title: macOS Echo Average Probe
+name: macos_exec_echo_avg
+id: 745ab17a-6fd9-467c-851a-313dbc2c7485
+description: Matches /bin/echo executions carrying the mr_macos_avg_probe marker.
+logsource:
+    product: macos
+    category: process_creation
+detection:
+    selection:
+        Image|endswith: '/echo'
+        CommandLine|contains: 'mr_macos_avg_probe'
+    condition: selection

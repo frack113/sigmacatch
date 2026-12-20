@@ -1,0 +1,45 @@
+title: Correlation - SSH Command Argument Percentile (Value Percentile)
+id: c34ad413-11f7-4cc0-ab10-13e239f2dabd
+status: experimental
+description: |
+    Fires when the 50th percentile of the argc of /bin/echo calls carrying
+    the mr_pct_probe marker reaches 3 within five minutes (one argc-2 call and
+    one argc-4 call).
+author: sigmacatch
+date: 2026-12-20
+correlation:
+    type: value_percentile
+    rules:
+        - ssh_exec_echo_percentile
+    group-by:
+        - service
+    timespan: 5m
+    condition:
+        field: argc
+        percentile: 50
+        gte: 3
+falsepositives:
+    - Legitimate /bin/echo usage carrying the probe marker
+level: low
+---
+title: SSH Session Echo Percentile Probe
+name: ssh_exec_echo_percentile
+id: 58109acf-f9b0-4760-9b15-d9a9c9c7bc02
+description: Matches /bin/echo executions carrying the mr_pct_probe marker.
+logsource:
+    product: linux
+    service: auditd
+detection:
+    selection_a1:
+        type: EXECVE
+        a0: '/bin/echo'
+        a1: 'mr_pct_probe'
+    selection_a2:
+        type: EXECVE
+        a0: '/bin/echo'
+        a2: 'mr_pct_probe'
+    selection_a3:
+        type: EXECVE
+        a0: '/bin/echo'
+        a3: 'mr_pct_probe'
+    condition: 1 of selection_*

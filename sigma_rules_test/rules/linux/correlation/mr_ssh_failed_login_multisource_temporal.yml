@@ -1,0 +1,49 @@
+title: Correlation - SSH Failure Seen by sshd and auditd (Temporal, Multi-Source)
+id: c6b1c44a-abc7-4761-a8d6-0a929e421f59
+status: experimental
+description: |
+    Fires when one failed SSH password login for frack113 is seen by both
+    sources within five minutes: the sshd syslog line and the auditd PAM
+    record. The sample spans two files, sshd.log and audit.log.
+author: sigmacatch
+date: 2026-12-20
+correlation:
+    type: temporal
+    rules:
+        - ssh_failed_password_multisource_temporal
+        - auditd_failed_authentication_multisource_temporal
+    timespan: 5m
+    condition:
+        gte: 2
+falsepositives:
+    - User mistyping a password
+level: medium
+---
+title: SSH Failed Password for frack113 (Multi-Source Temporal)
+name: ssh_failed_password_multisource_temporal
+id: 4cd3ec54-7801-4a9a-8417-873a7033675c
+description: Matches the sshd Failed password line for the frack113 account.
+logsource:
+    product: linux
+    service: sshd
+detection:
+    selection:
+        message|contains: 'Failed password for frack113 '
+    condition: selection
+---
+title: Auditd Failed SSH Authentication for frack113 (Multi-Source Temporal)
+name: auditd_failed_authentication_multisource_temporal
+id: 4d3cd2ef-3ac6-460b-a52b-8aea60b5cf88
+description: Matches the auditd PAM record of a failed SSH authentication for frack113.
+logsource:
+    product: linux
+    service: auditd
+detection:
+    selection:
+        type: USER_AUTH
+        msg|contains|all:
+            - 'op=PAM:authentication'
+            - 'acct="frack113"'
+            - 'terminal=ssh'
+            - 'res=failed'
+    condition: selection

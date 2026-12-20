@@ -1,0 +1,46 @@
+title: Correlation - Failed Logons and PowerShell Probes (Event Count, Multi-Channel)
+id: 87cf0f1a-a0a4-4277-8cf6-8d2d1a7308ab
+status: experimental
+description: |
+    Fires when Security failed logons for mr_win_multi (4625) and Windows
+    PowerShell engine starts carrying the mr_win_multi_probe marker (400) add
+    up to four events within five minutes. The sample holds two records per
+    file in Security.evtx and Windows PowerShell.evtx.
+author: sigmacatch
+date: 2026-12-20
+correlation:
+    type: event_count
+    rules:
+        - win_failed_logon_multichannel_event_count
+        - win_powershell_probe_multichannel_event_count
+    timespan: 5m
+    condition:
+        gte: 4
+falsepositives:
+    - Unknown
+level: low
+---
+title: Windows Failed Logon for mr_win_multi (Multi-Channel Event Count)
+name: win_failed_logon_multichannel_event_count
+id: df546b33-be8d-4393-80d6-6b0ea25a4e7e
+description: Matches a Security failed logon (4625) for the mr_win_multi account.
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 4625
+        TargetUserName: 'mr_win_multi'
+    condition: selection
+---
+title: PowerShell Engine Start With Probe Marker (Multi-Channel Event Count)
+name: win_powershell_probe_multichannel_event_count
+id: 7f2a10c7-2400-46be-a55e-1e4d29e46ac9
+description: Matches a Windows PowerShell engine start (400) whose host application carries mr_win_multi_probe.
+logsource:
+    product: windows
+    category: ps_classic_start
+detection:
+    selection:
+        Data|contains: 'mr_win_multi_probe'
+    condition: selection

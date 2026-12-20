@@ -1,0 +1,46 @@
+title: Correlation - Failed Logon Then PowerShell Probe (Temporal Ordered, Multi-Channel)
+id: 5b889e56-8275-483b-b78b-fc4bc0896138
+status: experimental
+description: |
+    Fires when a failed logon for mr_win_multi (Security 4625) is followed by
+    a PowerShell engine start carrying the mr_win_multi_probe marker (Windows
+    PowerShell 400) within five minutes. The sample spans two EVTX files,
+    Security.evtx and Windows PowerShell.evtx.
+author: sigmacatch
+date: 2026-12-20
+correlation:
+    type: temporal_ordered
+    rules:
+        - win_failed_logon_multichannel_temporal_ordered
+        - win_powershell_probe_multichannel_temporal_ordered
+    timespan: 5m
+    condition:
+        gte: 2
+falsepositives:
+    - Unknown
+level: low
+---
+title: Windows Failed Logon for mr_win_multi (Multi-Channel Temporal Ordered)
+name: win_failed_logon_multichannel_temporal_ordered
+id: f5b5569a-47d6-4ce6-9a2a-24ccd923bc60
+description: Matches a Security failed logon (4625) for the mr_win_multi account.
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 4625
+        TargetUserName: 'mr_win_multi'
+    condition: selection
+---
+title: PowerShell Engine Start With Probe Marker (Multi-Channel Temporal Ordered)
+name: win_powershell_probe_multichannel_temporal_ordered
+id: f32f05e3-8139-40a5-9df8-aed4802ec64f
+description: Matches a Windows PowerShell engine start (400) whose host application carries mr_win_multi_probe.
+logsource:
+    product: windows
+    category: ps_classic_start
+detection:
+    selection:
+        Data|contains: 'mr_win_multi_probe'
+    condition: selection

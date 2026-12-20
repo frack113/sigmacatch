@@ -1,0 +1,30 @@
+title: Correlation - Windows Failed Logon Burst (Event Count)
+id: 117eaee0-ebcb-45d8-9d74-c6b65632ca11
+status: experimental
+description: Fires when three or more Windows failed logon events (4625) target the same account within five minutes.
+author: sigmacatch
+date: 2026-12-20
+correlation:
+    type: event_count
+    rules:
+        - win_failed_logon_event_count
+    group-by:
+        - Event.EventData.TargetUserName
+    timespan: 5m
+    condition:
+        gte: 3
+falsepositives:
+    - Automated or misconfigured client retries
+level: high
+---
+title: Windows Failed Logon (Event Count)
+name: win_failed_logon_event_count
+id: e2a01d86-2137-485a-b4a6-62c18a4ab700
+description: Matches a Windows Security failed logon event (4625).
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 4625
+    condition: selection

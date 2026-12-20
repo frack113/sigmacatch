@@ -1,0 +1,12 @@
+id: fbc04937-ec98-4947-af11-e9712f613dba
+description: N/A
+date: 2026-12-20
+author: sigmacatch
+rules:
+    - id: afff8e6e-c7ba-4528-94e2-3f8f52944f14
+test_cases:
+    - name: Positive Detection Test
+      type: log
+      provider: auditd
+      match_count: 1
+      path: regression_data/rules/linux/auditd/mr_ssh_failed_login_value_count/audit.log

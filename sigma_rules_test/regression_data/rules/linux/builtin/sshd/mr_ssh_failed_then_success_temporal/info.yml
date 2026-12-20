@@ -1,0 +1,12 @@
+id: 4b4b2a99-5377-4474-90a7-651814191099
+description: N/A
+date: 2026-12-20
+author: sigmacatch
+rules:
+    - id: 5bb07b49-6705-4b2e-9b47-bb97bb787939
+test_cases:
+    - name: Positive Detection Test
+      type: log
+      provider: sshd
+      match_count: 1
+      path: regression_data/rules/linux/builtin/sshd/mr_ssh_failed_then_success_temporal/sshd.log

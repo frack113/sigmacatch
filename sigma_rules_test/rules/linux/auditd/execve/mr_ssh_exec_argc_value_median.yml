@@ -1,0 +1,45 @@
+title: Correlation - SSH Command Argument Median (Value Median)
+id: f3fe5041-2364-4e16-81e0-d9d09e6dbcdf
+status: experimental
+description: |
+    Fires when the median argc of /bin/echo calls carrying the mr_med_probe
+    marker reaches 3 within five minutes (one argc-2 call and one argc-4 call).
+    value_median is an rsigma extension; Sigma v2.1.0 expresses it with
+    value_percentile at percentile 50.
+author: sigmacatch
+date: 2026-12-20
+correlation:
+    type: value_median
+    rules:
+        - ssh_exec_echo_median
+    group-by:
+        - service
+    timespan: 5m
+    condition:
+        field: argc
+        gte: 3
+falsepositives:
+    - Legitimate /bin/echo usage carrying the probe marker
+level: low
+---
+title: SSH Session Echo Median Probe
+name: ssh_exec_echo_median
+id: dcbe1b0e-4706-4069-ad2f-adaac51fe990
+description: Matches /bin/echo executions carrying the mr_med_probe marker.
+logsource:
+    product: linux
+    service: auditd
+detection:
+    selection_a1:
+        type: EXECVE
+        a0: '/bin/echo'
+        a1: 'mr_med_probe'
+    selection_a2:
+        type: EXECVE
+        a0: '/bin/echo'
+        a2: 'mr_med_probe'
+    selection_a3:
+        type: EXECVE
+        a0: '/bin/echo'
+        a3: 'mr_med_probe'
+    condition: 1 of selection_*

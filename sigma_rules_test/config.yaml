@@ -1,0 +1,13 @@
+# Self-contained configuration for the correlation rule test lot.
+# Run sigmacatch from this directory: it loads ./rules and writes ./regression_data.
+# No filter.product: the collector applies its own platform default (linux,
+# windows or macos), so the same config works on every test VM.
+git:
+  sigma_repo_path: "."
+  offline: true
+log:
+  level_file: info
+regression:
+  correlation: true
+  correlation_max_timespan: 15m
+  event_count_max: 100

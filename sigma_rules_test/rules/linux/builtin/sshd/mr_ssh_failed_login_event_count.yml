@@ -1,0 +1,30 @@
+title: Correlation - SSH Brute Force (Event Count)
+id: 2c60daf2-3465-4550-bc22-d0b76f114571
+status: experimental
+description: Fires when three or more SSH password failures hit the same host within five minutes.
+author: sigmacatch
+date: 2026-12-20
+correlation:
+    type: event_count
+    rules:
+        - ssh_failed_password_event_count
+    group-by:
+        - host
+    timespan: 5m
+    condition:
+        gte: 3
+falsepositives:
+    - Automated login retries from a misconfigured client
+level: high
+---
+title: SSH Failed Password Attempt (Event Count)
+name: ssh_failed_password_event_count
+id: acbd34e2-3268-49d7-98dc-480a547fb8f9
+description: Matches an sshd Failed password line on a Linux host.
+logsource:
+    product: linux
+    service: sshd
+detection:
+    selection:
+        message|contains: 'Failed password for'
+    condition: selection

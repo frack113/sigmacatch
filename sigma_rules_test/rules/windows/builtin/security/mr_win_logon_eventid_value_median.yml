@@ -1,0 +1,38 @@
+title: Correlation - Windows Logon Event ID Median (Value Median)
+id: 9d23347c-629d-42a8-a45e-67fd4cc19552
+status: experimental
+description: |
+    Fires when the median EventID of logon events for one account falls
+    strictly between 4624 and 4625 within five minutes. A lone event sits on a
+    bound and does not fire; a 4624 plus a 4625 gives 4624.5. value_median is an
+    rsigma extension.
+author: sigmacatch
+date: 2026-12-20
+correlation:
+    type: value_median
+    rules:
+        - win_logon_event_value_median
+    group-by:
+        - Event.EventData.TargetUserName
+    timespan: 5m
+    condition:
+        field: Event.System.EventID
+        gt: 4624
+        lt: 4625
+falsepositives:
+    - A burst of failed logons before a successful one
+level: low
+---
+title: Windows Logon Event (Value Median)
+name: win_logon_event_value_median
+id: 0ef94305-5218-44cb-ae80-94e509a9de14
+description: Matches Windows Security logon (4624) and failed logon (4625) events.
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID:
+            - 4624
+            - 4625
+    condition: selection
