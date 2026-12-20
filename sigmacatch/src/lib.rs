@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: 2026 sigmacatch contributors
 
-//! Single `sigmacatch` package: one binary (`sigmacatch`) plus a second
-//! artifact (`regressiondata-check`). Cargo features select which input crates
-//! are linked in: `winevt`, `evtx`, `auditd`, `builtin`, `sysmon` and `macos`
+//! The `sigmacatch` collector. Cargo features select which input crates are
+//! linked in: `winevt`, `evtx`, `auditd`, `builtin`, `sysmon` and `macos`
 //! are on by default where the platform supports them; `etw`/`driver` on
 //! Windows and `ebpf` on Linux stay opt-in.
 //!

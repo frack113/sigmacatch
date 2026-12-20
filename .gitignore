@@ -13,8 +13,8 @@ config.yaml
 regression_data/
 !docs/regression_data/
 !docs/regression_data/**
-!sigmacatch/tests/fixtures/**/regression_data/
-!sigmacatch/tests/fixtures/**/*.log
+!tools/regressiondata-check/tests/fixtures/**/regression_data/
+!tools/regressiondata-check/tests/fixtures/**/*.log
 !sigma_rules_test/config.yaml
 !sigma_rules_test/regression_data/
 !sigma_rules_test/**/*.log

@@ -2364,10 +2364,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "embed-resource",
- "rayon",
- "serde",
  "serde_json",
- "sigma-regression",
  "sigmacatch-core",
  "sigmacatch-detection",
  "sigmacatch-input-auditd",
@@ -2385,8 +2382,6 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
- "tracing-subscriber",
- "uuid",
 ]
 
 [[package]]
@@ -2624,6 +2619,23 @@ dependencies = [
  "sigmacatch-runner",
  "tempfile",
  "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "sigmacatch-regressiondata-check"
+version = "0.10.2"
+dependencies = [
+ "anyhow",
+ "rayon",
+ "serde",
+ "serde_json",
+ "sigma-regression",
+ "sigmacatch-core",
+ "sigmacatch-detection",
+ "sigmacatch-output-regression",
+ "tempfile",
+ "tracing-subscriber",
  "uuid",
 ]
 

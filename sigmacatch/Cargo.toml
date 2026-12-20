@@ -6,7 +6,7 @@ name = "sigmacatch"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "sigmacatch — Sigma regression collector (single binary, inputs via cargo features and --inputs)"
+description = "sigmacatch — Sigma regression collector (inputs via cargo features and --inputs)"
 license.workspace = true
 
 # Library doc blocks may reference items by their old crate names; keep
@@ -49,10 +49,7 @@ sigmacatch-input-etw-driver = { path = "../collector/etw-driver", optional = tru
 [dependencies]
 anyhow.workspace = true
 async-trait.workspace = true
-rayon.workspace = true
-serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
-sigma-regression = { path = "../common/sigma-regression" }
 sigmacatch-core = { path = "../common/core" }
 sigmacatch-detection = { path = "../detection" }
 sigmacatch-runner = { path = "../runner" }
@@ -72,8 +69,6 @@ tokio = { workspace = true, features = [
   "process",
 ] }
 tracing.workspace = true
-tracing-subscriber.workspace = true
-uuid = { workspace = true, features = ["v4", "serde"] }
 
 [build-dependencies]
 # VERSIONINFO of the Windows executable (build.rs); `llvm-rc` when cross-compiling.

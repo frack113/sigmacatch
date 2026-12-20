@@ -29,6 +29,7 @@ members = [
   "sensor/windows/protocol",
   "persist/evtx",
   "persist/regression",
+  "tools/regressiondata-check",
 ]
 
 # The ebpf probe (sensor/ebpf) is excluded: built separately by build.rs.

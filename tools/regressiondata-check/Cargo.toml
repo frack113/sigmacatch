@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: MIT
+# SPDX-FileCopyrightText: 2026 sigmacatch contributors
+
+[package]
+name = "sigmacatch-regressiondata-check"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "regressiondata-check — replay a Sigma root's regression data against its rules (no collector)"
+license.workspace = true
+
+[lib]
+name = "regressiondata_check"
+doctest = false
+
+[[bin]]
+name = "regressiondata-check"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+rayon.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+sigma-regression = { path = "../../common/sigma-regression" }
+sigmacatch-core = { path = "../../common/core" }
+sigmacatch-detection = { path = "../../detection" }
+sigmacatch-output-regression = { path = "../../persist/regression" }
+tracing-subscriber.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
