@@ -175,13 +175,13 @@ jobs:
           path: sigma
       - name: Download regressiondata-check
         run: |
-          curl -sSfL -o dist.tar.gz \
-            "https://github.com/frack113/sigmacatch/releases/download/${SIGMACATCH_VERSION}/sigmacatch-linux-x86_64.tar.gz"
+          base="https://github.com/frack113/sigmacatch/releases/download/${SIGMACATCH_VERSION}"
           mkdir -p dist
-          # Release tarballs store members with a `./` prefix; the pattern
-          # must carry it, and only the validator is extracted.
-          tar -xzf dist.tar.gz -C dist ./regressiondata-check
-          chmod +x dist/regressiondata-check
+          cd dist
+          curl -sSfLO "$base/regressiondata-check"
+          curl -sSfLO "$base/regressiondata-check.sha256"
+          sha256sum -c regressiondata-check.sha256
+          chmod +x regressiondata-check
       - name: Replay regression data
         working-directory: sigma
         run: ../dist/regressiondata-check --path .

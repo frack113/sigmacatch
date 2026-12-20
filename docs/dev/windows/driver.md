@@ -94,10 +94,10 @@ while Windows Server 2016 and later accept only HLK-tested filter drivers
 ([driver signing offerings](https://learn.microsoft.com/en-us/windows-hardware/drivers/dashboard/driver-signing-offerings)).
 The supported path is a test-signed driver on a host you control:
 
-- each release attaches `sigmacatch-driver-x86_64-unsigned.zip`: the
-  `sigmacatch_driver.sys` image the `Driver` workflow builds with its pinned
-  WDK and LLVM, **unsigned**, with `SHA256SUMS.driver` and a Sigstore bundle
-  like the other archives;
+- each release attaches `sigmacatch_driver.sys`: the image the `Driver`
+  workflow builds with its pinned WDK and LLVM, **unsigned**, with
+  `sigmacatch_driver.sys.sha256` and a Sigstore `sigmacatch_driver.sys.bundle`
+  like the other release binaries;
 - or build it locally, see [Build and load](#build-and-load).
 
 Then, elevated, on a host whose Secure Boot is off in the firmware (the same

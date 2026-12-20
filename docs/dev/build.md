@@ -65,11 +65,23 @@ cargo clippy -p sigmacatch --no-default-features --features auditd,builtin,ebpf 
 A minimal build without the Sysmon tail or EVTX writer remains possible by
 dropping those features; the release ships the standard superset.
 
-The Linux release archive follows the `ubuntu-latest` runner image, so its
+The Linux release binaries follow the `ubuntu-latest` runner image, so their
 glibc requirement moves with that image (Ubuntu 26.04 currently means glibc
 2.42). Build locally on an older LTS if you need broader compatibility. The
-archive contains `sigmacatch-linux-sysmon` (standard) and
-`sigmacatch-linux-ebpf`.
+release ships `sigmacatch-linux-sysmon` (standard), `sigmacatch-linux-ebpf`
+and `regressiondata-check`.
+
+Every release file is a bare binary with a `<file>.sha256` (`sha256sum -c`
+format) and a Sigstore `<file>.bundle` next to it:
+
+```bash
+sha256sum -c sigmacatch-linux-sysmon.sha256
+cosign verify-blob --bundle sigmacatch-linux-sysmon.bundle \
+  --certificate-identity-regexp '^https://github.com/frack113/sigmacatch/' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  sigmacatch-linux-sysmon
+chmod +x sigmacatch-linux-sysmon
+```
 
 `SIGMACATCH_EBPF_OBJECT` may point at a prebuilt probe object. It must be
 built from the current wire format and expose the `EVENTS_ABI_V2` map; an
@@ -155,10 +167,9 @@ The macOS executable cannot be linked from Linux: the `aarch64-apple-darwin`
 and `x86_64-apple-darwin` linkers need the macOS SDK and its frameworks. The C
 dependencies (tree-sitter) do not cross-compile without that SDK either, so the
 macOS CI jobs are the build and test gate; use a Mac for a local build. Releases
-ship two archives, built natively on `macos-latest` (arm64,
+ship two binaries, built natively on `macos-latest` (arm64,
 `aarch64-apple-darwin`) and `macos-15-intel` (x86_64, `x86_64-apple-darwin`):
-`sigmacatch-macos-arm.tar.gz` / `sigmacatch-macos-x86.tar.gz`, each containing
-`sigmacatch-macos-arm` / `sigmacatch-macos-x86`.
+`sigmacatch-macos-arm` and `sigmacatch-macos-x86`.
 
 ## Windows cross-compilation (from Linux)
 

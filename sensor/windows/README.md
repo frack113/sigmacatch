@@ -87,7 +87,7 @@ and friends; the workspace metadata in `Cargo.toml` declares KMDF 1.33.
 ## Load in the test VM
 
 Test-signing only: the project does not sign the driver. Releases attach the
-unsigned image (`sigmacatch-driver-x86_64-unsigned.zip`); the full install,
+unsigned image (`sigmacatch_driver.sys`); the full install,
 with the minifilter `Instances` keys, is in
 [`docs/dev/windows/driver.md`](../../docs/dev/windows/driver.md#distribution).
 
