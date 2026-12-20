@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `regressiondata-check`: a JSON test case that declares `pipelines` or `filters` is replayed like the upstream JSON test — the raw documents, the rules it names compiled with exactly those pipelines and filters (rsigma), none of the embedded pipelines. A broken field mapping now fails the test instead of being resolved natively. (#193)
+
 ## [0.10.0] - 2026-12-20
 
 ### Added

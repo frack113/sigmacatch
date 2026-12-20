@@ -28,12 +28,6 @@ not a commitment, just the current intent.
   already carries `sigmahq/sigmahq-regression-convention.md` describing the same
   pre-#6471 shape. Until schema and #6471 agree, sigmacatch `info.yml` files
   fail the schema and `log`/`raw` cannot join the `type` enum.
-- Apply per-test-case `pipelines`/`filters` during JSON replay.
-  `regressiondata-check` validates those files exist but replays every JSON
-  sample through the single engine built with the embedded pipelines; a test
-  case that declares a field-mapping pipeline or a Sigma filter is never
-  replayed with them, so it cannot be replayed faithfully. See also the
-  global-filter item under [Sigma specification](#sigma-specification).
 - Close the parity gaps between `regressiondata-check` and the SigmaHQ
   runner ([#210](https://github.com/frack113/sigmacatch/issues/210)): legacy
   `info.yml` schema until #6471 lands, an entry with no `test_cases`,
@@ -80,8 +74,8 @@ be spec-complete.
 - Apply global filter rules. `filter:` documents are dropped, counted and
   warned about (zero in the corpus today), but not applied: the rules they
   target evaluate without their filter conditions. The regression-data side is
-  the practical hook — see the per-test-case `filters` item under
-  [Regression data](#regression-data). v2.2.0 adds `filter.rules: any`.
+  the practical hook: `regressiondata-check` already applies a JSON test
+  case's `filters` (#193). v2.2.0 adds `filter.rules: any`.
 - Route service-less generic `category: network` rules. The generic network
   logsource is routed for its two taxonomy services (`connection` → Sysmon
   EID 3, `dns` → EID 22); a rule that omits the service should cover both,

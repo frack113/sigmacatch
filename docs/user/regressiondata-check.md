@@ -263,9 +263,11 @@ master `5ba74f2` and on the head of
   (`cisco_cli_dot1x_disabled`) fails instead of being skipped; `match_count`
   is exact; `info.yml` sequences must use the 4-space style; the auxiliary
   `.json` must be valid.
-- **Not covered.** The `pipelines`/`filters` of JSON test cases are checked to
-  exist but never applied: sigmacatch resolves the fields natively, so the
-  `sigma convert` path the upstream JSON tests exercise is not tested.
+- **JSON test cases with `pipelines`/`filters`** are replayed like the upstream
+  JSON test: raw documents, the rule compiled with exactly those pipelines and
+  filters (see [Validation](../regression_data/validation.md)). A JSON case
+  that declares none is replayed through sigmacatch's own field resolution,
+  where upstream converts it `--without-pipeline`.
 
 The corpus is Windows only (474 EVTX and 3 JSON cases), so this says nothing
 yet about `.log`, NDJSON or correlation entries.
