@@ -4,9 +4,10 @@
 use super::*;
 use async_trait::async_trait;
 use sigmacatch_core::regression::DataFormat;
-use sigmacatch_core::types::{Alert, ChannelResolver, EventProducer, ProducerError};
+use sigmacatch_core::types::{Alert, ChannelResolver, Event, EventProducer, ProducerError};
 use std::collections::HashMap;
 use tempfile::tempdir;
+use tokio::sync::mpsc;
 
 #[derive(Default)]
 struct TestSink;

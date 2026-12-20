@@ -7,6 +7,7 @@
 //! Each input implements [`CollectorKind`] (defined in `sigmacatch-core`, so
 //! the input crates never depend on this crate or the detection engine).
 
+mod drive;
 mod fan_in;
 
 pub use fan_in::FanIn;
@@ -18,12 +19,10 @@ use anyhow::Result;
 use sigmacatch_core::config::{CliArgs, Config};
 use sigmacatch_core::regression::{RegressionSink, RegressionSinkFactory};
 use sigmacatch_core::repo::SigmaRepo;
-use sigmacatch_core::rule::SigmahqRules;
-use sigmacatch_core::types::{CollectorKind, Event};
+use sigmacatch_core::rule::{LoadStats, SigmahqRules};
+use sigmacatch_core::types::CollectorKind;
 use sigmacatch_detection::{CorrelationOptions, DetectionEngine};
-use tokio::signal;
-use tokio::sync::mpsc;
-use tracing::{error, info, warn};
+use tracing::{info, warn};
 use uuid::Uuid;
 
 #[cfg(windows)]
@@ -201,54 +200,142 @@ pub async fn run_with_cli<C: CollectorKind>(
     let sigma_repo_path = Path::new(&config.git.sigma_repo_path).to_path_buf();
     let (sigma_repo, branch_name, mut regression) =
         bootstrap_repo_regression(&config, &sigma_repo_path, factory).await?;
-    let push_branch = branch_name.clone();
 
     regression.set_author(config.git.author.clone());
     regression.set_max_failed_cycles(config.regression.max_failed_cycles);
     regression.set_format(kind.regression_format());
     regression.set_add_json_output(config.regression.add_json_output);
 
-    let existing_rules: HashSet<Uuid> = if cli.all_rules {
-        HashSet::new()
-    } else {
-        let mut existing: HashSet<Uuid> = regression.active_rule_ids().into_iter().collect();
-        if !existing.is_empty() {
-            info!(
-                "{} rules with existing regression data (skipped)",
-                existing.len()
-            );
+    let existing_rules = existing_rule_ids(&cli, &config, regression.as_ref(), &sigma_repo);
+    let rules = load_rules(&mut config, &sigma_repo_path, &existing_rules)?;
+
+    let custom_map = sigmacatch_core::config::load_custom_channel_mapping(
+        PathBuf::from("custom_channels.yaml").as_path(),
+    );
+    let mut engine = DetectionEngine::new_with_correlation_options(
+        &rules,
+        config.hir_cache.as_ref().map(PathBuf::from),
+        &config.engine,
+        &config.placeholders,
+        correlation_options(&config),
+    )?;
+    let live = kind.live_capture();
+    engine.set_live_correlation_clock(live);
+    let cycle_channels = match kind.channels(&engine, &custom_map) {
+        Some(channels) => {
+            if channels.is_empty() {
+                warn!("0 channels resolved — nothing to collect");
+                return Ok(());
+            }
+            channels
         }
-        if !config.git.is_offline() {
-            match sigma_repo
-                .pending_regression_rule_ids(sigmacatch_core::evtx_reader::evtx_blob_has_records)
-            {
-                Ok(pending) => {
-                    if !pending.is_empty() {
-                        let before = existing.len();
-                        existing.extend(pending);
-                        info!(
-                            "{} rules with regression data on pending sigmacatch/* branches (skipped)",
-                            existing.len() - before
-                        );
-                    }
-                }
-                Err(e) => {
-                    warn!(
-                        "Failed to scan pending sigmacatch/* branches for existing regression data: {}",
-                        e
+        None => Vec::new(),
+    };
+
+    let (shutdown_tx, mut shutdown_rx) = drive::spawn_shutdown_watchers(live, &config.stop_file);
+
+    sigmacatch_core::regression::clean_partial_artifacts(&sigma_repo_path.join("regression_data"));
+
+    let mut collection =
+        drive::spawn_collector(kind.build(&cycle_channels)?, live, shutdown_rx.clone());
+    info!(
+        "{} started ({})",
+        kind.name(),
+        if live {
+            "live capture"
+        } else {
+            "one-shot EVTX"
+        }
+    );
+
+    let mut upload = drive::Upload {
+        repo: &sigma_repo,
+        branch: &branch_name,
+        branch_pushed: false,
+    };
+    let pipeline = drive::drive(
+        live,
+        Pipeline {
+            engine,
+            rules,
+            regression,
+        },
+        &mut collection.rx,
+        &shutdown_tx,
+        &mut shutdown_rx,
+        &mut upload,
+        cli.max_runs,
+    )
+    .await;
+    drive::final_flush(
+        collection,
+        pipeline,
+        &mut upload,
+        kind.propagate_final_flush_error(),
+    )
+    .await?;
+
+    info!("{} finished", kind.name());
+    Ok(())
+}
+
+/// Rules to leave out of the capture: those with regression data on disk
+/// and, unless offline, on a pending `sigmacatch/*` branch. Empty with
+/// `--all-rules`.
+fn existing_rule_ids(
+    cli: &CliArgs,
+    config: &Config,
+    regression: &dyn RegressionSink,
+    sigma_repo: &SigmaRepo,
+) -> HashSet<Uuid> {
+    if cli.all_rules {
+        return HashSet::new();
+    }
+    let mut existing: HashSet<Uuid> = regression.active_rule_ids().into_iter().collect();
+    if !existing.is_empty() {
+        info!(
+            "{} rules with existing regression data (skipped)",
+            existing.len()
+        );
+    }
+    if !config.git.is_offline() {
+        match sigma_repo
+            .pending_regression_rule_ids(sigmacatch_core::evtx_reader::evtx_blob_has_records)
+        {
+            Ok(pending) => {
+                if !pending.is_empty() {
+                    let before = existing.len();
+                    existing.extend(pending);
+                    info!(
+                        "{} rules with regression data on pending sigmacatch/* branches (skipped)",
+                        existing.len() - before
                     );
                 }
             }
+            Err(e) => {
+                warn!(
+                    "Failed to scan pending sigmacatch/* branches for existing regression data: {}",
+                    e
+                );
+            }
         }
-        existing
-    };
+    }
+    existing
+}
 
+/// Load the rules under `sigma_repo_path` minus `existing`, apply the
+/// configured filters and log the load statistics. Fails when no rule is left.
+fn load_rules(
+    config: &mut Config,
+    sigma_repo_path: &Path,
+    existing: &HashSet<Uuid>,
+) -> Result<SigmahqRules> {
     let mut rules = SigmahqRules::new_from_path_with_correlations(
-        &sigma_repo_path,
-        correlation_load_config(&config),
+        sigma_repo_path,
+        correlation_load_config(config),
     )?;
 
-    rules.remove_ids(&existing_rules);
+    rules.remove_ids(existing);
 
     config.filter.normalize();
     let rules = rules.filter(config.filter.clone());
@@ -257,7 +344,7 @@ pub async fn run_with_cli<C: CollectorKind>(
     info!(
         "Loaded {} rules ({} skipped by existing regression, {} filtered by product, {} filtered by status, {} filtered by level, {} filtered by author, {} rule files failed to parse, {} rules ignore their timeframe, {} correlation rules dropped, {} correlations kept, {} correlation rules skipped, {} filter rules dropped, {} generic network rules out of scope)",
         stats.rules_loaded,
-        existing_rules.len(),
+        existing.len(),
         stats.rules_filtered_product,
         stats.rules_filtered_status,
         stats.rules_filtered_level,
@@ -275,6 +362,12 @@ pub async fn run_with_cli<C: CollectorKind>(
         stats.network_rules_out_of_scope,
     );
 
+    ensure_rules_loaded(config, stats)?;
+    Ok(rules)
+}
+
+/// Fail when the filters left no rule to capture.
+fn ensure_rules_loaded(config: &Config, stats: &LoadStats) -> Result<()> {
     if stats.rules_loaded == 0 {
         anyhow::bail!(
             "0 rules loaded — the filter config (product={}, min_status={:?}, min_level={:?}, author={:?}) is too restrictive. \
@@ -285,346 +378,6 @@ pub async fn run_with_cli<C: CollectorKind>(
             config.filter.author,
         );
     }
-
-    let custom_map = sigmacatch_core::config::load_custom_channel_mapping(
-        PathBuf::from("custom_channels.yaml").as_path(),
-    );
-    let mut engine = DetectionEngine::new_with_correlation_options(
-        &rules,
-        config.hir_cache.as_ref().map(PathBuf::from),
-        &config.engine,
-        &config.placeholders,
-        correlation_options(&config),
-    )?;
-    engine.set_live_correlation_clock(kind.live_capture());
-    let cycle_channels = match kind.channels(&engine, &custom_map) {
-        Some(channels) => {
-            if channels.is_empty() {
-                warn!("0 channels resolved — nothing to collect");
-                return Ok(());
-            }
-            channels
-        }
-        None => Vec::new(),
-    };
-
-    let (shutdown_tx, mut shutdown_rx) = tokio::sync::watch::channel(false);
-    let stx = shutdown_tx.clone();
-    tokio::spawn(async move {
-        if let Err(e) = signal::ctrl_c().await {
-            warn!("Failed to register Ctrl+C handler: {}", e);
-            return;
-        }
-        info!("Ctrl+C received, shutting down…");
-        let _ = stx.send(true);
-    });
-    info!("Ctrl+C handler registered");
-
-    // Stop-file control: while the configured file exists, the collector is
-    // stopped gracefully on the next poll (drain + flush + commit). This is the
-    // signal the skill's `stop-capture` uses to end a continuous (`-r 0`) run
-    // without a hard kill that would lose the in-flight cycle's regression data.
-    if kind.live_capture() && !config.stop_file.is_empty() {
-        let stop_tx = shutdown_tx.clone();
-        let stop_rx = shutdown_rx.clone();
-        let stop_file = config.stop_file.clone();
-        let poll = std::time::Duration::from_millis(500);
-        tokio::spawn(async move {
-            loop {
-                tokio::time::sleep(poll).await;
-                if *stop_rx.borrow() {
-                    break; // shutting down for another reason
-                }
-                if Path::new(&stop_file).exists() {
-                    info!("Stop file detected ({}), shutting down", stop_file);
-                    let _ = stop_tx.send(true);
-                    break;
-                }
-            }
-        });
-    }
-
-    let output_base = sigma_repo_path.join("regression_data");
-
-    sigmacatch_core::regression::clean_partial_artifacts(&output_base);
-
-    // 10 000 events of headroom is ~10x less buffered memory than the old
-    // 100 000 cap while keeping the same backpressure semantics: the
-    // collector blocks on `try_send`/`blocking_send` once the channel fills,
-    // and the 30 s generation cycles drain it well before a live channel
-    // fills 10 000 events.
-    let (tx, mut rx) = mpsc::channel::<Event>(10_000);
-    let collector_stop = shutdown_rx.clone();
-    let collector = kind.build(&cycle_channels)?;
-    // In live mode keep a clone of the sender so the channel stays open after
-    // the collector finishes (the final-flush drain closes it later).  In
-    // one-shot mode the sender moves into the collector — when its run()
-    // returns the sender is dropped and `rx.recv()` yields None to signal
-    // completion.
-    let main_tx = if kind.live_capture() {
-        Some(tx.clone())
-    } else {
-        None
-    };
-    let collector_handle = tokio::spawn(async move {
-        if let Err(e) = collector.run(tx, collector_stop).await {
-            warn!("Collector finished with error: {}", e);
-        }
-    });
-    info!(
-        "{} started ({})",
-        kind.name(),
-        if kind.live_capture() {
-            "live capture"
-        } else {
-            "one-shot EVTX"
-        }
-    );
-
-    let mut branch_pushed = false;
-    let max_runs = cli.max_runs;
-    let mut runs_completed: u32 = 0;
-
-    // Taken by the generation task each cycle and put back when it returns;
-    // `None` while generating (events buffer in the channel meanwhile) or
-    // after a fatal generation failure.
-    let mut pipeline_slot: Option<Pipeline> = Some(Pipeline {
-        engine,
-        rules,
-        regression,
-    });
-
-    if kind.live_capture() {
-        // ── Live capture: generation at 30 s intervals ────────────────────
-        let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
-        interval.tick().await; // skip immediate first tick
-        let mut dropped_while_generating = 0u64;
-        loop {
-            tokio::select! {
-                _ = shutdown_rx.changed() => {
-                    info!("Shutting down…");
-                    break;
-                }
-                event = rx.recv() => {
-                    match event {
-                        Some(event) => {
-                            if let Some(pipeline) = pipeline_slot.as_mut() {
-                                if tracing::enabled!(tracing::Level::DEBUG) {
-                                    let product =
-                                        event.event_json.get("product").map(|v| v.to_string());
-                                    tracing::debug!("event received (product={:?})", product);
-                                }
-                                pipeline.engine.put_event(event);
-                            } else {
-                                // Pipeline is being generated; log and count dropped events.
-                                dropped_while_generating += 1;
-                                if dropped_while_generating == 1 {
-                                    warn!("Pipeline generation in progress — incoming events will be dropped until generation completes");
-                                }
-                            }
-                        }
-                        None => break, // channel closed (should not happen in live mode)
-                    }
-                }
-                _ = interval.tick() => {
-                    let Some(taken) = pipeline_slot.take() else {
-                        continue;
-                    };
-                    match tokio::task::spawn_blocking(move || process_and_generate(taken)).await {
-                        Ok((returned, batches)) => {
-                            pipeline_slot = Some(returned);
-                            runs_completed += 1;
-                            info!("Cycle {} completed", runs_completed);
-
-                            if dropped_while_generating > 0 {
-                                warn!("Dropped {} events while pipeline was generating", dropped_while_generating);
-                                dropped_while_generating = 0;
-                            }
-
-                            if !batches.is_empty() {
-                                let shutdown = shutdown_rx.clone();
-                                let _ = upload_regression(
-                                    &sigma_repo,
-                                    batches,
-                                    &mut branch_pushed,
-                                    &push_branch,
-                                    &move || *shutdown.borrow(),
-                                );
-                            }
-                        }
-                        Err(e) => {
-                            error!("Generation task failed (panicked): {}", e);
-                            let _ = shutdown_tx.send(true);
-                            break;
-                        }
-                    }
-
-                    if let Some(limit) = max_runs
-                        && runs_completed >= limit {
-                        info!("Reached max-runs limit ({}), shutting down", limit);
-                        let _ = shutdown_tx.send(true);
-                        break;
-                    }
-                }
-            }
-        }
-    } else {
-        // ── One-shot (e.g. EVTX file input): run until channel closes ─────
-        // Generate periodically to bound memory usage.
-        let mut one_shot_interval = tokio::time::interval(std::time::Duration::from_secs(30));
-        one_shot_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        one_shot_interval.tick().await; // skip immediate first tick
-        let mut one_shot_runs: u32 = 0;
-        let mut dropped_while_generating = 0u64;
-
-        loop {
-            tokio::select! {
-                _ = shutdown_rx.changed() => {
-                    info!("Shutting down…");
-                    break;
-                }
-                event = rx.recv() => {
-                    match event {
-                        Some(event) => {
-                            if let Some(pipeline) = pipeline_slot.as_mut() {
-                                pipeline.engine.put_event(event);
-                            } else {
-                                dropped_while_generating += 1;
-                                if dropped_while_generating == 1 {
-                                    warn!("Pipeline generation in progress — incoming events will be dropped until generation completes");
-                                }
-                            }
-                        }
-                        None => break, // collector finished (channel closed)
-                    }
-                }
-                _ = one_shot_interval.tick() => {
-                    let Some(taken) = pipeline_slot.take() else {
-                        continue;
-                    };
-                    match tokio::task::spawn_blocking(move || process_and_generate(taken)).await {
-                        Ok((returned, batches)) => {
-                            pipeline_slot = Some(returned);
-                            one_shot_runs += 1;
-                            info!("One-shot cycle {} completed", one_shot_runs);
-
-                            if dropped_while_generating > 0 {
-                                warn!("Dropped {} events while pipeline was generating", dropped_while_generating);
-                                dropped_while_generating = 0;
-                            }
-
-                            if !batches.is_empty() {
-                                let _ = upload_regression(
-                                    &sigma_repo,
-                                    batches,
-                                    &mut branch_pushed,
-                                    &push_branch,
-                                    &|| false,
-                                );
-                            }
-                        }
-                        Err(e) => {
-                            error!("Generation task failed (panicked): {}", e);
-                            let _ = shutdown_tx.send(true);
-                            break;
-                        }
-                    }
-
-                    if let Some(limit) = max_runs
-                        && one_shot_runs >= limit {
-                        info!("Reached max-runs limit ({}), shutting down", limit);
-                        let _ = shutdown_tx.send(true);
-                        break;
-                    }
-                }
-            }
-        }
-    }
-
-    info!("Final flush — draining remaining events");
-    let collector_stop = std::time::Duration::from_secs(10);
-    let collector_abort = collector_handle.abort_handle();
-    match tokio::time::timeout(collector_stop, async {
-        // Drop the sender reference held by the main task so the channel
-        // closes as soon as the collector stops — this lets the drain
-        // complete immediately instead of waiting for the 5s timeout.
-        drop(main_tx);
-        collector_handle.await
-    })
-    .await
-    {
-        Ok(join_result) => {
-            if let Err(e) = join_result {
-                warn!("Collector task join error: {}", e);
-            }
-        }
-        Err(_) => {
-            warn!(
-                "Collector did not stop within {:?} — aborting",
-                collector_stop
-            );
-            collector_abort.abort();
-        }
-    }
-
-    let Some(mut pipeline) = pipeline_slot.take() else {
-        warn!("Generation state lost — skipping final flush");
-        info!("{} finished", kind.name());
-        return Ok(());
-    };
-
-    let drain_stop = std::time::Duration::from_secs(5);
-    match tokio::time::timeout(drain_stop, async {
-        while let Some(event) = rx.recv().await {
-            pipeline.engine.put_event(event);
-        }
-    })
-    .await
-    {
-        Ok(()) => {}
-        Err(_) => {
-            warn!(
-                "Event drain timed out — dropping {} buffered events",
-                rx.len()
-            );
-        }
-    }
-    drop(rx);
-
-    let batches = match tokio::task::spawn_blocking(move || process_and_generate(pipeline)).await {
-        Ok((_, batches)) => batches,
-        Err(e) => {
-            error!("Final generation task failed (panicked): {}", e);
-            Vec::new()
-        }
-    };
-    if !batches.is_empty() {
-        // Final flush: never abort the promised last commit/push.
-        // Live mode: log errors and exit cleanly (generated files persist on disk;
-        // will be retried on next run if push failed).
-        // One-shot mode: propagate to preserve the process exit code.
-        if kind.propagate_final_flush_error() {
-            upload_regression(
-                &sigma_repo,
-                batches,
-                &mut branch_pushed,
-                &push_branch,
-                &|| false,
-            )?;
-        } else {
-            if let Err(e) = upload_regression(
-                &sigma_repo,
-                batches,
-                &mut branch_pushed,
-                &push_branch,
-                &|| false,
-            ) {
-                error!("Final flush failed to commit/push regression data: {}", e);
-            }
-        }
-    }
-
-    info!("{} finished", kind.name());
     Ok(())
 }
 
@@ -665,17 +418,7 @@ fn run_dry(config: &Config) -> Result<()> {
     )?;
     let rules = rules.filter(config.filter.clone());
     let stats = rules.stats();
-
-    if stats.rules_loaded == 0 {
-        anyhow::bail!(
-            "0 rules loaded — the filter config (product={}, min_status={:?}, min_level={:?}, author={:?}) is too restrictive. \
-             Adjust filter.* filters in config.yaml or load rules with matching metadata.",
-            config.filter.product,
-            config.filter.min_status,
-            config.filter.min_level,
-            config.filter.author,
-        );
-    }
+    ensure_rules_loaded(config, stats)?;
 
     // Honour the HIR cache like the real run path does, so a dry-run exercises
     // the cache instead of always recompiling. A cache that loads cleanly is
