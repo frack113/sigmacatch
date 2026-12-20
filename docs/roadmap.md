@@ -4,26 +4,6 @@ Planned evolutions for sigmacatch. Items are listed in no strict order; each
 becomes a tracked change when picked up. The project is WIP, so this list is
 not a commitment, just the current intent.
 
-## CI/CD
-
-- Improve CI/CD. Current required checks are documented in
-  [Contributing](https://github.com/frack113/sigmacatch/blob/main/CONTRIBUTING.md):
-  `cargo fmt --check`, `cargo clippy --all-targets -W warnings`, `cargo test`,
-  the macOS clippy/test pass, the Windows cross-build
-  (`cargo xwin build --release --target x86_64-pc-windows-msvc`), plus
-  `typos`, `zizmor`, markdownlint and `cargo deny`. Scope and concrete
-  improvements still to define.
-
-## Collectors
-
-- Decide the kernel-driver distribution story. The release zip ships the
-  `driver`-feature client binary but not the driver itself, a distributable
-  build needs an EV certificate, and the test VM runs test-signed
-  ([Driver](dev/windows/driver.md)). Choose one: ship a test-signed
-  `sigmacatch.sys` with the test-signing instructions, keep the driver
-  CI-only and document the local build as the supported path, or pursue the
-  certificate.
-
 ## Regression data
 
 - Upstream the `log` and `raw` test types into the SigmaHQ regression

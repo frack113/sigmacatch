@@ -86,7 +86,10 @@ and friends; the workspace metadata in `Cargo.toml` declares KMDF 1.33.
 
 ## Load in the test VM
 
-Test-signing only — a distributable build needs its own EV signature.
+Test-signing only: the project does not sign the driver. Releases attach the
+unsigned image (`sigmacatch-driver-x86_64-unsigned.zip`); the full install,
+with the minifilter `Instances` keys, is in
+[`docs/dev/windows/driver.md`](../../docs/dev/windows/driver.md#distribution).
 
 ```pwsh
 bcdedit /set testsigning on      # reboot required; Secure Boot must be off

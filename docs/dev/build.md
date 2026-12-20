@@ -118,15 +118,17 @@ cargo build --locked --release --target x86_64-pc-windows-msvc   # inside sensor
 ```
 
 The artifact is `sigmacatch_driver.dll`; rename it to `.sys` for the service
-(test-signing required, see the [driver README](https://github.com/frack113/sigmacatch/blob/main/sensor/windows/README.md)).
+(test-signing required, see [Driver distribution](windows/driver.md#distribution)).
+Releases attach the same image, unsigned.
 `.github/workflows/driver.yml` is the gate: it pins WDK 10.0.22621 and LLVM
 17.0.6, and the local [Windows dev VM](windows/vm.md) builds with the same
 settings. Driver and collector both depend on `sensor/windows/protocol/`
 (`sigmacatch-driver-protocol`: wire record + IOCTLs, protocol version 6): a
 mismatched pair logs a warning and the collector runs on ETW alone.
 
-> The Windows CI job builds and clippies both Windows flavours, including
-> `winevt,evtx,etw,driver`. Cross-build the ETW route locally when touching it:
+> The Windows CI job clippies, tests and builds both Windows flavours,
+> including `winevt,evtx,etw,driver`; it is the only CI run of the
+> `#[cfg(windows)]` tests. Cross-build the ETW route locally when touching it:
 > `cargo xwin build --release --target x86_64-pc-windows-msvc -p sigmacatch
 > --no-default-features --features winevt,evtx,etw,driver`.
 
