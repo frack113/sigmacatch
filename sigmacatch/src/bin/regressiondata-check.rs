@@ -787,7 +787,7 @@ fn main() -> anyhow::Result<()> {
                 display_path(&config_path)
             );
         }
-        placeholders.0
+        placeholders.into_inner()
     } else {
         BTreeMap::new()
     };

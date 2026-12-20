@@ -349,7 +349,8 @@ fn github_mode_annotates_the_info_yml_and_writes_the_summary() {
 /// A self-contained root carries the `config.yaml` it was captured with: its
 /// `placeholders:` resolve the `|expand` rules on replay. Without it the rule
 /// is rejected (an unresolved placeholder) and its entry fails; a malformed
-/// block fails the run and names the file.
+/// block fails the run and names the file. The values come from a CSV lookup
+/// table, relative to `config.yaml`.
 #[test]
 fn placeholders_come_from_the_root_config_yaml() {
     let tmp = std::env::temp_dir().join("regressiondata-check-cli-placeholders");
@@ -386,9 +387,15 @@ fn placeholders_come_from_the_root_config_yaml() {
         String::from_utf8_lossy(&out.stdout)
     );
 
+    fs::create_dir_all(sigma.join("lookups")).unwrap();
+    fs::write(
+        sigma.join("lookups").join("administrators.csv"),
+        "account\nadmin\nroot\n",
+    )
+    .unwrap();
     fs::write(
         sigma.join("config.yaml"),
-        "git:\n  offline: true\nplaceholders:\n  Administrators: 'admin, root'\n",
+        "git:\n  offline: true\nplaceholders:\n  Administrators:\n    file: lookups/administrators.csv\n",
     )
     .unwrap();
     let out = run(&["--path", root]);

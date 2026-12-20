@@ -304,17 +304,74 @@ pub struct EngineConfig {
 ///
 /// Keys are placeholder names without the surrounding `%…%`; each value is a
 /// non-empty list of replacement strings. A single string is accepted as a
-/// one-element list, or as a comma-separated list of values. Unconfigured
-/// placeholders stay unresolved, so a rule that uses one is still rejected at
-/// load time.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-#[serde(transparent)]
-pub struct PlaceholderConfig(pub BTreeMap<String, Vec<String>>);
+/// one-element list, or as a comma-separated list of values; a `file:` mapping
+/// reads the values from a CSV lookup table (see [`PlaceholderFile`]), resolved
+/// by [`Self::resolve_files`]. Unconfigured placeholders stay unresolved, so a
+/// rule that uses one is still rejected at load time.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PlaceholderConfig {
+    values: BTreeMap<String, Vec<String>>,
+    /// `file:` entries not yet read; [`Self::resolve_files`] empties it.
+    files: BTreeMap<String, PlaceholderFile>,
+}
+
+/// A placeholder whose values come from one column of a CSV lookup table:
+///
+/// ```yaml
+/// placeholders:
+///   Administrators:
+///     file: lookups/administrators.csv  # relative to config.yaml
+///     column: account                   # optional: the first column
+/// ```
+///
+/// The first row is the header. Cells follow RFC 4180 (a quoted cell may hold
+/// commas and doubled quotes) and are trimmed; empty cells are skipped.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlaceholderFile {
+    /// CSV file, relative to the directory of `config.yaml`.
+    pub file: PathBuf,
+    /// Header of the column holding the values; the first column when unset.
+    #[serde(default)]
+    pub column: Option<String>,
+}
 
 impl PlaceholderConfig {
+    /// The resolved variables, by placeholder name.
+    pub fn into_inner(self) -> BTreeMap<String, Vec<String>> {
+        self.values
+    }
+
+    /// Read the `file:` placeholders, relative to `base` (the directory of
+    /// `config.yaml`), into their values.
+    pub fn resolve_files(&mut self, base: &std::path::Path) -> Result<()> {
+        for (name, source) in std::mem::take(&mut self.files) {
+            let path = base.join(&source.file);
+            let text = std::fs::read_to_string(&path).map_err(|e| {
+                ConfigError::Invalid(format!(
+                    "config: placeholder '{name}': cannot read {}: {e}",
+                    path.display()
+                ))
+            })?;
+            let values = csv_column(&text, source.column.as_deref()).map_err(|reason| {
+                ConfigError::Invalid(format!(
+                    "config: placeholder '{name}': {}: {reason}",
+                    path.display()
+                ))
+            })?;
+            self.values.insert(name, values);
+        }
+        Ok(())
+    }
+
     /// Reject names and values the placeholder pipeline cannot use.
     pub fn validate(&self) -> Result<()> {
-        for (name, values) in &self.0 {
+        if let Some(name) = self.files.keys().next() {
+            return Err(ConfigError::Invalid(format!(
+                "config: placeholder '{name}' reads a file that was never loaded"
+            )));
+        }
+        for (name, values) in &self.values {
             if name.is_empty()
                 || name.contains(['%', '*', '?', '\\'])
                 || name.chars().any(char::is_whitespace)
@@ -340,11 +397,81 @@ impl PlaceholderConfig {
     }
 }
 
+/// The non-empty cells of one column of a CSV table whose first row is the
+/// header: `column` names it, the first column when `None`.
+fn csv_column(text: &str, column: Option<&str>) -> std::result::Result<Vec<String>, String> {
+    let mut rows = csv_rows(text.trim_start_matches('\u{feff}'))?.into_iter();
+    let header = rows.next().ok_or("empty file, no header row")?;
+    let index = match column {
+        None => 0,
+        Some(column) => header
+            .iter()
+            .position(|cell| cell == column)
+            .ok_or_else(|| format!("no column '{column}' in the header {header:?}"))?,
+    };
+    let values: Vec<String> = rows
+        .filter_map(|row| row.into_iter().nth(index))
+        .filter(|cell| !cell.is_empty())
+        .collect();
+    if values.is_empty() {
+        return Err("the column holds no value".to_string());
+    }
+    Ok(values)
+}
+
+/// Split RFC 4180 CSV into rows of trimmed cells; blank lines are skipped.
+fn csv_rows(text: &str) -> std::result::Result<Vec<Vec<String>>, String> {
+    let mut rows = Vec::new();
+    let mut row: Vec<String> = Vec::new();
+    let mut cell = String::new();
+    let mut quoted = false;
+    let mut chars = text.chars().peekable();
+    let mut finish_row = |row: &mut Vec<String>, cell: &mut String| {
+        row.push(std::mem::take(cell).trim().to_string());
+        if !(row.len() == 1 && row[0].is_empty()) {
+            rows.push(std::mem::take(row));
+        }
+        row.clear();
+    };
+    while let Some(c) = chars.next() {
+        match (quoted, c) {
+            (true, '"') if chars.peek() == Some(&'"') => {
+                chars.next();
+                cell.push('"');
+            }
+            (true, '"') => quoted = false,
+            (true, c) => cell.push(c),
+            (false, '"') if cell.trim().is_empty() => {
+                cell.clear();
+                quoted = true;
+            }
+            (false, ',') => row.push(std::mem::take(&mut cell).trim().to_string()),
+            (false, '\r') if chars.peek() == Some(&'\n') => {}
+            (false, '\n') => finish_row(&mut row, &mut cell),
+            (false, c) => cell.push(c),
+        }
+    }
+    if quoted {
+        return Err("unterminated quoted cell".to_string());
+    }
+    finish_row(&mut row, &mut cell);
+    Ok(rows)
+}
+
+impl Serialize for PlaceholderConfig {
+    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        self.values.serialize(serializer)
+    }
+}
+
 impl Deref for PlaceholderConfig {
     type Target = BTreeMap<String, Vec<String>>;
 
     fn deref(&self) -> &Self::Target {
-        &self.0
+        &self.values
     }
 }
 
@@ -358,27 +485,29 @@ impl<'de> Deserialize<'de> for PlaceholderConfig {
         enum Value {
             One(String),
             Many(Vec<String>),
+            File(PlaceholderFile),
         }
 
-        let raw = BTreeMap::<String, Value>::deserialize(deserializer)?;
-        Ok(Self(
-            raw.into_iter()
-                .map(|(name, value)| {
-                    let values = match value {
-                        // A scalar is commonly a CSV list (`srv-01,srv-02`), the
-                        // same way SigmaHQ documents placeholder values; split
-                        // on commas and trim each item. A literal comma needs
-                        // the list form.
-                        Value::One(value) => value
-                            .split(',')
-                            .map(|item| item.trim().to_string())
-                            .collect(),
-                        Value::Many(values) => values,
-                    };
-                    (name, values)
-                })
-                .collect(),
-        ))
+        let mut config = Self::default();
+        for (name, value) in BTreeMap::<String, Value>::deserialize(deserializer)? {
+            let values = match value {
+                // A scalar is commonly a CSV list (`srv-01,srv-02`), the
+                // same way SigmaHQ documents placeholder values; split on
+                // commas and trim each item. A literal comma needs the list
+                // form.
+                Value::One(value) => value
+                    .split(',')
+                    .map(|item| item.trim().to_string())
+                    .collect(),
+                Value::Many(values) => values,
+                Value::File(file) => {
+                    config.files.insert(name, file);
+                    continue;
+                }
+            };
+            config.values.insert(name, values);
+        }
+        Ok(config)
     }
 }
 
@@ -438,6 +567,11 @@ impl Default for Config {
     }
 }
 
+/// The directory `config.yaml` lives in: the base of its relative paths.
+fn config_dir(path: &std::path::Path) -> &std::path::Path {
+    path.parent().unwrap_or(std::path::Path::new(""))
+}
+
 fn format_config_error(error: serde_yaml::Error) -> ConfigError {
     let mut msg = error.to_string();
     if msg.contains("unknown field")
@@ -485,8 +619,16 @@ impl Config {
             }
         }
 
+        Self::parse_file(path)
+    }
+
+    /// Read and parse `config.yaml`, then read the placeholder lookup files
+    /// it names (relative to its directory).
+    fn parse_file(path: &std::path::Path) -> Result<Self> {
         let yaml = std::fs::read_to_string(path)?;
-        Self::parse_yaml(&yaml)
+        let mut config = Self::parse_yaml(&yaml)?;
+        config.placeholders.resolve_files(config_dir(path))?;
+        Ok(config)
     }
 
     /// Parse `config.yaml`, adding an actionable hint when a removed key is
@@ -521,8 +663,9 @@ impl Config {
             placeholders: PlaceholderConfig,
         }
         let text = std::fs::read_to_string(path)?;
-        let parsed: Placeholders =
+        let mut parsed: Placeholders =
             serde_yaml::from_str(&text).map_err(|e| ConfigError::Format(e.to_string()))?;
+        parsed.placeholders.resolve_files(config_dir(path))?;
         parsed.placeholders.validate()?;
         Ok(parsed.placeholders)
     }
@@ -564,10 +707,9 @@ impl Config {
     /// so the `./sigma` rules can be validated with zero on-disk modification.
     /// `--contrib` is intentionally not applied: dry-run never pushes, so there
     /// is no fork target to enable.
-    pub fn load_for_dry_run(path: &PathBuf, cli: &CliArgs) -> Result<Self> {
+    pub fn load_for_dry_run(path: &std::path::Path, cli: &CliArgs) -> Result<Self> {
         let mut config = if path.exists() {
-            let yaml = std::fs::read_to_string(path)?;
-            Self::parse_yaml(&yaml)?
+            Self::parse_file(path)?
         } else {
             Self::default()
         };
@@ -1711,6 +1853,97 @@ mod tests {
         std::fs::write(&path, "placeholders:\n  '%Servers%': srv\n").unwrap();
         let err = Config::load_placeholders(&path).unwrap_err().to_string();
         assert!(err.contains("placeholder name"), "{err}");
+    }
+
+    #[test]
+    fn csv_column_reads_one_column_under_its_header() {
+        let table = "\u{feff}account,comment\r\n\
+                     admin, built-in\r\n\
+                     \"ops, \"\"root\"\"\",quoted\r\n\
+                     \r\n\
+                     ,empty cell skipped\r\n\
+                     svc-*,\"multi\nline\"\n";
+        assert_eq!(
+            csv_column(table, None).unwrap(),
+            ["admin", "ops, \"root\"", "svc-*"]
+        );
+        assert_eq!(
+            csv_column(table, Some("comment")).unwrap(),
+            ["built-in", "quoted", "empty cell skipped", "multi\nline"]
+        );
+        assert!(
+            csv_column(table, Some("nope"))
+                .unwrap_err()
+                .contains("no column 'nope'")
+        );
+        assert!(
+            csv_column("account\n\n", None)
+                .unwrap_err()
+                .contains("no value")
+        );
+        assert!(csv_column("", None).unwrap_err().contains("no header"));
+        assert!(
+            csv_column("a\n\"open", None)
+                .unwrap_err()
+                .contains("unterminated")
+        );
+    }
+
+    /// A `file:` placeholder reads its CSV relative to `config.yaml`, on every
+    /// load path; a missing file or column fails naming the placeholder.
+    #[test]
+    fn placeholder_files_resolve_against_the_config_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("lookups")).unwrap();
+        std::fs::write(
+            dir.path().join("lookups").join("admins.csv"),
+            "name,role\nadmin,a\nroot,b\n",
+        )
+        .unwrap();
+        let path = dir.path().join("config.yaml");
+        std::fs::write(
+            &path,
+            "git:\n  offline: true\nplaceholders:\n  Administrators:\n    file: lookups/admins.csv\n  \
+             Roles:\n    file: lookups/admins.csv\n    column: role\n  Servers: srv-*\n",
+        )
+        .unwrap();
+        for placeholders in [
+            Config::load_placeholders(&path).unwrap(),
+            Config::load_for_dry_run(&path, &CliArgs::default())
+                .unwrap()
+                .placeholders,
+        ] {
+            assert_eq!(
+                placeholders.get("Administrators").unwrap(),
+                &["admin", "root"]
+            );
+            assert_eq!(placeholders.get("Roles").unwrap(), &["a", "b"]);
+            assert_eq!(placeholders.get("Servers").unwrap(), &["srv-*"]);
+        }
+
+        std::fs::write(
+            &path,
+            "placeholders:\n  Administrators:\n    file: lookups/missing.csv\n",
+        )
+        .unwrap();
+        let err = Config::load_placeholders(&path).unwrap_err().to_string();
+        assert!(
+            err.contains("'Administrators'") && err.contains("missing.csv"),
+            "{err}"
+        );
+
+        std::fs::write(
+            &path,
+            "placeholders:\n  Administrators:\n    file: lookups/admins.csv\n    column: nope\n",
+        )
+        .unwrap();
+        let err = Config::load_placeholders(&path).unwrap_err().to_string();
+        assert!(err.contains("no column 'nope'"), "{err}");
+
+        // Parsed but never resolved: validation refuses it rather than
+        // running with the placeholder silently unset.
+        let parsed = Config::parse_yaml("placeholders:\n  A:\n    file: x.csv\n").unwrap();
+        assert!(parsed.placeholders.validate().is_err());
     }
 
     #[test]
