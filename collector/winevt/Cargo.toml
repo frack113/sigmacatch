@@ -13,15 +13,15 @@ license.workspace = true
 doctest = false
 
 [dependencies]
-async-trait = "0.1.92"
+async-trait.workspace = true
 sigmacatch-core = { path = "../../common/core" }
-tokio = { version = "1.54.2", features = ["rt", "sync"] }
+tokio = { workspace = true, features = ["rt", "sync"] }
 tracing.workspace = true
 
 # The Win32 tail is compiled only on Windows; off Windows the crate still
 # exposes the target-independent idle-reset helper and its unit tests.
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.101.0", features = [
+windows = { workspace = true, features = [
   "Win32_Foundation",
   "Win32_System_Com",
   "Win32_System_EventLog",

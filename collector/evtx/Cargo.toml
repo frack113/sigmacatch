@@ -13,14 +13,14 @@ license.workspace = true
 doctest = false
 
 [dependencies]
-anyhow = "1.0.105"
+anyhow.workspace = true
 sigmacatch-core = { path = "../../common/core" }
 sigmacatch-runner = { path = "../../runner" }
 walkdir = "3.1.1"
 
 [dev-dependencies]
-tempfile = "3.27.0"
-tokio = { version = "1.54.2", features = ["macros", "rt", "sync"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "sync"] }
 
 [lints]
 workspace = true

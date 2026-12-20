@@ -13,16 +13,16 @@ license.workspace = true
 doctest = false
 
 [dependencies]
-anyhow = "1.0.105"
-serde_json = "1.0.157"
+anyhow.workspace = true
+serde_json.workspace = true
 sigma-regression = { path = "../../common/sigma-regression" }
 sigmacatch-core = { path = "../../common/core" }
 sigmacatch-output-evtx = { path = "../evtx" }
 tracing.workspace = true
-uuid = { version = "1.29.3", features = ["v4", "serde"] }
+uuid = { workspace = true, features = ["v4", "serde"] }
 
 [dev-dependencies]
-tempfile = "3.27.0"
+tempfile.workspace = true
 sigmacatch-detection = { path = "../../detection" }
 sigmacatch-runner = { path = "../../runner" }
 

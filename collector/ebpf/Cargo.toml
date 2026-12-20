@@ -34,26 +34,26 @@ ebpf = [
 ]
 
 [dependencies]
-anyhow = { version = "1.0.105", optional = true }
-async-trait = { version = "0.1.92", optional = true }
+anyhow = { workspace = true, optional = true }
+async-trait = { workspace = true, optional = true }
 aya = { version = "0.16.0", optional = true }
 bytemuck = { version = "1.25.2", default-features = false, features = [
   "derive",
 ], optional = true }
-serde_json = { version = "1.0.157", optional = true }
-sha2 = { version = "0.11.3", optional = true }
+serde_json = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
 sigmacatch-core = { path = "../../common/core", optional = true }
 sigmacatch-sysmon-format = { path = "../../common/sysmon-format", optional = true }
-tempfile = { version = "3.27.0", optional = true }
-time = { version = "0.3.55", optional = true }
-tokio = { version = "1.54.2", features = [
+tempfile = { workspace = true, optional = true }
+time = { workspace = true, optional = true }
+tokio = { workspace = true, features = [
   "macros",
   "rt",
   "sync",
   "time",
 ], optional = true }
 tracing = { workspace = true, optional = true }
-uuid = { version = "1.29.3", features = ["v4"], optional = true }
+uuid = { workspace = true, features = ["v4"], optional = true }
 
 [[example]]
 name = "ebpf_parse_check"

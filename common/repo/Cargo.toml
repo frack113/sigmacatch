@@ -13,25 +13,25 @@ license.workspace = true
 doctest = false
 
 [dependencies]
-crc32fast = "1.5.6"
+crc32fast.workspace = true
 flate2 = "1.1.11"
 grit-lib = "0.5.33"
-rayon = "1.12.0"
-sha1 = "0.11.0"
-sha2 = "0.11.3"
+rayon.workspace = true
+sha1.workspace = true
+sha2.workspace = true
 sigma-regression = { path = "../sigma-regression" }
 ssh-key = { version = "0.7.0", features = ["alloc", "ed25519"] }
 thiserror.workspace = true
-tokio = { version = "1.54.2", features = ["rt", "time"] }
+tokio = { workspace = true, features = ["rt", "time"] }
 tracing.workspace = true
-uuid = { version = "1.29.3", features = ["v4"] }
+uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
-anyhow = "1.0.105"
+anyhow.workspace = true
 # ssh-key 0.7 dropped the `rand_core::OsRng` re-export; its tests seed throwaway
 # keys from `getrandom::SysRng` wrapped in `rand_core::UnwrapErr`.
 getrandom = { version = "0.4.4", features = ["sys_rng"] }
-tempfile = "3.27.0"
+tempfile.workspace = true
 
 [lints]
 workspace = true
