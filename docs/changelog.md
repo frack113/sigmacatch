@@ -11,17 +11,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Workspace reorganisation, no change to captures or regression data (#200): every workspace crate lives under `crates/`, keeping its group (`crates/sigmacatch`, `crates/common/*`, `crates/detection`, `crates/runner`, `crates/collector/*`, `crates/persist/*`, `crates/tools/*`); `sensor/` (outside the workspace), the `regression-check` action and `sigma_rules_test/` stay at the root. `regressiondata-check` is its own package, `sigmacatch-regressiondata-check` (`crates/tools/regressiondata-check`; build it with `-p sigmacatch-regressiondata-check`); a new `sigmacatch-sysmon-format` crate (`crates/common/sysmon-format`) holds the Sysmon field renderings every input shared (RFC 3339 times, hex, community ID, DNS type names); `CollectorKind` moves to `sigmacatch_core::types`, so the `evtx` and `macos` inputs no longer depend on the runner; `sigmacatch-repo` and `sigmacatch-output-evtx` no longer depend on `sigma-regression`; shared third-party versions live in `[workspace.dependencies]`; the binary's library exposes one path per item (`sigmacatch::runner` is the runner crate). The largest files are split by concern and their unit tests moved to `tests.rs` files; the runner's tests share one fake input in `crates/runner/tests/`.
 - The argv is parsed once, in `main`: every input reaches the runner through `run_with_cli` (the Windows orchestrator, `--evtx` and macOS called `parse_args` a second time). (#200)
-- Windows: the Event Log channels and the process source merge through the runner's `FanIn`, like the Linux inputs: a source that fails is logged, and the run fails only when every source failed. (#200)
-- `ensure_ssh_host_config` warns when `GIT_SSH` or `GIT_SSH_COMMAND` is set: grit-lib ignores both, so they cannot change the transport. (#200)
+- Windows: the Event Log collector and the process sources (ETW, kernel sensor) merge through the runner's `FanIn`, like the Linux inputs: a source that stops with an error is logged with its name as soon as it stops, while the others keep running; an ETW source that failed to start was not reported before. (#200)
+- `FanIn` runs its sources in a `JoinSet`: aborting it at the end of a run (the final flush's stop timeout) also aborts every source, where the Linux sources used to keep running detached. (#200)
+- `ensure_ssh_host_config` warns when `GIT_SSH` or `GIT_SSH_COMMAND` is set: sigmacatch opens its repositories with an empty environment, so grit-lib never sees them. `core.sshCommand` in the clone's `.git/config` is still honoured. (#200)
 
 ### Fixed
 
-- Release notes are the tag's hand-written section of `docs/changelog.md`; they were a `git-cliff` list of commit subjects. A tag without a changelog section now fails the release before publishing. (#200)
+- Release notes are the tag's hand-written section of `docs/changelog.md`; they were a `git-cliff` list of commit subjects. A tag without a changelog section, or with a version that does not match `Cargo.toml`, now fails the release in a first job, before any build or signing request runs. (#200)
 - `sigmacatch-input-etw-common` declares the `Win32_System_IO` feature of `windows`: a build of the ETW input alone (`--features etw`, without `driver`) failed to compile.
 
 ### Removed
 
-- The background unshallow after a shallow clone: it ran a checkout on a runtime worker while the capture continued; the first push still unshallows, synchronously. (#200)
+- The background unshallow after a shallow clone: it ran a checkout on a runtime worker while the capture continued. In contrib mode the full history is now fetched at startup, before the capture begins (the first push retries it if that fetch failed). (#200)
 - Dead code: the ETW file and classic kernel-logger session modes (the collector only runs real-time sessions), the SSH-mode plumbing of `sigmacatch-repo`, and public items nothing referenced. (#200)
 
 ## [0.10.1] - 2026-12-20

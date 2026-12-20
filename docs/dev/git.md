@@ -26,8 +26,10 @@ Windows and executed directly.
   actionable error.
 - A missing `ssh` binary (Windows without OpenSSH) or a key not accepted by
   GitHub **aborts the run** with the exact cause — there is no fallback.
-- `GIT_SSH` and `GIT_SSH_COMMAND` are not honoured: the `ssh` binary always
-  runs, and a warning names the variable when one is set.
+- `GIT_SSH` and `GIT_SSH_COMMAND` are not honoured: sigmacatch opens its
+  repositories with an empty environment, so grit-lib never sees them, and a
+  warning names the variable when one is set. `core.sshCommand` in the
+  clone's `.git/config` is read from the repository and still replaces `ssh`.
 
 When `git.ssh_key_path` is set, every regression commit is signed with
 pure-Rust ed25519 (`ssh-key`); the `gpgsig` header reproduces
@@ -37,8 +39,10 @@ pure-Rust ed25519 (`ssh-key`); the `gpgsig` header reproduces
 ## Clone
 
 - **Shallow by default** (`git.shallow_clone: true`): the initial clone uses
-  `depth=1` for a fast first run. The first push unshallows the repository
-  (full history) before it pushes, so the push has the ancestors it needs.
+  `depth=1` for a fast first run. With `git.contrib` on, the full history is
+  fetched at startup, before the capture begins, so the push has the
+  ancestors it needs without stalling the capture loop; if that fetch fails,
+  the first push fetches it instead.
 - **Sparse checkout** (`git.sparse_checkout: true`): cone mode materializes
   only `rules/`, `rules-emerging-threats/`, `regression_data/` — the rest of
   the Sigma repo (docs/tools/tests, ~500 MB+) is never written to disk.
