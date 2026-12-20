@@ -18,6 +18,7 @@ use rsigma_eval::pipeline::{Pipeline, parse_pipeline};
 use rsigma_parser::{SigmaCollection, SigmaRule, parse_sigma_yaml};
 use std::collections::HashMap;
 use thiserror::Error;
+use uuid::Uuid;
 
 /// A YAML document handed to [`count_raw_json_matches`], with the label its
 /// errors name (usually the declared path).
@@ -56,14 +57,15 @@ pub enum RawJsonError {
 /// Count, per rule id, the documents of `documents` that `rules` match once
 /// compiled with exactly `pipelines` and `filters`.
 ///
-/// Every rule id of `rules` is present in the result, with 0 when nothing
-/// matched.
+/// Every rule of `rules` whose `id` is a UUID is present in the result, with
+/// 0 when nothing matched. Ids are compared as UUIDs, so their spelling (case)
+/// in the rule file does not matter.
 pub fn count_raw_json_matches(
-    rules: &[SigmaRule],
+    rules: Vec<SigmaRule>,
     pipelines: &[NamedYaml<'_>],
     filters: &[NamedYaml<'_>],
     documents: &[serde_json::Value],
-) -> Result<HashMap<String, usize>, RawJsonError> {
+) -> Result<HashMap<Uuid, usize>, RawJsonError> {
     let pipelines: Vec<Pipeline> = pipelines
         .iter()
         .map(|p| {
@@ -74,8 +76,14 @@ pub fn count_raw_json_matches(
         })
         .collect::<Result<_, _>>()?;
 
+    let mut counts: HashMap<Uuid, usize> = rules
+        .iter()
+        .filter_map(|rule| rule_uuid(rule.id.as_deref()))
+        .map(|id| (id, 0))
+        .collect();
+
     let mut collection = SigmaCollection::new();
-    collection.rules = rules.to_vec();
+    collection.rules = rules;
     for filter in filters {
         let parsed = parse_sigma_yaml(filter.yaml).map_err(|e| RawJsonError::Filter {
             label: filter.label.to_string(),
@@ -95,19 +103,19 @@ pub fn count_raw_json_matches(
         .add_collection_with_pipelines(&collection, &pipelines)
         .map_err(RawJsonError::Compile)?;
 
-    let mut counts: HashMap<String, usize> = rules
-        .iter()
-        .filter_map(|rule| rule.id.clone())
-        .map(|id| (id, 0))
-        .collect();
     for document in documents {
         for result in engine.evaluate(&JsonEvent::borrow(document)) {
-            if let Some(id) = result.header.rule_id {
+            if let Some(id) = rule_uuid(result.header.rule_id.as_deref()) {
                 *counts.entry(id).or_default() += 1;
             }
         }
     }
     Ok(counts)
+}
+
+/// A rule id as a UUID; `None` when absent or not a UUID.
+fn rule_uuid(id: Option<&str>) -> Option<Uuid> {
+    Uuid::parse_str(id?).ok()
 }
 
 #[cfg(test)]
@@ -132,6 +140,10 @@ mod tests {
         parse_sigma_yaml(RULE).unwrap().rules
     }
 
+    fn id() -> Uuid {
+        Uuid::parse_str(ID).unwrap()
+    }
+
     fn documents() -> Vec<serde_json::Value> {
         vec![
             serde_json::json!({"Event": {"EventData": {"CommandLine": "reg add amsi", "User": "alice"}}}),
@@ -144,8 +156,8 @@ mod tests {
 
     #[test]
     fn without_a_pipeline_the_raw_field_does_not_resolve() {
-        let counts = count_raw_json_matches(&rule(), &[], &[], &documents()).unwrap();
-        assert_eq!(counts[ID], 0);
+        let counts = count_raw_json_matches(rule(), &[], &[], &documents()).unwrap();
+        assert_eq!(counts[&id()], 0);
     }
 
     #[test]
@@ -154,8 +166,8 @@ mod tests {
             label: "map.yml",
             yaml: MAPPING,
         }];
-        let counts = count_raw_json_matches(&rule(), &pipelines, &[], &documents()).unwrap();
-        assert_eq!(counts[ID], 2);
+        let counts = count_raw_json_matches(rule(), &pipelines, &[], &documents()).unwrap();
+        assert_eq!(counts[&id()], 2);
     }
 
     #[test]
@@ -168,8 +180,8 @@ mod tests {
             label: "filter.yml",
             yaml: FILTER,
         }];
-        let counts = count_raw_json_matches(&rule(), &pipelines, &filters, &documents()).unwrap();
-        assert_eq!(counts[ID], 1);
+        let counts = count_raw_json_matches(rule(), &pipelines, &filters, &documents()).unwrap();
+        assert_eq!(counts[&id()], 1);
     }
 
     #[test]
@@ -178,15 +190,31 @@ mod tests {
             label: "bad.yml",
             yaml: "transformations: 12",
         }];
-        let err = count_raw_json_matches(&rule(), &bad, &[], &documents()).unwrap_err();
+        let err = count_raw_json_matches(rule(), &bad, &[], &documents()).unwrap_err();
         assert!(err.to_string().contains("bad.yml"), "{err}");
 
         let not_a_filter = [NamedYaml {
             label: "rule.yml",
             yaml: RULE,
         }];
-        let err = count_raw_json_matches(&rule(), &[], &not_a_filter, &documents()).unwrap_err();
+        let err = count_raw_json_matches(rule(), &[], &not_a_filter, &documents()).unwrap_err();
         assert!(err.to_string().contains("rule.yml"), "{err}");
         assert!(err.to_string().contains("no filter document"), "{err}");
+    }
+
+    /// The count is keyed by UUID: a rule whose id is written in uppercase is
+    /// found under the same key as the lowercase spelling.
+    #[test]
+    fn an_uppercase_rule_id_is_counted_under_its_uuid() {
+        let upper = parse_sigma_yaml(&RULE.replace(ID, &ID.to_uppercase()))
+            .unwrap()
+            .rules;
+        let pipelines = [NamedYaml {
+            label: "map.yml",
+            yaml: MAPPING,
+        }];
+        let counts = count_raw_json_matches(upper, &pipelines, &[], &documents()).unwrap();
+        assert_eq!(counts.len(), 1);
+        assert_eq!(counts[&id()], 2);
     }
 }

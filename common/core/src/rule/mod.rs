@@ -906,10 +906,9 @@ impl SigmahqRules {
     /// Drop the correlation with this id; returns true when something was
     /// removed.
     pub fn remove_correlation(&mut self, id: &Uuid) -> bool {
-        let id_str = id.to_string();
         let before = self.correlations.len();
         self.correlations
-            .retain(|c| c.id.as_deref() != Some(id_str.as_str()));
+            .retain(|c| uuid_of(c.id.as_deref()) != Some(*id));
         self.correlation_paths.remove(id);
         let removed = self.correlations.len() != before;
         if removed {
@@ -955,23 +954,21 @@ impl SigmahqRules {
 
     /// Look up a rule by its Sigma `id` UUID.
     pub fn get(&self, id: &Uuid) -> Option<&SigmaRule> {
-        let id_str = id.to_string();
         self.rules
             .iter()
-            .find(|r| r.id.as_deref() == Some(id_str.as_str()))
+            .find(|r| uuid_of(r.id.as_deref()) == Some(*id))
     }
 
     /// Drop the rule with this UUID; returns true when something was removed.
     /// A correlation with the same id is dropped too, as is an internal
     /// base-rule mark on it.
     pub fn remove_id(&mut self, id: &Uuid) -> bool {
-        let id_str = id.to_string();
         let before = self.rules.len();
-        self.rules
-            .retain(|r| r.id.as_deref() != Some(id_str.as_str()));
+        self.rules.retain(|r| uuid_of(r.id.as_deref()) != Some(*id));
         let correlation_removed = self.remove_correlation(id);
         self.rule_paths.remove(id);
-        self.source_digests.remove(&id_str);
+        self.source_digests
+            .retain(|k, _| uuid_of(Some(k)) != Some(*id));
         self.internal_rule_ids.remove(id);
         self.rules.len() != before || correlation_removed
     }
@@ -1028,22 +1025,21 @@ impl SigmahqRules {
             .collect();
         let protected = Self::referenced_base_rule_ids(&self.rules, surviving);
         let covered_base_rules: Vec<Uuid> = ids.intersection(&protected).copied().collect();
-        let ids: std::collections::HashSet<String> = ids
+        let ids: HashSet<Uuid> = ids
             .iter()
             .filter(|id| !protected.contains(id))
-            .map(Uuid::to_string)
+            .copied()
             .collect();
+        // Ids are compared as UUIDs: the spelling (case) in the rule file
+        // must not keep a covered rule loaded.
+        let kept = |id: Option<&str>| uuid_of(id).is_none_or(|id| !ids.contains(&id));
         self.internal_rule_ids.extend(covered_base_rules);
-        self.rules
-            .retain(|r| r.id.as_deref().is_none_or(|id| !ids.contains(id)));
-        self.correlations
-            .retain(|c| c.id.as_deref().is_none_or(|id| !ids.contains(id)));
-        self.rule_paths.retain(|k, _| !ids.contains(&k.to_string()));
-        self.correlation_paths
-            .retain(|k, _| !ids.contains(&k.to_string()));
-        self.source_digests.retain(|k, _| !ids.contains(k));
-        self.internal_rule_ids
-            .retain(|id| !ids.contains(&id.to_string()));
+        self.rules.retain(|r| kept(r.id.as_deref()));
+        self.correlations.retain(|c| kept(c.id.as_deref()));
+        self.rule_paths.retain(|k, _| !ids.contains(k));
+        self.correlation_paths.retain(|k, _| !ids.contains(k));
+        self.source_digests.retain(|k, _| kept(Some(k)));
+        self.internal_rule_ids.retain(|id| !ids.contains(id));
         self.stats.correlations_loaded = self.correlations.len() as u64;
     }
 
@@ -1152,6 +1148,12 @@ impl SigmahqRules {
         }
         to_hex(&hasher.finalize())
     }
+}
+
+/// A rule id as a UUID, whatever its spelling (case) in the rule file;
+/// `None` when absent or not a UUID.
+fn uuid_of(id: Option<&str>) -> Option<Uuid> {
+    Uuid::parse_str(id?).ok()
 }
 
 #[cfg(test)]
@@ -1436,6 +1438,31 @@ correlation:
         assert!(!set.is_internal_rule(&corr_id));
         assert!(set.remove_correlation(&corr_id));
         assert!(set.correlations().is_empty());
+    }
+
+    /// Rule ids are compared as UUIDs (#219): a rule whose id is written in
+    /// uppercase is found by `get` and dropped by `remove_ids`/`remove_id`.
+    #[test]
+    fn an_uppercase_rule_id_is_found_and_removed_as_a_uuid() {
+        const UPPER: &str = "title: Upper\nid: AAAAAAAA-AAAA-4AAA-9AAA-AAAAAAAAAAAA\nstatus: test\n\
+            level: low\nlogsource:\n  product: windows\ndetection:\n  selection:\n    \
+            EventID: 1\n  condition: selection\n";
+        let id = Uuid::parse_str("aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa").unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let rules_dir = tmp.path().join("sigma").join("rules");
+        fs::create_dir_all(&rules_dir).unwrap();
+        write_rules(&rules_dir, &[("upper.yml", UPPER)]);
+        let load = || SigmahqRules::new_from_path(&tmp.path().join("sigma")).unwrap();
+
+        let mut set = load();
+        assert_eq!(set.get(&id).map(|r| r.title.as_str()), Some("Upper"));
+        set.remove_ids(&std::iter::once(id).collect());
+        assert!(set.rules().is_empty());
+        assert!(set.get(&id).is_none());
+
+        let mut set = load();
+        assert!(set.remove_id(&id));
+        assert!(set.rules().is_empty());
     }
 
     #[test]
