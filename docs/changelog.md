@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Rule ids are compared as UUIDs everywhere — matching alerts, rule lookup and removal, `regressiondata-check` and raw JSON replay: a rule whose `id` is written with uppercase letters keeps its rule path and is counted, instead of falling back to the nil UUID or 0 hits. (#219)
 - Windows EVTX samples: records overwritten in a full circular channel (`retention: false`, the Security log of a busy host) between the read and the export made `EvtExportLog` succeed with 0 records, then retry for 17 s. The writer now checks the channel's oldest record before exporting and after an export that misses records: when a record is gone, the sample (single event or correlation) is written from the captured XML by the pure-Rust writer, without retries; a mismatching export logs its XPath query. (#208)
 
 ### Removed
