@@ -270,8 +270,6 @@ pub struct DetectionEngine {
     stats: EngineStats,
     /// UUID → file path, shared via Arc to avoid cloning on reload.
     rule_paths: Arc<HashMap<Uuid, PathBuf>>,
-    /// rule_id string → Uuid, built once for O(1) lookup in the hot path.
-    rule_id_map: HashMap<String, Uuid>,
     /// Path to the HIR cache file (None = no caching).
     hir_cache_path: Option<PathBuf>,
     /// Engine toggles, re-applied each time the engine is rebuilt.
@@ -560,7 +558,6 @@ impl DetectionEngine {
         }
 
         let rule_paths = Arc::new(rules.rule_paths().clone());
-        let rule_id_map = Self::build_rule_id_map(&rule_paths);
         let internal_rule_ids = rules
             .rules()
             .iter()
@@ -580,7 +577,6 @@ impl DetectionEngine {
             alerts: Vec::new(),
             stats: EngineStats::default(),
             rule_paths,
-            rule_id_map,
             hir_cache_path,
             engine_config: engine_config.clone(),
             correlation,
@@ -631,7 +627,6 @@ impl DetectionEngine {
             .collect();
 
         let rule_paths = Arc::new(rules.rule_paths().clone());
-        let rule_id_map = Self::build_rule_id_map(&rule_paths);
         let internal_rule_ids = rules
             .rules()
             .iter()
@@ -649,7 +644,6 @@ impl DetectionEngine {
                 alerts: Vec::new(),
                 stats: EngineStats::default(),
                 rule_paths,
-                rule_id_map,
                 hir_cache_path: None,
                 engine_config,
                 correlation: None,
@@ -691,7 +685,6 @@ impl DetectionEngine {
         self.engine = engine;
         self.skipped_rules = skipped_rules;
         let rule_paths = rules.rule_paths().clone();
-        self.rule_id_map = Self::build_rule_id_map(&rule_paths);
         self.rule_paths = Arc::new(rule_paths);
         self.internal_rule_ids = rules
             .rules()
@@ -760,7 +753,6 @@ impl DetectionEngine {
 
         self.engine = engine;
         let rule_paths = rules.rule_paths().clone();
-        self.rule_id_map = Self::build_rule_id_map(&rule_paths);
         self.rule_paths = Arc::new(rule_paths);
         Ok(())
     }
@@ -794,16 +786,6 @@ impl DetectionEngine {
         }
         tracing::info!("Loaded HIR cache from {}", path.display());
         engine
-    }
-
-    /// Build the rule_id string → Uuid map from the HashMap keys — already
-    /// parsed UUIDs, so stringifying avoids redundant Uuid::parse_str.
-    fn build_rule_id_map(rule_paths: &HashMap<Uuid, PathBuf>) -> HashMap<String, Uuid> {
-        let mut map: HashMap<String, Uuid> = HashMap::with_capacity(rule_paths.len());
-        for uuid in rule_paths.keys() {
-            map.insert(uuid.to_string(), *uuid);
-        }
-        map
     }
 
     /// Create a fresh rsigma-eval Engine with pipelines + optimizations.
@@ -893,12 +875,10 @@ impl DetectionEngine {
 
     /// Per-field match explanation for diagnostics (`regressiondata-check` deep mode).
     pub fn explain_rule(&self, rule_id: &Uuid, event: &Event) -> Option<serde_json::Value> {
-        let rule_id_str = rule_id.to_string();
-        let compiled = self
-            .engine
-            .rules()
-            .iter()
-            .find(|r| r.id.as_deref() == Some(rule_id_str.as_str()))?;
+        let compiled =
+            self.engine.rules().iter().find(|r| {
+                r.id.as_deref().and_then(|id| Uuid::parse_str(id).ok()) == Some(*rule_id)
+            })?;
         let json_event = JsonEvent::borrow(&event.event_json);
         let explanation = rsigma_eval::explain_rule(compiled, &json_event);
         serde_json::to_value(explanation).ok()
@@ -1054,11 +1034,13 @@ impl DetectionEngine {
         );
         let mut alerts = Vec::with_capacity(matches.len());
         for result in matches {
+            // Parsed, not looked up by its text: the rule file may spell the
+            // id in uppercase (#219).
             let rule_id = result
                 .header
                 .rule_id
                 .as_deref()
-                .and_then(|id| self.rule_id_map.get(id).copied())
+                .and_then(|id| Uuid::parse_str(id).ok())
                 .unwrap_or(Uuid::nil());
             let rule_path = self.rule_paths.get(&rule_id).cloned();
             alerts.push(Alert {
@@ -1683,6 +1665,37 @@ detection:
   condition: selection
 "#
         )
+    }
+
+    /// An alert carries the UUID and the file of its rule even when the rule
+    /// file spells the id in uppercase (#219): it used to fall back to the nil
+    /// UUID, with no rule path.
+    #[test]
+    fn an_uppercase_rule_id_is_attributed_to_its_rule() {
+        let dir = tempfile::tempdir().unwrap();
+        let sigma_dir = dir.path().join("sigma");
+        let rules_dir = sigma_dir.join("rules");
+        fs::create_dir_all(&rules_dir).unwrap();
+        let id = "aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa";
+        fs::write(
+            rules_dir.join("upper.yml"),
+            rule_with_category(&id.to_uppercase(), "wmi_event"),
+        )
+        .unwrap();
+
+        let rules = SigmahqRules::new_from_path(&sigma_dir).unwrap();
+        let mut engine = DetectionEngine::new(&rules).unwrap();
+        let event_json =
+            serde_json::json!({ "Event": { "System": { "EventID": 19 } }, "foo": "bar" });
+        engine.put_events(vec![Event::new(event_json.clone(), event_json, Vec::new())]);
+        engine.process_events();
+        let alerts = engine.get_alerts();
+        assert_eq!(alerts.len(), 1);
+        assert_eq!(alerts[0].rule_id, Uuid::parse_str(id).unwrap());
+        assert_eq!(
+            alerts[0].rule_path.as_deref(),
+            Some(rules_dir.join("upper.yml").as_path())
+        );
     }
 
     fn evaluate_eventid(category: &str, event_id: u32) -> usize {
