@@ -271,11 +271,12 @@ jobs:
       - run: >
           cargo clippy --locked --all-targets
           --no-default-features --features winevt,evtx,etw,driver -- -W warnings
+      # --no-fail-fast: one Windows-only failure must not hide the others.
       - name: Test (workspace, default features)
-        run: cargo test --locked --workspace
+        run: cargo test --locked --workspace --no-fail-fast
       - name: Test (winevt+evtx+etw+driver)
         run: >
-          cargo test --locked -p sigmacatch
+          cargo test --locked --no-fail-fast -p sigmacatch
           --no-default-features --features winevt,evtx,etw,driver
       - name: Build flavours
         shell: bash
