@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Workspace reorganisation, no change to captures or regression data (#200): `regressiondata-check` is its own package, `sigmacatch-regressiondata-check` (`tools/regressiondata-check`; build it with `-p sigmacatch-regressiondata-check`); a new `sigmacatch-sysmon-format` crate (`common/sysmon-format`) holds the Sysmon field renderings every input shared (RFC 3339 times, hex, community ID, DNS type names); `CollectorKind` moves to `sigmacatch_core::types`, so the `evtx` and `macos` inputs no longer depend on the runner; `sigmacatch-repo` and `sigmacatch-output-evtx` no longer depend on `sigma-regression`; shared third-party versions live in `[workspace.dependencies]`; the binary's library exposes one path per item (`sigmacatch::runner` is the runner crate). The largest files are split by concern and their unit tests moved to `tests.rs` files; the runner's tests share one fake input in `runner/tests/`.
+- The argv is parsed once, in `main`: every input reaches the runner through `run_with_cli` (the Windows orchestrator, `--evtx` and macOS called `parse_args` a second time). (#200)
+- Windows: the Event Log channels and the process source merge through the runner's `FanIn`, like the Linux inputs: a source that fails is logged, and the run fails only when every source failed. (#200)
+- `ensure_ssh_host_config` warns when `GIT_SSH` or `GIT_SSH_COMMAND` is set: grit-lib ignores both, so they cannot change the transport. (#200)
+
+### Fixed
+
+- `sigmacatch-input-etw-common` declares the `Win32_System_IO` feature of `windows`: a build of the ETW input alone (`--features etw`, without `driver`) failed to compile.
+
+### Removed
+
+- The background unshallow after a shallow clone: it ran a checkout on a runtime worker while the capture continued; the first push still unshallows, synchronously. (#200)
+- Dead code: the ETW file and classic kernel-logger session modes (the collector only runs real-time sessions), the SSH-mode plumbing of `sigmacatch-repo`, and public items nothing referenced. (#200)
+
 ## [0.10.1] - 2026-12-20
 
 ### Added

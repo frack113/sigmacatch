@@ -24,12 +24,11 @@ To build it:
 
 ```bash
 # Linux
-cargo build --release -p sigmacatch --bin regressiondata-check
+cargo build --release -p sigmacatch-regressiondata-check
 # Linux, static (needs musl-gcc, package musl-tools)
-cargo build --release --target x86_64-unknown-linux-musl -p sigmacatch \
-  --no-default-features --bin regressiondata-check
+cargo build --release --target x86_64-unknown-linux-musl -p sigmacatch-regressiondata-check
 # Windows
-cargo xwin build --release --target x86_64-pc-windows-msvc -p sigmacatch --bin regressiondata-check
+cargo xwin build --release --target x86_64-pc-windows-msvc -p sigmacatch-regressiondata-check
 ```
 
 ## Usage

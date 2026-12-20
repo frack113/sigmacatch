@@ -63,7 +63,8 @@ A validation run goes like this:
 1. Record the baseline in `~/sigma` (`git log --oneline -1`, current branch,
    `git status`), so any side effect can be undone.
 2. Build on the host:
-   `cargo build --release -p sigmacatch --no-default-features --features auditd,builtin --bin sigmacatch --bin regressiondata-check`.
+   `cargo build --release -p sigmacatch --no-default-features --features auditd,builtin`
+   and `cargo build --release -p sigmacatch-regressiondata-check`.
 3. Upload both binaries to the VM as `sigmacatch-new` and
    `regressiondata-check-new`.
 4. Validate regression data against the VM's **own** clone:
@@ -87,7 +88,7 @@ regression entries are pre-existing data, not collector output.
 
 ## Regenerating the committed auditd fixture
 
-The `passwd -S` sample in `sigmacatch/tests/fixtures/sigma/` was captured on
+The `passwd -S` sample in `tools/regressiondata-check/tests/fixtures/sigma/` was captured on
 this VM. To reproduce it, run
 `sigmacatch --no-default-features --features auditd,builtin` with a filter
 config pointing at the rule, execute `passwd -S`, then stop gracefully with

@@ -44,6 +44,6 @@ regression output get checked end to end — the Linux analogue of the
 
 The committed regression fixtures include one real auditd EXECVE capture of
 `passwd -S` made on that VM; its origin and regeneration steps are documented
-in `sigmacatch/tests/fixtures/sigma/README.md`.
+in `tools/regressiondata-check/tests/fixtures/sigma/README.md`.
 
 Build commands for the Linux features are in [Build — Linux](../build.md#linux).

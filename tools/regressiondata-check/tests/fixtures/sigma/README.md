@@ -2,7 +2,7 @@
 
 Minimal committed Sigma root used by the regression check steps of the
 `linux` CI job
-(`.github/workflows/build.yml`) to validate `regressiondata-check` without
+(`.github/workflows/ci.yml`) to validate `regressiondata-check` without
 cloning SigmaHQ (`sigma/` is gitignored).
 
 Contains two real regression entries, one per supported data format:

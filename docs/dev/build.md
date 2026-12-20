@@ -16,9 +16,11 @@
 
 ## Cargo features
 
-Each build produces one `sigmacatch` binary (plus the standalone
-`regressiondata-check` validator); the **cargo features** select which inputs
-are compiled in, and `--inputs` narrows the Linux set at runtime:
+The `sigmacatch` package builds one `sigmacatch` binary; the **cargo features**
+select which inputs are compiled in, and `--inputs` narrows the Linux set at
+runtime. The standalone `regressiondata-check` validator is its own package,
+`sigmacatch-regressiondata-check` (`tools/regressiondata-check`), with no
+input and no feature:
 
 | Feature | Input | Platform | Default? |
 |---|---|---|---|
@@ -153,11 +155,14 @@ Linux collector; `--no-default-features` is only needed for a minimal build.
 ## Windows
 
 ```bash
-cargo build --release -p sigmacatch                        # winevt + evtx (default)
+cargo build --release -p sigmacatch                        # default: winevt + evtx here
 cargo build --release -p sigmacatch --features etw         # + native ETW (no Sysmon)
 cargo build --release -p sigmacatch --features etw,driver  # + kernel sensor client
 cargo build --release -p sigmacatch --no-default-features --features winevt  # winevt only
 ```
+
+On Windows the default feature set compiles `winevt` and `evtx`; its Linux and
+macOS inputs build as inert stubs there.
 
 The release ships two Windows collector binaries:
 `sigmacatch-windows-sysmon.exe` (`winevt,evtx`, Event Log route) and
@@ -232,7 +237,7 @@ ship two binaries, built natively on `macos-latest` (arm64,
 ## Windows cross-compilation (from Linux)
 
 ```bash
-# default features (winevt + evtx)
+# default features (winevt + evtx on Windows)
 cargo xwin build --release --target x86_64-pc-windows-msvc -p sigmacatch
 # winevt + evtx only (lean)
 cargo xwin build --release --target x86_64-pc-windows-msvc -p sigmacatch \
@@ -241,7 +246,7 @@ cargo xwin build --release --target x86_64-pc-windows-msvc -p sigmacatch \
 cargo xwin build --release --target x86_64-pc-windows-msvc -p sigmacatch \
   --no-default-features --features winevt,etw
 # the standalone validator
-cargo xwin build --release --target x86_64-pc-windows-msvc -p sigmacatch --bin regressiondata-check
+cargo xwin build --release --target x86_64-pc-windows-msvc -p sigmacatch-regressiondata-check
 ```
 
 The resulting binaries are under `target/x86_64-pc-windows-msvc/release/`.

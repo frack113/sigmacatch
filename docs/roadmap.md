@@ -116,9 +116,10 @@ be spec-complete.
 ## Codebase organization
 
 - Review codebase organization. The project is a single Cargo workspace with
-  20 members after the layered reorganisation: `common/` (shared data models and
+  22 members after the layered reorganisation: `common/` (shared data models and
   services), `detection/` (Sigma engine), `runner/` (orchestration),
-  `collector/*` (adapters in) and `persist/*` (adapters out), plus the binary.
+  `collector/*` (adapters in), `persist/*` (adapters out) and `tools/` (the
+  standalone validator), plus the binary.
   Layout is documented in [Dev Layout](dev/layout.md).
   Further structure changes still to define.
 
