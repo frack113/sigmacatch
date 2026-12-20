@@ -6,8 +6,9 @@ Rules Specification v2.1.0 (`event_count`, `value_count`, `temporal`,
 `temporal_ordered`, `value_sum`, `value_avg`, `value_percentile`) plus the
 rsigma-only `value_median` — and five multi-source correlations whose sample
 spans several files (see [Multi-file correlations](#multi-file-correlations)).
-Four detection rules resolve `|expand` placeholders from the `placeholders:`
-block of `config.yaml` (see [Placeholder rules](#placeholder-rules)).
+Four detection rules resolve `|expand` placeholders from CSV lookup tables
+named in the `placeholders:` block of `config.yaml` (see
+[Placeholder rules](#placeholder-rules)).
 
 | Platform | Rules | Log source |
 | --- | --- | --- |
@@ -162,17 +163,19 @@ fails `frack113` twice only, under the usual `pam_faillock` threshold of three.
 ## Placeholder rules
 
 Four detection rules under `rules/<platform>/placeholder/` use `|expand`; their
-values come from the `placeholders:` block of `config.yaml`, which the
-collector and `regressiondata-check` both read. Each platform has one positive
+values come from the CSV lookup tables of `lookups/`, which the `placeholders:`
+block of `config.yaml` names (`file:`, plus `column:` when the values are not
+in the first column). The collector and `regressiondata-check` both read
+them. Each platform has one positive
 rule and one where the placeholder sits in a negated filter — the case an
 unresolved placeholder used to break silently (#129).
 
 | File | Placeholder | Trigger |
 | --- | --- | --- |
-| `rules/linux/placeholder/mr_lnx_exec_probe_expand.yml` | `%LinuxProbes%` (custom name; one exact value, one wildcard) | `/bin/echo mr_ph_echo_probe` and `/bin/echo mr_ph_alt_one`, not `/bin/echo mr_ph_unlisted` |
-| `rules/linux/placeholder/mr_lnx_sshd_invalid_user_not_allowed_expand.yml` | `%SshAllowedProbes%` (wildcard) in `not filter_allowed` | Failed login for `mr_ph_blocked`; `mr_ph_allowed` is filtered |
-| `rules/windows/placeholder/mr_win_failed_logon_admin_expand.yml` | `%Administrators%` (CSV string, two values) | Failed logons for `mr_win_ph_admin` and `mr_win_ph_root` |
-| `rules/windows/placeholder/mr_win_failed_logon_not_service_expand.yml` | `%ServiceAccounts%` (wildcard) in `not filter_service` | Failed logon for any `mr_win_ph_` account but `mr_win_ph_svc1` |
+| `rules/linux/placeholder/mr_lnx_exec_probe_expand.yml` | `%LinuxProbes%` (custom name; `linux_probes.csv`, column `probe`: one exact value, one wildcard) | `/bin/echo mr_ph_echo_probe` and `/bin/echo mr_ph_alt_one`, not `/bin/echo mr_ph_unlisted` |
+| `rules/linux/placeholder/mr_lnx_sshd_invalid_user_not_allowed_expand.yml` | `%SshAllowedProbes%` (`ssh_allowed_probes.csv`, a quoted wildcard) in `not filter_allowed` | Failed login for `mr_ph_blocked`; `mr_ph_allowed` is filtered |
+| `rules/windows/placeholder/mr_win_failed_logon_admin_expand.yml` | `%Administrators%` (`administrators.csv`, two accounts) | Failed logons for `mr_win_ph_admin` and `mr_win_ph_root` |
+| `rules/windows/placeholder/mr_win_failed_logon_not_service_expand.yml` | `%ServiceAccounts%` (`service_accounts.csv`, a wildcard) in `not filter_service` | Failed logon for any `mr_win_ph_` account but `mr_win_ph_svc1` |
 
 The probes are the last section of `probe_ssh.sh` and `probe_windows.py`. The
 samples were captured live on the VMs on 2026-12-20 (the Linux one on UTC),
@@ -183,7 +186,8 @@ not-service rule), so the wildcard values matched and both filters held. The
 writer keeps the first matching event, so each sample holds one event.
 
 Without the `placeholders:` block the four rules are rejected at load time and
-their entries fail as `RULE NOT MATCHED`.
+their entries fail as `RULE NOT MATCHED`; a missing lookup file or column
+fails the load and names the placeholder.
 
 ## Layout
 

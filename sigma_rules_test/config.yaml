@@ -11,11 +11,18 @@ regression:
   correlation: true
   correlation_max_timespan: 15m
   event_count_max: 100
-# Sigma |expand variables of the rules/*/placeholder/ rules. regressiondata-check
-# reads this block too when it replays this root, so the stored samples are
-# checked with the values they were captured with.
+# Sigma |expand variables of the rules/*/placeholder/ rules, read from the CSV
+# lookup tables of lookups/ (relative to this file; header row, first column
+# unless `column:` names another). regressiondata-check reads this block too
+# when it replays this root, so the stored samples are checked with the values
+# they were captured with.
 placeholders:
-  Administrators: "mr_win_ph_admin,mr_win_ph_root"  # CSV form: two values
-  ServiceAccounts: ['mr_win_ph_svc*']
-  LinuxProbes: ['mr_ph_echo_probe', 'mr_ph_alt_*']
-  SshAllowedProbes: ['*invalid user mr_ph_allowed *']
+  Administrators:
+    file: lookups/administrators.csv
+  ServiceAccounts:
+    file: lookups/service_accounts.csv
+  LinuxProbes:
+    file: lookups/linux_probes.csv
+    column: probe
+  SshAllowedProbes:
+    file: lookups/ssh_allowed_probes.csv
