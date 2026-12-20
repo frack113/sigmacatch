@@ -12,12 +12,10 @@ use std::path::PathBuf;
 
 use crate::regression::DataFormat;
 use crate::runner::CollectorKind;
-use crate::types::{Event, EventProducer, ProducerError};
+use crate::types::EventProducer;
 use anyhow::Result;
-use async_trait::async_trait;
 use sigmacatch_core::config::CliArgs;
 use sigmacatch_core::exchange::ChannelResolver;
-use tokio::sync::{mpsc, watch};
 
 #[cfg(feature = "sysmon")]
 use crate::orchestrators::sysmon;
@@ -307,56 +305,6 @@ fn build_collectors(
     Ok(collectors)
 }
 
-struct MultiCollector(Vec<(&'static str, Box<dyn EventProducer>)>);
-
-#[async_trait]
-impl EventProducer for MultiCollector {
-    async fn run(
-        self: Box<Self>,
-        tx: mpsc::Sender<Event>,
-        stop: watch::Receiver<bool>,
-    ) -> Result<(), ProducerError> {
-        let total = self.0.len();
-        if total == 0 {
-            return Err(ProducerError::Message(
-                "no linux log source available".to_string(),
-            ));
-        }
-        let mut handles = Vec::with_capacity(total);
-        for (name, collector) in self.0 {
-            let tx = tx.clone();
-            let stop = stop.clone();
-            handles.push(tokio::spawn(async move {
-                collector
-                    .run(tx, stop)
-                    .await
-                    .map_err(|e| ProducerError::Message(format!("{name}: {e}")))
-            }));
-        }
-        let mut failures = Vec::new();
-        for handle in handles {
-            match handle.await {
-                Ok(Ok(())) => {}
-                Ok(Err(e)) => {
-                    tracing::warn!("collector finished with error: {e}");
-                    failures.push(e);
-                }
-                Err(e) => {
-                    tracing::warn!("collector task panicked");
-                    failures.push(ProducerError::Message(format!(
-                        "collector task panicked: {e}"
-                    )));
-                }
-            }
-        }
-        if failures.len() == total {
-            tracing::error!("all {total} collector(s) failed — no source active anymore");
-            return Err(failures.swap_remove(0));
-        }
-        Ok(())
-    }
-}
-
 struct LinuxCollector {
     sources: Vec<LinuxInput>,
     /// Auto mode may fall back to the legacy tail when the eBPF loader fails.
@@ -381,7 +329,7 @@ impl CollectorKind for LinuxCollector {
     }
 
     fn build(&self, _channels: &[String]) -> Result<Box<dyn EventProducer>> {
-        Ok(Box::new(MultiCollector(build_collectors(
+        Ok(Box::new(sigmacatch_runner::FanIn::new(build_collectors(
             &self.sources,
             self.fallback_sysmon,
         )?)))
@@ -439,7 +387,6 @@ pub async fn run(factory: &dyn crate::RegressionSinkFactory, cli: CliArgs) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::Value as JsonValue;
 
     fn caps(auditd: bool, syslog: bool, sysmon: bool, ebpf: bool) -> Capabilities {
         Capabilities {
@@ -584,137 +531,5 @@ mod tests {
             fallback_sysmon: false,
         };
         assert!(matches!(ebpf.regression_format(), DataFormat::Json));
-    }
-
-    struct FakeProducer {
-        events: usize,
-        fail: bool,
-    }
-
-    impl FakeProducer {
-        fn ok(events: usize) -> Box<Self> {
-            Box::new(FakeProducer {
-                events,
-                fail: false,
-            })
-        }
-
-        fn failing() -> Box<Self> {
-            Box::new(FakeProducer {
-                events: 0,
-                fail: true,
-            })
-        }
-    }
-
-    #[async_trait]
-    impl EventProducer for FakeProducer {
-        async fn run(
-            self: Box<Self>,
-            tx: mpsc::Sender<Event>,
-            stop: watch::Receiver<bool>,
-        ) -> Result<(), ProducerError> {
-            if self.fail {
-                return Err(ProducerError::Message("fake source gone".to_string()));
-            }
-            for _ in 0..self.events {
-                if *stop.borrow() {
-                    break;
-                }
-                tx.send(Event::new(JsonValue::Null, JsonValue::Null, Vec::new()))
-                    .await
-                    .ok();
-            }
-            Ok(())
-        }
-    }
-
-    async fn drain(mut rx: mpsc::Receiver<Event>) -> usize {
-        let mut received = 0;
-        while rx.recv().await.is_some() {
-            received += 1;
-        }
-        received
-    }
-
-    #[tokio::test]
-    async fn test_multi_collector_fans_in_events() {
-        let collectors: Vec<(&'static str, Box<dyn EventProducer>)> =
-            vec![("a", FakeProducer::ok(2)), ("b", FakeProducer::ok(3))];
-        let (tx, rx) = mpsc::channel::<Event>(16);
-        let (_stop_tx, stop_rx) = watch::channel(false);
-
-        Box::new(MultiCollector(collectors))
-            .run(tx, stop_rx)
-            .await
-            .unwrap();
-
-        assert_eq!(drain(rx).await, 5);
-    }
-
-    #[tokio::test]
-    async fn test_multi_collector_empty_bails() {
-        let (tx, _rx) = mpsc::channel::<Event>(16);
-        let (_stop_tx, stop_rx) = watch::channel(false);
-
-        let result = Box::new(MultiCollector(Vec::new())).run(tx, stop_rx).await;
-
-        assert!(result.is_err());
-    }
-
-    #[tokio::test]
-    async fn test_multi_collector_sibling_isolation() {
-        let collectors: Vec<(&'static str, Box<dyn EventProducer>)> = vec![
-            ("bad", FakeProducer::failing()),
-            ("good", FakeProducer::ok(2)),
-        ];
-        let (tx, rx) = mpsc::channel::<Event>(16);
-        let (_stop_tx, stop_rx) = watch::channel(false);
-
-        Box::new(MultiCollector(collectors))
-            .run(tx, stop_rx)
-            .await
-            .unwrap();
-
-        assert_eq!(drain(rx).await, 2);
-    }
-
-    #[tokio::test]
-    async fn test_multi_collector_all_failed_is_error() {
-        let collectors: Vec<(&'static str, Box<dyn EventProducer>)> = vec![
-            ("bad1", FakeProducer::failing()),
-            ("bad2", FakeProducer::failing()),
-        ];
-        let (tx, _rx) = mpsc::channel::<Event>(16);
-        let (_stop_tx, stop_rx) = watch::channel(false);
-
-        let result = Box::new(MultiCollector(collectors)).run(tx, stop_rx).await;
-
-        assert!(result.is_err());
-    }
-
-    #[tokio::test]
-    async fn test_multi_collector_stops_promptly() {
-        let collectors: Vec<(&'static str, Box<dyn EventProducer>)> = vec![
-            ("a", FakeProducer::ok(usize::MAX)),
-            ("b", FakeProducer::ok(usize::MAX)),
-        ];
-        let (tx, rx) = mpsc::channel::<Event>(16);
-        let (stop_tx, stop_rx) = watch::channel(false);
-
-        let drainer = tokio::spawn(drain(rx));
-        let runner =
-            tokio::spawn(
-                async move { Box::new(MultiCollector(collectors)).run(tx, stop_rx).await },
-            );
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        stop_tx.send(true).unwrap();
-
-        tokio::time::timeout(std::time::Duration::from_secs(5), runner)
-            .await
-            .expect("multi collector must exit promptly on stop")
-            .unwrap()
-            .unwrap();
-        drainer.await.unwrap();
     }
 }

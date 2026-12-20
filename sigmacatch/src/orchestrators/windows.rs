@@ -15,11 +15,9 @@ use std::path::PathBuf;
 
 use crate::config::CliArgs;
 use crate::runner::CollectorKind;
-use crate::types::{EventProducer, ProducerError};
+use crate::types::EventProducer;
 use anyhow::Result;
-use async_trait::async_trait;
 use sigmacatch_core::exchange::ChannelResolver;
-use tokio::sync::{mpsc, watch};
 
 fn driver_available() -> bool {
     #[cfg(feature = "driver")]
@@ -63,93 +61,57 @@ impl CollectorKind for WindowsCollector {
     }
 
     fn build(&self, channels: &[String]) -> Result<Box<dyn EventProducer>> {
-        Ok(Box::new(MultiCollector {
-            channels: channels.to_vec(),
-        }))
+        Ok(Box::new(sigmacatch_runner::FanIn::new(sources(channels))))
     }
 }
 
-/// Runs the channel collector and exactly one process source.
-struct MultiCollector {
-    channels: Vec<String>,
+/// The channel collector plus the process sources of this build.
+fn sources(channels: &[String]) -> Vec<(&'static str, Box<dyn EventProducer>)> {
+    let winevt: (&'static str, Box<dyn EventProducer>) = (
+        "winevt",
+        Box::new(crate::orchestrators::channels::EventCollector::new(
+            channels.to_vec(),
+        )),
+    );
+    std::iter::once(winevt).chain(process_sources()).collect()
 }
 
-#[async_trait]
-impl EventProducer for MultiCollector {
-    async fn run(
-        self: Box<Self>,
-        tx: mpsc::Sender<crate::types::Event>,
-        stop: watch::Receiver<bool>,
-    ) -> Result<(), ProducerError> {
-        let mut tasks = tokio::task::JoinSet::new();
-
-        {
-            let tx = tx.clone();
-            let stop = stop.clone();
-            let channels = self.channels.clone();
-            tasks.spawn(async move {
-                Box::new(crate::orchestrators::channels::EventCollector::new(
-                    channels,
-                ))
-                .run(tx, stop)
-                .await
-            });
-        }
-
-        // One pid → image map for the whole run: the kernel sensor fills it at
-        // process start, the ETW mappers read it for the events that only
-        // carry a pid.
-        #[cfg(feature = "etw")]
-        let images = crate::orchestrators::etw_process::ImageCache::new();
-        let use_driver = driver_available();
-        if use_driver {
-            #[cfg(feature = "driver")]
-            {
-                let tx = tx.clone();
-                let stop = stop.clone();
-                let images = images.clone();
-                tasks.spawn(async move {
-                    Box::new(crate::orchestrators::etw_driver::EventCollector::new(
-                        images,
-                    ))
-                    .run(tx, stop)
-                    .await
-                });
-            }
-            // The main ETW session keeps supplying the events the kernel
-            // sensor cannot report (network connections, DNS queries).
-            #[cfg(feature = "etw")]
-            {
-                let tx = tx.clone();
-                let stop = stop.clone();
-                let images = images.clone();
-                tasks.spawn(async move {
-                    Box::new(crate::orchestrators::etw::EventCollector::main_only(images))
-                        .run(tx, stop)
-                        .await
-                });
-            }
-        } else {
-            #[cfg(feature = "etw")]
-            {
-                let tx = tx.clone();
-                let stop = stop.clone();
-                let images = images.clone();
-                tasks.spawn(async move {
-                    Box::new(crate::orchestrators::etw::EventCollector::new(images))
-                        .run(tx, stop)
-                        .await
-                });
-            }
-        }
-
-        while let Some(result) = tasks.join_next().await {
-            if let Err(error) = result {
-                tracing::warn!("collector task failed: {error}");
-            }
-        }
-        Ok(())
+/// Exactly one process source: the kernel sensor when it is loaded (with the
+/// ETW main session for network and DNS), the ETW sessions otherwise.
+#[cfg(feature = "etw")]
+fn process_sources() -> Vec<(&'static str, Box<dyn EventProducer>)> {
+    // One pid → image map for the whole run: the kernel sensor fills it at
+    // process start, the ETW mappers read it for the events that only carry a
+    // pid.
+    let images = crate::orchestrators::etw_process::ImageCache::new();
+    // `driver` implies `etw`.
+    #[cfg(feature = "driver")]
+    if driver_available() {
+        // The main ETW session keeps supplying the events the kernel sensor
+        // cannot report (network connections, DNS queries).
+        return vec![
+            (
+                "driver",
+                Box::new(crate::orchestrators::etw_driver::EventCollector::new(
+                    images.clone(),
+                )),
+            ),
+            (
+                "etw",
+                Box::new(crate::orchestrators::etw::EventCollector::main_only(images)),
+            ),
+        ];
     }
+    vec![(
+        "etw",
+        Box::new(crate::orchestrators::etw::EventCollector::new(images)),
+    )]
+}
+
+/// Without the `etw` input, the Event Log channels are the only source.
+#[cfg(not(feature = "etw"))]
+fn process_sources() -> Vec<(&'static str, Box<dyn EventProducer>)> {
+    Vec::new()
 }
 
 /// Async entry — selected by `main.rs` on Windows.

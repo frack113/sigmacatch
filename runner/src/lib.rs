@@ -9,6 +9,10 @@
 //! and the [`ChannelResolver`] interface; they never depend on the concrete
 //! detection engine.
 
+mod fan_in;
+
+pub use fan_in::FanIn;
+
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
