@@ -13,8 +13,8 @@
 use std::fs;
 
 use serde_json::{Value, json};
-use sigmacatch::rule::SigmahqRules;
-use sigmacatch::types::Event;
+use sigmacatch_core::rule::SigmahqRules;
+use sigmacatch_core::types::Event;
 use sigmacatch_detection::DetectionEngine;
 
 /// Build a one-rule engine for a `service: security` rule whose detection

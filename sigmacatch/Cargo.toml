@@ -48,8 +48,6 @@ sigmacatch-input-etw-driver = { path = "../collector/etw-driver", optional = tru
 
 [dependencies]
 anyhow.workspace = true
-async-trait.workspace = true
-serde_json.workspace = true
 sigmacatch-core = { path = "../common/core" }
 sigmacatch-detection = { path = "../detection" }
 sigmacatch-runner = { path = "../runner" }

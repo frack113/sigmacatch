@@ -20,8 +20,8 @@
 use std::fs;
 
 use serde_json::json;
-use sigmacatch::rule::SigmahqRules;
-use sigmacatch::types::Event;
+use sigmacatch_core::rule::SigmahqRules;
+use sigmacatch_core::types::Event;
 use sigmacatch_detection::DetectionEngine;
 
 const FIELDREF_FILTER_RULE: &str = r#"title: Explicit Credential Same User Filter

@@ -11,8 +11,8 @@
 
 use std::fs;
 
-use sigmacatch::rule::SigmahqRules;
-use sigmacatch::types::Event;
+use sigmacatch_core::rule::SigmahqRules;
+use sigmacatch_core::types::Event;
 use sigmacatch_detection::DetectionEngine;
 
 const SERVICE_INSTALL_7045: &str = r#"<?xml version="1.0" encoding="utf-8"?>

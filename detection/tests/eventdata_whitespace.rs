@@ -11,8 +11,8 @@
 
 use std::fs;
 
-use sigmacatch::rule::SigmahqRules;
-use sigmacatch::types::Event;
+use sigmacatch_core::rule::SigmahqRules;
+use sigmacatch_core::types::Event;
 use sigmacatch_detection::DetectionEngine;
 
 const PROCESS_CREATE_TRAILING_SPACE: &str = r#"<?xml version="1.0" encoding="utf-8"?>

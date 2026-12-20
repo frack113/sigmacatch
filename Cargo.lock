@@ -2362,9 +2362,7 @@ name = "sigmacatch"
 version = "0.10.2"
 dependencies = [
  "anyhow",
- "async-trait",
  "embed-resource",
- "serde_json",
  "sigmacatch-core",
  "sigmacatch-detection",
  "sigmacatch-input-auditd",
@@ -2667,6 +2665,7 @@ dependencies = [
  "serde_json",
  "sigmacatch-core",
  "sigmacatch-detection",
+ "sigmacatch-output-regression",
  "tempfile",
  "time",
  "tokio",

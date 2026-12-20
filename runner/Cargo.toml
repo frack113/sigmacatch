@@ -40,6 +40,7 @@ uuid = { workspace = true, features = ["v4", "serde"] }
 
 [dev-dependencies]
 serde_json.workspace = true
+sigmacatch-output-regression = { path = "../persist/regression" }
 tempfile.workspace = true
 
 [lints]
