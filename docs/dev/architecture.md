@@ -4,19 +4,25 @@ Each build produces one collector binary, `sigmacatch`, which captures real OS
 events, matches them against [SigmaHQ](https://github.com/SigmaHQ/sigma) rules
 and writes regression data. Cargo features select which inputs are compiled in,
 `main.rs` picks the runtime input, and `--inputs` narrows the Linux set. A
-second binary, `regressiondata-check`, validates regression data without a
-collector.
+second binary, `regressiondata-check` (its own package in
+`crates/tools/regressiondata-check`), validates regression data without a collector.
 
-The cargo workspace has 20 members: the binary, the common library, the
-detection engine, the runner, one crate per collector and per persist backend,
-the git and regression crates, and the shared driver-protocol crate. The
+The cargo workspace has 22 members: the binary, the validator, the common
+library, the detection engine, the runner, one crate per collector and per
+persist backend, the git and regression crates, the shared Sysmon field formats
+and the shared driver-protocol crate. The
 nightly-only eBPF probes (`sensor/ebpf`) and the Windows kernel driver
 (`sensor/windows`) are built outside it. The exact tree and crate graph are
 in [Layout](layout.md).
 
-The top-level layout mirrors the product's building blocks: `collector/`
-(adapters in), `detection/` (domain), `runner/` (orchestration), `persist/`
-(adapters out) and `common/` (the shared data models and services).
+Every workspace crate lives under `crates/`, whose layout mirrors the
+product's building blocks: `collector/` (adapters in), `detection/` (domain),
+`runner/` (orchestration), `persist/` (adapters out), `common/` (the shared
+data models and services), `tools/` (the standalone validator) and
+`sigmacatch/` (the binary). Outside it sit `sensor/` (the eBPF probe and the
+Windows kernel driver, with their own toolchains), `regression-check/` (the
+published GitHub Action), `sigma_rules_test/` (the replayed test corpus) and
+`docs/`.
 
 ## An event's life
 
@@ -37,37 +43,39 @@ The collectors, the logsource injection and the regression formats are in
 
 | Part | Crate / path | Role |
 |---|---|---|
-| Dispatch | `sigmacatch/src/main.rs`, `src/orchestrators/mod.rs` | Runtime input selection; crate aliases and the Windows/Linux orchestrators |
-| Collectors | `sigmacatch-input-*` (`collector/`) | One adapter per source; each crate owns its feature × platform gates |
-| Runner | `sigmacatch-runner` (`runner/`) | `run<C: CollectorKind>`: spawn producer, drain events, generate every 30 s, final flush |
-| Config + CLI | `sigmacatch-core` (`common/core/src/config.rs`, `cli.rs`) | `config.yaml`, `CliArgs`, `parse_args`, diagnostics, custom channel map |
-| Rules | `sigmacatch-core` (`common/core/src/rule/`) | Load / filter / dedupe / remove ids, thresholds, ATT&CK discovery |
-| Detection | `sigmacatch-detection` (`detection/`) | rsigma engine, per-platform pipelines, channel resolution |
-| Regression | `common/core/src/regression/`, `sigma-regression`, `sigmacatch-output-regression` (`persist/regression`) | Shared vocabulary, `info.yml`, data formats, sink and `SigmahqRegression` |
-| Git | `sigmacatch-repo` (`common/repo/`) | grit-lib wrapper: branch, signing, transport, per-rule commits |
-| Types | `sigmacatch-core` (`common/core/src/exchange.rs`, `types.rs`) | `Event`, `Alert`, XML parsing, logsource tables, `ChannelResolver` |
-| EVTX | `sigmacatch-core` (`evtx_reader`), `sigmacatch-output-evtx` (`persist/evtx`) | EVTX file parsing → `Event` (reader) and the pure-Rust static-event writer |
+| Dispatch | `crates/sigmacatch/src/main.rs`, `src/orchestrators/mod.rs` | Runtime input selection; crate aliases and the Windows/Linux orchestrators |
+| Collectors | `sigmacatch-input-*` (`crates/collector/`) | One adapter per source; each crate owns its feature × platform gates |
+| Runner | `sigmacatch-runner` (`crates/runner/`) | `run_with_cli<C: CollectorKind>`: spawn producer, drain events, generate every 30 s, final flush; `FanIn` for the multi-source orchestrators |
+| Config + CLI | `sigmacatch-core` (`crates/common/core/src/config.rs`, `cli.rs`) | `config.yaml`, `CliArgs`, `parse_args`, diagnostics, custom channel map |
+| Rules | `sigmacatch-core` (`crates/common/core/src/rule/`) | Load / filter / dedupe / remove ids, thresholds, ATT&CK discovery |
+| Detection | `sigmacatch-detection` (`crates/detection/`) | rsigma engine, per-platform pipelines, channel resolution |
+| Regression | `crates/common/core/src/regression/`, `sigma-regression`, `sigmacatch-output-regression` (`crates/persist/regression`) | Shared vocabulary, `info.yml`, data formats, sink and `SigmahqRegression` |
+| Git | `sigmacatch-repo` (`crates/common/repo/`) | grit-lib wrapper: branch, signing, transport, per-rule commits |
+| Types | `sigmacatch-core` (`crates/common/core/src/exchange.rs`, `exchange/`, `types.rs`) | `Event`, `Alert`, XML parsing, logsource tables, `ChannelResolver`, the `EventProducer` and `CollectorKind` contracts |
+| Sysmon formats | `sigmacatch-sysmon-format` (`crates/common/sysmon-format`) | Sysmon field renderings shared by the collectors and the engine: RFC 3339 times, hex, community ID, DNS type names |
+| EVTX | `sigmacatch-core` (`evtx_reader`), `sigmacatch-output-evtx` (`crates/persist/evtx`) | EVTX file parsing → `Event` (reader) and the pure-Rust static-event writer |
 
 Which collector runs:
 
 | Input | Crate / path | Feature |
 |---|---|---|
-| Event Log + one process source | `sigmacatch/src/orchestrators/windows.rs` | `winevt` (+ `etw`, `driver`) |
-| Event Log channels | `sigmacatch-input-winevt` (`collector/winevt`) | `winevt` |
-| Native ETW + shared helpers | `sigmacatch-input-etw`, `sigmacatch-input-etw-common` (`collector/`) | `etw` |
-| Kernel sensor client | `sigmacatch-input-etw-driver` (`collector/etw-driver`) | `driver` |
-| Linux orchestrator | `sigmacatch/src/orchestrators/linux.rs` | `auditd`, `builtin`, `sysmon`, `ebpf` |
-| auditd / syslog / Sysmon tail / eBPF + tail driver | `sigmacatch-input-{auditd,syslog,sysmon,ebpf,tail}` (`collector/`) | same |
+| Event Log + one process source | `crates/sigmacatch/src/orchestrators/windows.rs` | `winevt` (+ `etw`, `driver`) |
+| Event Log channels | `sigmacatch-input-winevt` (`crates/collector/winevt`) | `winevt` |
+| Native ETW + shared helpers | `sigmacatch-input-etw`, `sigmacatch-input-etw-common` (`crates/collector/`) | `etw` |
+| Kernel sensor client | `sigmacatch-input-etw-driver` (`crates/collector/etw-driver`) | `driver` |
+| Linux orchestrator | `crates/sigmacatch/src/orchestrators/linux.rs` | `auditd`, `builtin`, `sysmon`, `ebpf` |
+| auditd / syslog / Sysmon tail / eBPF + tail driver | `sigmacatch-input-{auditd,syslog,sysmon,ebpf,tail}` (`crates/collector/`) | same |
 | Endpoint Security (macOS) | `sigmacatch-input-macos` (alias `orchestrators::macos_es`) | `macos` |
-| One-shot EVTX | `sigmacatch-input-evtx` (`collector/evtx`) | `evtx` |
+| One-shot EVTX | `sigmacatch-input-evtx` (`crates/collector/evtx`) | `evtx` |
 
 The Windows side has its own pages: [Windows telemetry](windows/index.md)
 (driver and ETW internals) and [Sysmon coverage](windows/coverage.md).
 
 ## The other binary
 
-`regressiondata-check` (in `sigmacatch/src/bin/`) reuses `sigmacatch-detection`
+`regressiondata-check` (`sigmacatch-regressiondata-check`, in
+`crates/tools/regressiondata-check`) reuses `sigmacatch-detection`
 plus `sigmacatch-core`'s `rule`, `regression` and `evtx_reader` modules, and
 `audit_reader` for `.log` entries. The diagnostic subcommands
-(`common/core/src/cli.rs`) parse their flags by hand and use `serde` for JSON
+(`crates/common/core/src/cli.rs`) parse their flags by hand and use `serde` for JSON
 output; both are always compiled.

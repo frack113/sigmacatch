@@ -5,7 +5,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="dark light">
-  <meta name="generator" content="archify 3.3.2">
+  <meta name="generator" content="archify 3.3.5">
   <meta name="archify-reader-contract" content="declared-wide-v1">
   <title>Repository layout Diagram</title>
   <script>
@@ -6212,19 +6212,19 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <div class="pulse-dot"></div>
         <h1>Repository layout</h1>
       </div>
-      <p class="subtitle">One Cargo workspace; 20 members. Containment, not calls.</p>
+      <p class="subtitle">One Cargo workspace; 22 members. Containment, not calls.</p>
     </div>
 
 
 
-    <script id="archify-source-evidence-data" type="application/json">{"schemaVersion":1,"verified":true,"repository":{"url":"git@github.com:frack113/sigmacatch","revision":"d4719689f9212bf8fc140d18ed0018ab2463dd22","shortRevision":"d471968","label":"frack113/sigmacatch","linkMode":"local-only"},"referenceCount":31,"nodes":{"root":[{"path":"Cargo.toml","line":1}],"sigmacatch":[{"path":"sigmacatch/Cargo.toml","line":1}],"sigmacatch_bin":[{"path":"sigmacatch/src/main.rs","line":1}],"orchestrators":[{"path":"sigmacatch/src/orchestrators/mod.rs","line":1}],"output_factory":[{"path":"sigmacatch/src/output_factory/mod.rs","line":1}],"validator":[{"path":"sigmacatch/src/bin/regressiondata-check.rs","line":1}],"common":[{"path":"common/core/Cargo.toml","line":1}],"sigmacatch_core":[{"path":"common/core/src/lib.rs","line":1}],"sigmacatch_repo":[{"path":"common/repo/Cargo.toml","line":1}],"sigma_regression":[{"path":"common/sigma-regression/Cargo.toml","line":1}],"detection":[{"path":"detection/src/lib.rs","line":1}],"runner":[{"path":"runner/src/lib.rs","line":1}],"collector":[{"path":"collector/winevt/Cargo.toml","line":1}],"c_auditd":[{"path":"collector/auditd/Cargo.toml","line":1}],"c_ebpf":[{"path":"collector/ebpf/Cargo.toml","line":1}],"c_etw_common":[{"path":"collector/etw-common/Cargo.toml","line":1}],"c_etw":[{"path":"collector/etw/Cargo.toml","line":1}],"c_etw_driver":[{"path":"collector/etw-driver/Cargo.toml","line":1}],"c_evtx":[{"path":"collector/evtx/Cargo.toml","line":1}],"c_macos":[{"path":"collector/macos/Cargo.toml","line":1}],"c_syslog":[{"path":"collector/syslog/Cargo.toml","line":1}],"c_sysmon":[{"path":"collector/sysmon/Cargo.toml","line":1}],"c_tail":[{"path":"collector/tail/Cargo.toml","line":1}],"c_winevt":[{"path":"collector/winevt/Cargo.toml","line":1}],"persist":[{"path":"persist/evtx/Cargo.toml","line":1}],"p_evtx":[{"path":"persist/evtx/Cargo.toml","line":1}],"p_regression":[{"path":"persist/regression/Cargo.toml","line":1}],"sensor":[{"path":"sensor/windows/Cargo.toml","line":1}],"s_windows":[{"path":"sensor/windows/src/lib.rs","line":1}],"s_protocol":[{"path":"sensor/windows/protocol/Cargo.toml","line":1}],"s_ebpf":[{"path":"sensor/ebpf/Cargo.toml","line":1}]}}</script>
+    <script id="archify-source-evidence-data" type="application/json">{"schemaVersion":1,"verified":true,"repository":{"url":"git@github.com:frack113/sigmacatch","revision":"d69e622e433ce36327ab4bbd0a72c039721406eb","shortRevision":"d69e622","label":"frack113/sigmacatch","linkMode":"local-only"},"referenceCount":39,"nodes":{"root":[{"path":"Cargo.toml","line":9}],"crates":[{"path":"Cargo.toml","line":10}],"sigmacatch":[{"path":"crates/sigmacatch/Cargo.toml","line":5}],"sigmacatch_bin":[{"path":"crates/sigmacatch/src/main.rs","line":22}],"orchestrators":[{"path":"crates/sigmacatch/src/orchestrators/mod.rs","line":1}],"output_factory":[{"path":"crates/sigmacatch/src/output_factory/mod.rs","line":1}],"sigmacatch_tests":[{"path":"crates/sigmacatch/tests/sigmacatch_cli.rs","line":1}],"common":[{"path":"crates/common/core/Cargo.toml","line":5}],"sigmacatch_core":[{"path":"crates/common/core/src/lib.rs","line":1}],"sigmacatch_repo":[{"path":"crates/common/repo/Cargo.toml","line":5}],"sigma_regression":[{"path":"crates/common/sigma-regression/Cargo.toml","line":5}],"sysmon_format":[{"path":"crates/common/sysmon-format/src/lib.rs","line":1}],"detection":[{"path":"crates/detection/src/lib.rs","line":1}],"d_pipelines":[{"path":"crates/detection/src/pipelines/1_win_logsource.yml","line":1}],"d_tests":[{"path":"crates/detection/tests/win_field_mapping_eventdata.rs","line":1}],"runner":[{"path":"crates/runner/src/lib.rs","line":1}],"r_src":[{"path":"crates/runner/src/fan_in.rs","line":16}],"r_tests":[{"path":"crates/runner/tests/common/mod.rs","line":1}],"collector":[{"path":"crates/collector/winevt/Cargo.toml","line":5}],"c_auditd":[{"path":"crates/collector/auditd/Cargo.toml","line":5}],"c_ebpf":[{"path":"crates/collector/ebpf/Cargo.toml","line":5}],"c_etw_common":[{"path":"crates/collector/etw-common/Cargo.toml","line":5}],"c_etw":[{"path":"crates/collector/etw/Cargo.toml","line":5}],"c_etw_driver":[{"path":"crates/collector/etw-driver/Cargo.toml","line":5}],"c_evtx":[{"path":"crates/collector/evtx/Cargo.toml","line":5}],"c_macos":[{"path":"crates/collector/macos/Cargo.toml","line":5}],"c_syslog":[{"path":"crates/collector/syslog/Cargo.toml","line":5}],"c_sysmon":[{"path":"crates/collector/sysmon/Cargo.toml","line":5}],"c_tail":[{"path":"crates/collector/tail/Cargo.toml","line":5}],"c_winevt":[{"path":"crates/collector/winevt/Cargo.toml","line":5}],"persist":[{"path":"crates/persist/evtx/Cargo.toml","line":5}],"p_evtx":[{"path":"crates/persist/evtx/Cargo.toml","line":5}],"p_regression":[{"path":"crates/persist/regression/Cargo.toml","line":5}],"tools":[{"path":"crates/tools/regressiondata-check/Cargo.toml","line":5}],"t_check":[{"path":"crates/tools/regressiondata-check/src/main.rs","line":1}],"sensor":[{"path":"sensor/windows/Cargo.toml","line":1}],"s_windows":[{"path":"sensor/windows/src/lib.rs","line":1}],"s_protocol":[{"path":"sensor/windows/protocol/Cargo.toml","line":5}],"s_ebpf":[{"path":"sensor/ebpf/Cargo.toml","line":1}]}}</script>
     <script id="archify-i18n-data" type="application/json">{"locale":"en","messages":{"viewer.kind.frontend":"Frontend","viewer.kind.backend":"Backend","viewer.kind.database":"Database","viewer.kind.cloud":"Cloud","viewer.kind.security":"Security","viewer.kind.messagebus":"Message bus","viewer.kind.external":"External","viewer.kind.neutral":"Neutral","viewer.kind.node":"Node","viewer.kind.start":"Start","viewer.kind.active":"Active","viewer.kind.waiting":"Waiting","viewer.kind.decision":"Decision","viewer.kind.success":"Success","viewer.kind.failure":"Failure","viewer.toolbar.actions":"Diagram actions","viewer.diagnosis.button":"Code Analysis","viewer.diagnosis.title":"Architecture Diagnosis","viewer.diagnosis.local":"Built into Archify, runs locally","viewer.diagnosis.starMapTitle":"Radial star map","viewer.diagnosis.starMap":"Explore dependencies across files and functions in a radial star map.","viewer.diagnosis.modelTitle":"Rotatable 3D model","viewer.diagnosis.model":"Rotate a 3D model to see how modules connect.","viewer.diagnosis.countsTitle":"Issues per component","viewer.diagnosis.counts":"See issue counts on each component in this diagram, including the most crowded areas, dependency cycles, and dependencies the diagram doesn’t show.","viewer.diagnosis.findingsTitle":"Source and AI fixes","viewer.diagnosis.findings":"Open the source behind each finding and hand it to an AI as a fix task.","viewer.diagnosis.ask":"Ask your AI assistant:","viewer.diagnosis.prompt":"Use Archify to create an architecture diagram for this project and start Architecture Diagnosis.","viewer.diagnosis.copy":"Copy prompt","viewer.theme.toggle.title":"Toggle theme (T)","viewer.theme.toggle":"Toggle color theme","viewer.theme.dark":"Dark","viewer.theme.light":"Light","viewer.preset.choose.title":"Choose visual style (S cycles)","viewer.preset.choose":"Choose visual style","viewer.preset.style":"Style","viewer.preset.menu":"Visual style","viewer.preset.identity":"Visual identity","viewer.preset.cycles":"to cycle","viewer.preset.classic":"Classic","viewer.preset.classic.short":"Classic","viewer.preset.classic.hint":"Stable technical default","viewer.preset.flow":"Signal Flow","viewer.preset.flow.short":"Flow","viewer.preset.flow.hint":"Motion-forward presentation","viewer.preset.blueprint":"Blueprint","viewer.preset.blueprint.hint":"Engineering review","viewer.preset.editorial":"Editorial","viewer.preset.editorial.hint":"Publication and launch notes","viewer.preset.badge.signalFlow":"SIGNAL FLOW","viewer.preset.badge.blueprint":"BLUEPRINT / REV 01","viewer.preset.badge.editorial":"EDITORIAL / FIELD NOTE","viewer.preset.badge.editorialPlate":"ARCHIFY / PLATE 04","viewer.preset.current":"Visual style: {style}. Choose visual style","viewer.motion.live":"Live","viewer.motion.still":"Still","viewer.motion.pause":"Pause motion","viewer.motion.resume":"Resume motion","viewer.motion.reduced":"Motion paused by reduced-motion preference","viewer.motion.hidden":"Motion paused while this page is hidden","viewer.motion.yielding":"Pause motion; currently yielding to {owner}","viewer.motion.yielding.title":"Live preview enabled · yielding to {owner}","viewer.owner.route":"Route Probe","viewer.owner.lens":"Semantic Lens","viewer.owner.relationship":"Relationship Preview","viewer.owner.intent":"Intent Trace","viewer.owner.focus":"semantic focus","viewer.owner.legend":"legend preview","viewer.owner.reader":"reader interaction","viewer.present.enter":"Enter presentation stage","viewer.present.enter.title":"Presentation stage (F)","viewer.present.exit":"Exit presentation stage","viewer.present.exit.title":"Exit presentation stage (F or Escape)","viewer.present.present":"Present","viewer.present.exit.label":"Exit","viewer.export.button":"Export","viewer.export.button.title":"Export diagram (E)","viewer.export.diagram":"Export diagram","viewer.export.menu":"Export","viewer.export.subtitle":"Portable, clean outputs","viewer.export.share":"Share","viewer.export.shareCard":"Share Card","viewer.export.routeShareCard":"Route Share Card","viewer.export.reachShareCard":"Reach Share Card","viewer.export.copyDiagram":"Copy diagram","viewer.export.clipboardPng":"PNG to clipboard","viewer.export.raster":"Raster images","viewer.export.image":"Image","viewer.export.lossless":"Lossless image","viewer.export.compact":"Compact image","viewer.export.modern":"Modern image","viewer.export.vectorMotion":"Vector and motion","viewer.export.vectorMotion.heading":"Vector \u0026 motion","viewer.export.editable":"Editable vector","viewer.export.svg.auto":"SVG · Auto","viewer.export.svg.auto.hint":"Matches host theme","viewer.export.svg.light":"SVG · Light","viewer.export.svg.light.hint":"Always light","viewer.export.svg.dark":"SVG · Dark","viewer.export.svg.dark.hint":"Always dark","viewer.export.motion6s":"6s motion","viewer.export.unsupported":"Not supported by this browser","viewer.export.clipboardUnsupported":"Clipboard image write not supported by this browser","viewer.export.clipboardUnsupported.short":"Clipboard image write not supported in this browser.","viewer.export.motionUnavailable":"Motion capture unavailable in this browser","viewer.export.webmUnavailable":"WebM unavailable in this browser","viewer.export.failed":"Export failed: {message}","viewer.export.unknownVariant":"Unknown Share Card variant: {variant}","viewer.export.routeRequired":"Trace a route before exporting a Route Share Card","viewer.export.reachRequired":"Trace authored reach before exporting a Reach Share Card","viewer.export.unknown":"unknown","viewer.export.routeFailed":"Route Share Card export failed: {message}","viewer.export.reachFailed":"Reach Share Card export failed: {message}","viewer.export.copyFailed":"Copy failed: {message}","viewer.export.copiedPng":"Copied PNG to clipboard","viewer.export.downloadedRoute":"Downloaded Route Share Card","viewer.export.downloadedReach":"Downloaded Reach Share Card","viewer.export.downloadedWebm":"Downloaded WebM","viewer.export.recording":"Recording 6 seconds of motion…","viewer.export.card.routeSummary.one":"Path: {source} → {target} · {count} step","viewer.export.card.routeSummary.other":"Path: {source} → {target} · {count} steps","viewer.export.card.reachSummary":"Authored {direction} from {origin} · {nodes} · {links} · max {hops}","viewer.export.card.node.one":"{count} node","viewer.export.card.node.other":"{count} nodes","viewer.export.card.link.one":"{count} link","viewer.export.card.link.other":"{count} links","viewer.export.card.hop.one":"{count} hop","viewer.export.card.hop.other":"{count} hops","viewer.export.card.routeBadge":"ARCHIFY · ROUTE · {hops}","viewer.export.card.reachBadge":"ARCHIFY · {direction} REACH","viewer.export.direction.upstream":"Upstream","viewer.export.direction.downstream":"Downstream","viewer.export.error.canvasUnavailable":"Canvas unavailable for {label}","viewer.export.error.contextUnavailable":"2D canvas context unavailable for {label}","viewer.export.error.toBlobUnavailable":"canvas.toBlob unavailable for {label}","viewer.export.error.toBlobNull":"canvas.toBlob returned no data for {label}","viewer.export.error.variantsCombined":"Share Card variants cannot be combined","viewer.export.error.viewerState":"Share Card export could not remove temporary viewer state","viewer.export.error.routeState":"Route Card export could not preserve the resolved route safely","viewer.export.error.reachState":"Reach Card export could not preserve authored reach safely","viewer.export.error.webmRequirements":"WebM motion export requires a trace animation and browser MediaRecorder support","viewer.export.error.mediaRecorder":"MediaRecorder failed","viewer.export.error.emptyWebm":"MediaRecorder produced an empty WebM","viewer.export.error.webmBackground":"SVG background could not be loaded for WebM export","viewer.guide.title":"Explore this system","viewer.focus.selectedNodes":"{count} selected nodes","viewer.guide.eyebrow":"Diagram guide","viewer.guide.close":"Close diagram guide","viewer.guide.inspecting":"Inspecting compiled semantics","viewer.guide.actions":"Diagram exploration actions","viewer.guide.find":"Find any node","viewer.guide.find.hint":"Search labels, responsibilities, kinds, and stable IDs.","viewer.guide.route":"Trace a route","viewer.guide.route.aria":"Trace a directed route","viewer.guide.route.hint":"Ask how two semantic nodes connect in authored direction.","viewer.guide.map":"See the whole system","viewer.guide.map.hint":"Open Semantic Radar with a live viewport and stable nodes.","viewer.guide.lens":"Compare semantic kinds","viewer.guide.lens.hint":"Count roles, reveal their traffic, and compare direct authored links.","viewer.guide.present":"Enter Presentation Stage","viewer.guide.present.hint":"Give the live diagram the viewport without changing export.","viewer.guide.shortcuts":"Additional keyboard shortcuts","viewer.guide.shortcut.export":"Export","viewer.guide.shortcut.theme":"Theme","viewer.guide.shortcut.style":"Style","viewer.guide.shortcut.reset":"Reset","viewer.guide.shortcut.zoomIn":"Zoom in","viewer.guide.shortcut.zoomOut":"Zoom out","viewer.guide.shortcut.close":"Close","viewer.guide.credit":"Find Archify useful? A star on GitHub helps","viewer.guide.star":"Star","viewer.feedback.label":"Feedback and support","viewer.feedback.tagline":"Turn anything you want to understand, plan, or share into an interactive visual.","viewer.feedback.trigger":"Feedback","viewer.feedback.issue":"Open an issue","viewer.feedback.issueHint":"Bug report or suggestion","viewer.feedback.email":"Send email","viewer.feedback.copyEmail":"Copy email address","viewer.feedback.starPrompt":"If Archify helped you","viewer.feedback.star":"Star","viewer.feedback.starLabel":"Star Archify on GitHub","viewer.feedback.starTitle":"Support Archify on GitHub","viewer.feedback.starBody":"Every star helps us keep building and sharing it openly.","viewer.guide.facts":"{nodes} · {relationships}","viewer.guide.fact.node.one":"{count} semantic node","viewer.guide.fact.node.other":"{count} semantic nodes","viewer.guide.fact.relationship.one":"{count} relationship","viewer.guide.fact.relationship.other":"{count} relationships","viewer.guide.open":"Open diagram guide","viewer.finder.title":"Find a node","viewer.finder.close":"Close node finder","viewer.finder.placeholder":"Search labels or IDs","viewer.finder.search":"Search diagram nodes","viewer.finder.results":"Diagram nodes","viewer.finder.empty":"No matching nodes","viewer.finder.result.focus":"Focus {label}","viewer.finder.result.routeStart":"Choose {label} as route start","viewer.finder.result.routeTarget":"Choose {label} as route destination, {links}","viewer.finder.status.empty":"No matching nodes","viewer.finder.status.count.one":"{count} matching node","viewer.finder.status.count.other":"{count} matching nodes","viewer.finder.noun.nodes":"nodes","viewer.finder.link.one":"{count} link","viewer.finder.link.other":"{count} links","viewer.finder.result.focus.one":"Focus {label}, {count} related connection","viewer.finder.result.focus.other":"Focus {label}, {count} related connections","viewer.finder.status.filtered":"{visible} of {available} {noun}","viewer.finder.status.all":"{available} {noun}","viewer.passport.eyebrow":"Semantic passport","viewer.passport.metadata":"Node metadata","viewer.passport.evidence":"Verified source evidence","viewer.passport.verified":"Verified source","viewer.passport.verificationScope":"Verified against local Git at the pinned revision. Remote access has not been checked.","viewer.passport.payload":"Payload","viewer.passport.payload.role.request":"Request","viewer.passport.payload.role.response":"Response","viewer.passport.payload.role.flow":"Flow","viewer.passport.payload.diff":"{added} added · {removed} removed · {modified} changed · {unchanged} unchanged","viewer.passport.payload.unchanged":"{count} unchanged fields","viewer.passport.payload.sample":"Sample payload (read-only)","viewer.passport.payload.after":"Payload after this change (read-only)","viewer.passport.payload.before":"Payload before this change (read-only)","viewer.passport.payload.field.added":"Added {path}: {after}","viewer.passport.payload.field.removed":"Removed {path}: {before}","viewer.passport.payload.field.modified":"Changed {path}: {before} → {after}","viewer.passport.payload.field.unchanged":"{path}: {after}","viewer.passport.reach":"Authored reach","viewer.passport.reach.trace":"Trace authored reachability","viewer.passport.upstream":"Upstream","viewer.passport.downstream":"Downstream","viewer.passport.upstream.trace":"Trace upstream authored reachability","viewer.passport.downstream.trace":"Trace downstream authored reachability","viewer.passport.close":"Close semantic passport","viewer.passport.move":"Move semantic passport. Drag, use arrow keys, or press Home to reset.","viewer.passport.copy":"Copy link","viewer.passport.copy.focus":"Copy link to focused node","viewer.passport.relations":"Relations","viewer.passport.relations.show":"Show connected relationships","viewer.passport.relations.hide":"Hide connected relationships","viewer.passport.relations.list":"Connected relationships","viewer.passport.copyRelation":"Copy relation","viewer.passport.copyNode":"Copy node","viewer.passport.copyPinned":"Copy link to pinned relationship","viewer.passport.copySource":"Copy link to source node","viewer.passport.copy.focused.success":"Focused node link copied","viewer.passport.copy.pinned.success":"Pinned relationship link copied","viewer.passport.copy.focused.failed":"Could not copy focused node link","viewer.passport.copy.pinned.failed":"Could not copy pinned relationship link","viewer.passport.relationship.none":"No connected relationships","viewer.passport.relationship.count.one":"{count} relation","viewer.passport.relationship.count.other":"{count} relations","viewer.passport.relationship.show.one":"Show {count} connected relationship","viewer.passport.relationship.show.other":"Show {count} connected relationships","viewer.passport.relationship.summary":"{out} outgoing · {in} incoming{loops}","viewer.passport.relationship.loops":" · {count} loop","viewer.passport.relationship.explorer":"Direct relationship explorer","viewer.passport.relationship.help":"Use arrow keys to explore relationships. Press Enter or Space to pin details; Escape clears.","viewer.passport.relationship.loopsBack":"loops back","viewer.passport.relationship.connectsTo":"connects to","viewer.passport.relationship.connectsFrom":"connects from","viewer.passport.relationship.pinned":"Pinned relationship · {from} → {to} · {label}","viewer.passport.relationship.inspect":"Inspect relationship {index} of {total}: {from} to {to}, {label}. Press Enter for details.","viewer.passport.relationship.group.out":"Outgoing","viewer.passport.relationship.group.in":"Incoming","viewer.passport.relationship.group.loop":"Self loops","viewer.passport.relationship.row":"{group}: {relationship}, {neighbor}","viewer.passport.relationship.direction.out":"OUT →","viewer.passport.relationship.direction.in":"← IN","viewer.passport.relationship.direction.loop":"LOOP","viewer.passport.sourceCount.one":"{count} verified source reference","viewer.passport.sourceCount.other":"{count} verified source references","viewer.passport.repository.open":"Open verified repository revision {revision}","viewer.passport.source.open":"Open verified source {path} at revision {revision}","viewer.passport.source.openLink":"Open ↗","viewer.passport.reach.upstream.one":"Trace {count} upstream authored node","viewer.passport.reach.upstream.other":"Trace {count} upstream authored nodes","viewer.passport.reach.downstream.one":"Trace {count} downstream authored node","viewer.passport.reach.downstream.other":"Trace {count} downstream authored nodes","viewer.passport.reach.noUpstream":"No upstream authored nodes","viewer.passport.reach.noDownstream":"No downstream authored nodes","viewer.passport.reach.status":"{direction} · {nodes} nodes · {links} links · max {hops} hops","viewer.route.eyebrow":"Path","viewer.route.start":"Click where the path starts","viewer.route.start.find":"Find start","viewer.route.start.find.aria":"Find a route start","viewer.route.copy":"Copy link","viewer.route.copy.aria":"Copy link to traced route","viewer.route.clear":"Clear","viewer.route.clear.aria":"Clear route probe","viewer.route.traced":"Path","viewer.route.pickTwo":"Click two nodes on the diagram","viewer.route.pickOne":"Click a node on the diagram","viewer.route.controls":"Route journey controls","viewer.route.previous":"Previous route position","viewer.route.play":"Play route journey","viewer.route.pause":"Pause route journey","viewer.route.replay":"Replay route journey","viewer.route.next":"Next route position","viewer.route.journey":"Journey","viewer.route.pause.label":"Pause","viewer.route.replay.label":"Replay","viewer.route.overview":"Overview","viewer.route.overview.aria":"Show complete route overview","viewer.route.instructions":"Click a start, then an end. Paths follow the arrows.","viewer.route.destination":"Where does the path from {label} end?","viewer.route.destination.find":"Find target","viewer.route.destination.find.aria":"Find a reachable route destination","viewer.route.differentDestination":"Choose a different destination","viewer.route.distinct":"Pick two different nodes.","viewer.route.unreachable":"Cannot reach {label} from here","viewer.route.unreachable.detail":"{target} cannot be reached from {source} along the arrows. Pick a highlighted node.","viewer.route.start.instructions":"Next, pick the end. Only nodes you can reach will light up.","viewer.route.copy.success":"Traced route link copied","viewer.route.copy.failed":"Could not copy traced route link","viewer.route.position":"Route position {index} of {total}: {label}","viewer.route.step":"Step {index} of {total} · {phase} · {label}","viewer.route.motionRequired":"Automatic journey requires Live motion","viewer.route.trigger.clear":"Clear traced route","viewer.route.overview.status":"{nodes} · {hops} · shortest path","viewer.route.overview.node.one":"{count} node","viewer.route.overview.node.other":"{count} nodes","viewer.route.overview.hop.one":"{count} step","viewer.route.overview.hop.other":"{count} steps","viewer.route.phase.playing":"Playing","viewer.route.phase.complete":"Complete","viewer.route.phase.inspecting":"Inspecting","viewer.route.destination.count.one":"{count} reachable node is highlighted. Click it.","viewer.route.destination.count.other":"{count} reachable nodes are highlighted. Click one.","viewer.route.noOutgoing":"No arrows lead out of this node. Clear it and pick another start.","viewer.route.result.title":"{source} to {target}","viewer.route.finder.source.title":"Choose route start","viewer.route.finder.source.placeholder":"Search route sources","viewer.route.finder.source.empty":"No matching route sources","viewer.route.finder.source.results":"Nodes that can start a route","viewer.route.finder.source.noun":"route sources","viewer.route.finder.source.badge":"start","viewer.route.finder.target.title":"Destination from {label}","viewer.route.finder.target.placeholder":"Search reachable destinations","viewer.route.finder.target.empty":"No matching reachable destinations","viewer.route.finder.target.results":"Reachable route destinations","viewer.route.finder.target.noun":"reachable destinations","viewer.route.hop.one":"{count} hop","viewer.route.hop.other":"{count} hops","viewer.lens.eyebrow":"Semantic lens","viewer.lens.title":"Compare system roles","viewer.lens.close":"Close semantic lens","viewer.lens.instruction":"Choose up to two semantic kinds. One reveals its real traffic; two compare only direct authored relationships.","viewer.lens.kinds":"Semantic kinds","viewer.lens.choose":"Choose a kind to inspect its nodes and touching relationships.","viewer.lens.copy":"Copy link to semantic lens","viewer.lens.clear":"Clear semantic lens","viewer.lens.open":"Open semantic lens","viewer.lens.openActive":"Open active semantic lens","viewer.lens.legend":"Semantic legend","viewer.lens.legend.inspect.one":"Inspect {label}, {count} node","viewer.lens.legend.inspect.other":"Inspect {label}, {count} nodes","viewer.lens.kind.count.one":"{label}, {count} node","viewer.lens.kind.count.other":"{label}, {count} nodes","viewer.lens.compare.one":"{first} → {second}: {forward} · {second} → {first}: {reverse} · {count} direct relationship","viewer.lens.compare.other":"{first} → {second}: {forward} · {second} → {first}: {reverse} · {count} direct relationships","viewer.lens.single":"{nodes} · {relationships} · connected peers remain visible","viewer.lens.node.one":"{count} {label} node","viewer.lens.node.other":"{count} {label} nodes","viewer.lens.relationship.one":"{count} touching relationship","viewer.lens.relationship.other":"{count} touching relationships","viewer.radar.title":"Semantic radar","viewer.radar.building":"Building overview","viewer.radar.openFull":"Open full semantic radar","viewer.radar.open":"Open radar","viewer.radar.close":"Close semantic radar","viewer.radar.surface":"Diagram overview. Click a node to focus it, or use arrow keys to pan.","viewer.radar.click":"Click node","viewer.radar.drag":"Drag to pan","viewer.radar.space":"Semantic radar needs more MAP space.","viewer.radar.nodes":"Semantic diagram radar nodes","viewer.radar.focus":"Focus {label} from Semantic Radar","viewer.radar.status":"{count} nodes · {viewport}","viewer.radar.fullMap":"{count} nodes · full map","viewer.radar.compacted":"Radar compacted to avoid covering the Semantic Passport or MAP controls.","viewer.radar.cancelWaiting":"Cancel semantic radar waiting for more MAP space","viewer.radar.needsSpace":"Semantic radar needs more visible MAP space","viewer.radar.viewport.full":"full map","viewer.radar.viewport.width":"{percent}% width","viewer.radar.viewport.scale":"{percent}% viewport","viewer.nav.controls":"Diagram view controls","viewer.nav.route":"Trace a directed route","viewer.nav.route.title":"Trace route (R)","viewer.nav.route.short":"ROUTE","viewer.nav.radar":"Open semantic radar","viewer.nav.radar.title":"Semantic radar (M)","viewer.nav.radar.short":"MAP","viewer.nav.lens":"Open semantic lens","viewer.nav.lens.title":"Semantic lens (L)","viewer.nav.lens.short":"LENS","viewer.nav.find":"Find a node","viewer.nav.find.title":"Find a node (/)","viewer.outline.title":"Node index","viewer.rail.show":"Notes \u0026 index","viewer.rail.controls":"Side panel","viewer.rail.collapse":"Collapse side panel","viewer.rail.bottom":"Move panel below the diagram","viewer.rail.right":"Move panel beside the diagram","viewer.nav.guide":"Open diagram guide","viewer.nav.guide.title":"Diagram guide (?)","viewer.nav.zoomOut":"Zoom out","viewer.nav.zoomOut.title":"Zoom out (-)","viewer.nav.reset":"Reset diagram view","viewer.nav.reset.title":"Reset view (0)","viewer.nav.read":"READ","viewer.nav.zoomIn":"Zoom in","viewer.nav.zoomIn.title":"Zoom in (+)","viewer.nav.camera":"{hint}. Reset diagram view","viewer.nav.camera.title":"{semantic}{hint} · reset view (0)","viewer.nav.camera.semantic":"Semantic camera active · ","viewer.nav.level.map":"MAP","viewer.nav.level.read":"READ","viewer.nav.level.full":"FULL","viewer.nav.level.auto":"AUTO","viewer.nav.detail.map":"Zoom in to reveal relationship labels and node context","viewer.nav.detail.read":"Zoom in again to reveal tags and annotations","viewer.nav.detail.full":"Full diagram detail","viewer.intent.summary":"{label}. {out} outgoing, {in} incoming{loops}. {total} connections. Press Enter for details.","viewer.intent.loops":", {count} self loop","viewer.common.copied":"Copied","viewer.common.copyFailed":"Copy failed","viewer.common.copyLink":"Copy link","viewer.common.clear":"Clear","viewer.common.close":"Close","viewer.passport.explain":"Explain","viewer.passport.explain.show":"Show the explanation for this node","viewer.passport.explanation":"Explanation","viewer.passport.explanation.back":"{label} explanation. Activate to return to the passport","viewer.passport.explanation.backLink":"Back to passport","viewer.passport.drilldowns":"Child diagrams","viewer.passport.drilldowns.list":"Open a child diagram","viewer.passport.drilldowns.hint":"Ctrl+click or double-click opens the first entry","viewer.passport.drilldowns.open":"Open {label}","viewer.passport.back":"Back to parent","viewer.passport.back.aria":"Return to the parent diagram","viewer.nav.back":"Back","viewer.nav.back.title":"Return to the parent diagram"}}</script>
     <!-- Main Diagram -->
     <div class="diagram-container" data-detail-level="read"
          data-preset-badge-editorial-plate="ARCHIFY / PLATE 04">
-      <svg viewBox="0 0 1780 1123" role="img" lang="en" aria-labelledby="archify-diagram-title archify-diagram-description" data-animation="trace" data-preset="classic" data-quality-profile="showcase" data-tree-ui="" data-tree-direction="down" data-reader-fit="intrinsic-height" data-reader-min-text="10">
+      <svg viewBox="0 0 2158 1256" role="img" lang="en" aria-labelledby="archify-diagram-title archify-diagram-description" data-animation="trace" data-preset="classic" data-quality-profile="showcase" data-tree-ui="" data-tree-direction="down" data-reader-fit="intrinsic-height" data-reader-min-text="10">
         <title id="archify-diagram-title">Repository layout</title>
-        <desc id="archify-diagram-description">One Cargo workspace; 20 members. Containment, not calls.</desc>
+        <desc id="archify-diagram-description">One Cargo workspace; 22 members. Containment, not calls.</desc>
         <!-- Definitions -->
         <defs>
           <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
@@ -6290,408 +6290,536 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <rect width="100%" height="100%" fill="url(#grid)" />
 
         <!-- Containment links -->
-        <path data-edge-from="root" data-edge-to="sigmacatch" data-edge-key="0" data-tree-ancestors="root" data-composition-points="799.5,141;799.5,169;106,169;106,197" d="M 799.5 141 L 799.5 159 Q 799.5 169 789.5 169 L 116 169 Q 106 169 106 179 L 106 197" class="a-default tree-edge tree-edge-trunk" data-animate="edge" style="--step:1" stroke-width="1.8"/>
-        <path data-edge-from="sigmacatch" data-edge-to="sigmacatch_bin" data-edge-key="1" data-tree-ancestors="sigmacatch root" data-composition-points="54,274;54,368.5;70,368.5" d="M 54 274 L 54 360.5 Q 54 368.5 62 368.5 L 70 368.5" class="a-default tree-edge tree-edge-hued tree-hue-backend" data-animate="edge" style="--step:2" stroke-width="1.5"/>
-        <path data-edge-from="sigmacatch" data-edge-to="orchestrators" data-edge-key="2" data-tree-ancestors="sigmacatch root" data-composition-points="54,274;54,455.5;70,455.5" d="M 54 274 L 54 447.5 Q 54 455.5 62 455.5 L 70 455.5" class="a-default tree-edge tree-edge-hued tree-hue-backend" data-animate="edge" style="--step:2" stroke-width="1.5"/>
-        <path data-edge-from="sigmacatch" data-edge-to="output_factory" data-edge-key="3" data-tree-ancestors="sigmacatch root" data-composition-points="54,274;54,542.5;70,542.5" d="M 54 274 L 54 534.5 Q 54 542.5 62 542.5 L 70 542.5" class="a-default tree-edge tree-edge-hued tree-hue-backend" data-animate="edge" style="--step:2" stroke-width="1.5"/>
-        <path data-edge-from="sigmacatch" data-edge-to="validator" data-edge-key="4" data-tree-ancestors="sigmacatch root" data-composition-points="54,274;54,629.5;70,629.5" d="M 54 274 L 54 621.5 Q 54 629.5 62 629.5 L 70 629.5" class="a-default tree-edge tree-edge-hued tree-hue-backend" data-animate="edge" style="--step:2" stroke-width="1.5"/>
-        <path data-edge-from="root" data-edge-to="common" data-edge-key="5" data-tree-ancestors="root" data-composition-points="799.5,141;799.5,169;372,169;372,197" d="M 799.5 141 L 799.5 159 Q 799.5 169 789.5 169 L 382 169 Q 372 169 372 179 L 372 197" class="a-default tree-edge tree-edge-trunk" data-animate="edge" style="--step:1" stroke-width="1.8"/>
-        <path data-edge-from="common" data-edge-to="sigmacatch_core" data-edge-key="6" data-tree-ancestors="common root" data-composition-points="372,274;372,330" d="M 372 274 L 372 330" class="a-default tree-edge tree-edge-hued tree-hue-database" data-animate="edge" style="--step:2" stroke-width="1.5"/>
-        <path data-edge-from="root" data-edge-to="sigmacatch_repo" data-edge-key="7" data-tree-ancestors="root" data-composition-points="799.5,141;799.5,169;489,169;489,235.5;505,235.5" d="M 799.5 141 L 799.5 159 Q 799.5 169 789.5 169 L 499 169 Q 489 169 489 179 L 489 227.5 Q 489 235.5 497 235.5 L 505 235.5" class="a-default tree-edge tree-edge-trunk" data-animate="edge" style="--step:1" stroke-width="1.8"/>
-        <path data-edge-from="root" data-edge-to="sigma_regression" data-edge-key="8" data-tree-ancestors="root" data-composition-points="799.5,141;799.5,169;489,169;489,322.5;505,322.5" d="M 799.5 141 L 799.5 159 Q 799.5 169 789.5 169 L 499 169 Q 489 169 489 179 L 489 314.5 Q 489 322.5 497 322.5 L 505 322.5" class="a-default tree-edge tree-edge-trunk" data-animate="edge" style="--step:1" stroke-width="1.8"/>
-        <path data-edge-from="root" data-edge-to="detection" data-edge-key="9" data-tree-ancestors="root" data-composition-points="799.5,141;799.5,169;489,169;489,409.5;505,409.5" d="M 799.5 141 L 799.5 159 Q 799.5 169 789.5 169 L 499 169 Q 489 169 489 179 L 489 401.5 Q 489 409.5 497 409.5 L 505 409.5" class="a-default tree-edge tree-edge-trunk" data-animate="edge" style="--step:1" stroke-width="1.8"/>
-        <path data-edge-from="root" data-edge-to="runner" data-edge-key="10" data-tree-ancestors="root" data-composition-points="799.5,141;799.5,169;489,169;489,496.5;505,496.5" d="M 799.5 141 L 799.5 159 Q 799.5 169 789.5 169 L 499 169 Q 489 169 489 179 L 489 488.5 Q 489 496.5 497 496.5 L 505 496.5" class="a-default tree-edge tree-edge-trunk" data-animate="edge" style="--step:1" stroke-width="1.8"/>
-        <path data-edge-from="root" data-edge-to="collector" data-edge-key="11" data-tree-ancestors="root" data-composition-points="799,141;799,197" d="M 799 141 L 799 197" class="a-default tree-edge tree-edge-trunk" data-animate="edge" style="--step:1" stroke-width="1.8"/>
-        <path data-edge-from="collector" data-edge-to="c_auditd" data-edge-key="12" data-tree-ancestors="collector root" data-composition-points="751,274;751,359.5;767,359.5" d="M 751 274 L 751 351.5 Q 751 359.5 759 359.5 L 767 359.5" class="a-default tree-edge tree-edge-hued tree-hue-backend" data-animate="edge" style="--step:2" stroke-width="1.5"/>
-        <path data-edge-from="collector" data-edge-to="c_ebpf" data-edge-key="13" data-tree-ancestors="collector root" data-composition-points="751,274;751,428.5;767,428.5" d="M 751 274 L 751 420.5 Q 751 428.5 759 428.5 L 767 428.5" class="a-default tree-edge tree-edge-hued tree-hue-backend" data-animate="edge" style="--step:2" stroke-width="1.5"/>
-        <path data-edge-from="collector" data-edge-to="c_etw_common" data-edge-key="14" data-tree-ancestors="collector root" data-composition-points="751,274;751,497.5;767,497.5" d="M 751 274 L 751 489.5 Q 751 497.5 759 497.5 L 767 497.5" class="a-default tree-edge tree-edge-hued tree-hue-backend" data-animate="edge" style="--step:2" stroke-width="1.5"/>
-        <path data-edge-from="collector" data-edge-to="c_etw" data-edge-key="15" data-tree-ancestors="collector root" data-composition-points="751,274;751,566.5;767,566.5" d="M 751 274 L 751 558.5 Q 751 566.5 759 566.5 L 767 566.5" class="a-default tree-edge tree-edge-hued tree-hue-backend" data-animate="edge" style="--step:2" stroke-width="1.5"/>
-        <path data-edge-from="collector" data-edge-to="c_etw_driver" data-edge-key="16" data-tree-ancestors="collector root" data-composition-points="751,274;751,635.5;767,635.5" d="M 751 274 L 751 627.5 Q 751 635.5 759 635.5 L 767 635.5" class="a-default tree-edge tree-edge-hued tree-hue-backend" data-animate="edge" style="--step:2" stroke-width="1.5"/>
-        <path data-edge-from="collector" data-edge-to="c_evtx" data-edge-key="17" data-tree-ancestors="collector root" data-composition-points="751,274;751,704.5;767,704.5" d="M 751 274 L 751 696.5 Q 751 704.5 759 704.5 L 767 704.5" class="a-default tree-edge tree-edge-hued tree-hue-backend" data-animate="edge" style="--step:2" stroke-width="1.5"/>
-        <path data-edge-from="collector" data-edge-to="c_macos" data-edge-key="18" data-tree-ancestors="collector root" data-composition-points="751,274;751,773.5;767,773.5" d="M 751 274 L 751 765.5 Q 751 773.5 759 773.5 L 767 773.5" class="a-default tree-edge tree-edge-hued tree-hue-backend" data-animate="edge" style="--step:2" stroke-width="1.5"/>
-        <path data-edge-from="collector" data-edge-to="c_syslog" data-edge-key="19" data-tree-ancestors="collector root" data-composition-points="751,274;751,842.5;767,842.5" d="M 751 274 L 751 834.5 Q 751 842.5 759 842.5 L 767 842.5" class="a-default tree-edge tree-edge-hued tree-hue-backend" data-animate="edge" style="--step:2" stroke-width="1.5"/>
-        <path data-edge-from="collector" data-edge-to="c_sysmon" data-edge-key="20" data-tree-ancestors="collector root" data-composition-points="751,274;751,911.5;767,911.5" d="M 751 274 L 751 903.5 Q 751 911.5 759 911.5 L 767 911.5" class="a-default tree-edge tree-edge-hued tree-hue-backend" data-animate="edge" style="--step:2" stroke-width="1.5"/>
-        <path data-edge-from="collector" data-edge-to="c_tail" data-edge-key="21" data-tree-ancestors="collector root" data-composition-points="751,274;751,980.5;767,980.5" d="M 751 274 L 751 972.5 Q 751 980.5 759 980.5 L 767 980.5" class="a-default tree-edge tree-edge-hued tree-hue-backend" data-animate="edge" style="--step:2" stroke-width="1.5"/>
-        <path data-edge-from="collector" data-edge-to="c_winevt" data-edge-key="22" data-tree-ancestors="collector root" data-composition-points="751,274;751,1049.5;767,1049.5" d="M 751 274 L 751 1041.5 Q 751 1049.5 759 1049.5 L 767 1049.5" class="a-default tree-edge tree-edge-hued tree-hue-backend" data-animate="edge" style="--step:2" stroke-width="1.5"/>
-        <path data-edge-from="root" data-edge-to="persist" data-edge-key="23" data-tree-ancestors="root" data-composition-points="799.5,141;799.5,169;1174,169;1174,197" d="M 799.5 141 L 799.5 159 Q 799.5 169 809.5 169 L 1164 169 Q 1174 169 1174 179 L 1174 197" class="a-default tree-edge tree-edge-trunk" data-animate="edge" style="--step:1" stroke-width="1.8"/>
-        <path data-edge-from="persist" data-edge-to="p_evtx" data-edge-key="24" data-tree-ancestors="persist root" data-composition-points="1174,274;1174,302;1041,302;1041,330" d="M 1174 274 L 1174 292 Q 1174 302 1164 302 L 1051 302 Q 1041 302 1041 312 L 1041 330" class="a-default tree-edge tree-edge-hued tree-hue-database" data-animate="edge" style="--step:2" stroke-width="1.5"/>
-        <path data-edge-from="persist" data-edge-to="p_regression" data-edge-key="25" data-tree-ancestors="persist root" data-composition-points="1174,274;1174,302;1306,302;1306,330" d="M 1174 274 L 1174 292 Q 1174 302 1184 302 L 1296 302 Q 1306 302 1306 312 L 1306 330" class="a-default tree-edge tree-edge-hued tree-hue-database" data-animate="edge" style="--step:2" stroke-width="1.5"/>
-        <path data-edge-from="root" data-edge-to="sensor" data-edge-key="26" data-tree-ancestors="root" data-composition-points="799.5,141;799.5,169;1535,169;1535,197" d="M 799.5 141 L 799.5 159 Q 799.5 169 809.5 169 L 1525 169 Q 1535 169 1535 179 L 1535 197" class="a-default tree-edge tree-edge-trunk" data-animate="edge" style="--step:1" stroke-width="1.8"/>
-        <path data-edge-from="sensor" data-edge-to="s_windows" data-edge-key="27" data-tree-ancestors="sensor root" data-composition-points="1487,274;1487,368.5;1503,368.5" d="M 1487 274 L 1487 360.5 Q 1487 368.5 1495 368.5 L 1503 368.5" class="a-default tree-edge tree-edge-hued tree-hue-cloud" data-animate="edge" style="--step:2" stroke-width="1.5"/>
-        <path data-edge-from="sensor" data-edge-to="s_protocol" data-edge-key="28" data-tree-ancestors="sensor root" data-composition-points="1487,274;1487,455.5;1503,455.5" d="M 1487 274 L 1487 447.5 Q 1487 455.5 1495 455.5 L 1503 455.5" class="a-default tree-edge tree-edge-hued tree-hue-cloud" data-animate="edge" style="--step:2" stroke-width="1.5"/>
-        <path data-edge-from="sensor" data-edge-to="s_ebpf" data-edge-key="29" data-tree-ancestors="sensor root" data-composition-points="1487,274;1487,542.5;1503,542.5" d="M 1487 274 L 1487 534.5 Q 1487 542.5 1495 542.5 L 1503 542.5" class="a-default tree-edge tree-edge-hued tree-hue-cloud" data-animate="edge" style="--step:2" stroke-width="1.5"/>
+        <path data-edge-from="root" data-edge-to="crates" data-edge-key="0" data-tree-ancestors="root" data-composition-points="1401.5,141;1401.5,169;890,169;890,197" d="M 1401.5 141 L 1401.5 159 Q 1401.5 169 1391.5 169 L 900 169 Q 890 169 890 179 L 890 197" class="a-default tree-edge tree-edge-trunk" data-animate="edge" style="--step:1" stroke-width="1.8"/>
+        <path data-edge-from="crates" data-edge-to="sigmacatch" data-edge-key="1" data-tree-ancestors="crates root" data-composition-points="890,274;890,302;102,302;102,330" d="M 890 274 L 890 292 Q 890 302 880 302 L 112 302 Q 102 302 102 312 L 102 330" class="a-default tree-edge tree-edge-hued tree-hue-backend" data-animate="edge" style="--step:2" stroke-width="1.5"/>
+        <path data-edge-from="sigmacatch" data-edge-to="sigmacatch_bin" data-edge-key="2" data-tree-ancestors="sigmacatch crates root" data-composition-points="54,407;54,501.5;70,501.5" d="M 54 407 L 54 493.5 Q 54 501.5 62 501.5 L 70 501.5" class="a-default tree-edge tree-edge-hued tree-hue-backend" data-animate="edge" style="--step:3" stroke-width="1.5"/>
+        <path data-edge-from="sigmacatch" data-edge-to="orchestrators" data-edge-key="3" data-tree-ancestors="sigmacatch crates root" data-composition-points="54,407;54,588.5;70,588.5" d="M 54 407 L 54 580.5 Q 54 588.5 62 588.5 L 70 588.5" class="a-default tree-edge tree-edge-hued tree-hue-backend" data-animate="edge" style="--step:3" stroke-width="1.5"/>
+        <path data-edge-from="sigmacatch" data-edge-to="output_factory" data-edge-key="4" data-tree-ancestors="sigmacatch crates root" data-composition-points="54,407;54,675.5;70,675.5" d="M 54 407 L 54 667.5 Q 54 675.5 62 675.5 L 70 675.5" class="a-default tree-edge tree-edge-hued tree-hue-backend" data-animate="edge" style="--step:3" stroke-width="1.5"/>
+        <path data-edge-from="sigmacatch" data-edge-to="sigmacatch_tests" data-edge-key="5" data-tree-ancestors="sigmacatch crates root" data-composition-points="54,407;54,762.5;70,762.5" d="M 54 407 L 54 754.5 Q 54 762.5 62 762.5 L 70 762.5" class="a-default tree-edge tree-edge-hued tree-hue-backend" data-animate="edge" style="--step:3" stroke-width="1.5"/>
+        <path data-edge-from="crates" data-edge-to="common" data-edge-key="6" data-tree-ancestors="crates root" data-composition-points="890,274;890,302;344,302;344,330" d="M 890 274 L 890 292 Q 890 302 880 302 L 354 302 Q 344 302 344 312 L 344 330" class="a-default tree-edge tree-edge-hued tree-hue-backend" data-animate="edge" style="--step:2" stroke-width="1.5"/>
+        <path data-edge-from="common" data-edge-to="sigmacatch_core" data-edge-key="7" data-tree-ancestors="common crates root" data-composition-points="296,407;296,501.5;312,501.5" d="M 296 407 L 296 493.5 Q 296 501.5 304 501.5 L 312 501.5" class="a-default tree-edge tree-edge-hued tree-hue-backend" data-animate="edge" style="--step:3" stroke-width="1.5"/>
+        <path data-edge-from="common" data-edge-to="sigmacatch_repo" data-edge-key="8" data-tree-ancestors="common crates root" data-composition-points="296,407;296,588.5;312,588.5" d="M 296 407 L 296 580.5 Q 296 588.5 304 588.5 L 312 588.5" class="a-default tree-edge tree-edge-hued tree-hue-backend" data-animate="edge" style="--step:3" stroke-width="1.5"/>
+        <path data-edge-from="common" data-edge-to="sigma_regression" data-edge-key="9" data-tree-ancestors="common crates root" data-composition-points="296,407;296,675.5;312,675.5" d="M 296 407 L 296 667.5 Q 296 675.5 304 675.5 L 312 675.5" class="a-default tree-edge tree-edge-hued tree-hue-backend" data-animate="edge" style="--step:3" stroke-width="1.5"/>
+        <path data-edge-from="common" data-edge-to="sysmon_format" data-edge-key="10" data-tree-ancestors="common crates root" data-composition-points="296,407;296,762.5;312,762.5" d="M 296 407 L 296 754.5 Q 296 762.5 304 762.5 L 312 762.5" class="a-default tree-edge tree-edge-hued tree-hue-backend" data-animate="edge" style="--step:3" stroke-width="1.5"/>
+        <path data-edge-from="crates" data-edge-to="detection" data-edge-key="11" data-tree-ancestors="crates root" data-composition-points="890,274;890,302;667,302;667,330" d="M 890 274 L 890 292 Q 890 302 880 302 L 677 302 Q 667 302 667 312 L 667 330" class="a-default tree-edge tree-edge-hued tree-hue-backend" data-animate="edge" style="--step:2" stroke-width="1.5"/>
+        <path data-edge-from="detection" data-edge-to="d_pipelines" data-edge-key="12" data-tree-ancestors="detection crates root" data-composition-points="591,407;591,501.5;607,501.5" d="M 591 407 L 591 493.5 Q 591 501.5 599 501.5 L 607 501.5" class="a-default tree-edge tree-edge-hued tree-hue-backend" data-animate="edge" style="--step:3" stroke-width="1.5"/>
+        <path data-edge-from="detection" data-edge-to="d_tests" data-edge-key="13" data-tree-ancestors="detection crates root" data-composition-points="591,407;591,588.5;607,588.5" d="M 591 407 L 591 580.5 Q 591 588.5 599 588.5 L 607 588.5" class="a-default tree-edge tree-edge-hued tree-hue-backend" data-animate="edge" style="--step:3" stroke-width="1.5"/>
+        <path data-edge-from="crates" data-edge-to="runner" data-edge-key="14" data-tree-ancestors="crates root" data-composition-points="890,274;890,330" d="M 890 274 L 890 330" class="a-default tree-edge tree-edge-hued tree-hue-backend" data-animate="edge" style="--step:2" stroke-width="1.5"/>
+        <path data-edge-from="runner" data-edge-to="r_src" data-edge-key="15" data-tree-ancestors="runner crates root" data-composition-points="826,407;826,501.5;842,501.5" d="M 826 407 L 826 493.5 Q 826 501.5 834 501.5 L 842 501.5" class="a-default tree-edge tree-edge-hued tree-hue-backend" data-animate="edge" style="--step:3" stroke-width="1.5"/>
+        <path data-edge-from="runner" data-edge-to="r_tests" data-edge-key="16" data-tree-ancestors="runner crates root" data-composition-points="826,407;826,588.5;842,588.5" d="M 826 407 L 826 580.5 Q 826 588.5 834 588.5 L 842 588.5" class="a-default tree-edge tree-edge-hued tree-hue-backend" data-animate="edge" style="--step:3" stroke-width="1.5"/>
+        <path data-edge-from="crates" data-edge-to="collector" data-edge-key="17" data-tree-ancestors="crates root" data-composition-points="890,274;890,302;1155,302;1155,330" d="M 890 274 L 890 292 Q 890 302 900 302 L 1145 302 Q 1155 302 1155 312 L 1155 330" class="a-default tree-edge tree-edge-hued tree-hue-backend" data-animate="edge" style="--step:2" stroke-width="1.5"/>
+        <path data-edge-from="collector" data-edge-to="c_auditd" data-edge-key="18" data-tree-ancestors="collector crates root" data-composition-points="1107,407;1107,492.5;1123,492.5" d="M 1107 407 L 1107 484.5 Q 1107 492.5 1115 492.5 L 1123 492.5" class="a-default tree-edge tree-edge-hued tree-hue-backend" data-animate="edge" style="--step:3" stroke-width="1.5"/>
+        <path data-edge-from="collector" data-edge-to="c_ebpf" data-edge-key="19" data-tree-ancestors="collector crates root" data-composition-points="1107,407;1107,561.5;1123,561.5" d="M 1107 407 L 1107 553.5 Q 1107 561.5 1115 561.5 L 1123 561.5" class="a-default tree-edge tree-edge-hued tree-hue-backend" data-animate="edge" style="--step:3" stroke-width="1.5"/>
+        <path data-edge-from="collector" data-edge-to="c_etw_common" data-edge-key="20" data-tree-ancestors="collector crates root" data-composition-points="1107,407;1107,630.5;1123,630.5" d="M 1107 407 L 1107 622.5 Q 1107 630.5 1115 630.5 L 1123 630.5" class="a-default tree-edge tree-edge-hued tree-hue-backend" data-animate="edge" style="--step:3" stroke-width="1.5"/>
+        <path data-edge-from="collector" data-edge-to="c_etw" data-edge-key="21" data-tree-ancestors="collector crates root" data-composition-points="1107,407;1107,699.5;1123,699.5" d="M 1107 407 L 1107 691.5 Q 1107 699.5 1115 699.5 L 1123 699.5" class="a-default tree-edge tree-edge-hued tree-hue-backend" data-animate="edge" style="--step:3" stroke-width="1.5"/>
+        <path data-edge-from="collector" data-edge-to="c_etw_driver" data-edge-key="22" data-tree-ancestors="collector crates root" data-composition-points="1107,407;1107,768.5;1123,768.5" d="M 1107 407 L 1107 760.5 Q 1107 768.5 1115 768.5 L 1123 768.5" class="a-default tree-edge tree-edge-hued tree-hue-backend" data-animate="edge" style="--step:3" stroke-width="1.5"/>
+        <path data-edge-from="collector" data-edge-to="c_evtx" data-edge-key="23" data-tree-ancestors="collector crates root" data-composition-points="1107,407;1107,837.5;1123,837.5" d="M 1107 407 L 1107 829.5 Q 1107 837.5 1115 837.5 L 1123 837.5" class="a-default tree-edge tree-edge-hued tree-hue-backend" data-animate="edge" style="--step:3" stroke-width="1.5"/>
+        <path data-edge-from="collector" data-edge-to="c_macos" data-edge-key="24" data-tree-ancestors="collector crates root" data-composition-points="1107,407;1107,906.5;1123,906.5" d="M 1107 407 L 1107 898.5 Q 1107 906.5 1115 906.5 L 1123 906.5" class="a-default tree-edge tree-edge-hued tree-hue-backend" data-animate="edge" style="--step:3" stroke-width="1.5"/>
+        <path data-edge-from="collector" data-edge-to="c_syslog" data-edge-key="25" data-tree-ancestors="collector crates root" data-composition-points="1107,407;1107,975.5;1123,975.5" d="M 1107 407 L 1107 967.5 Q 1107 975.5 1115 975.5 L 1123 975.5" class="a-default tree-edge tree-edge-hued tree-hue-backend" data-animate="edge" style="--step:3" stroke-width="1.5"/>
+        <path data-edge-from="collector" data-edge-to="c_sysmon" data-edge-key="26" data-tree-ancestors="collector crates root" data-composition-points="1107,407;1107,1044.5;1123,1044.5" d="M 1107 407 L 1107 1036.5 Q 1107 1044.5 1115 1044.5 L 1123 1044.5" class="a-default tree-edge tree-edge-hued tree-hue-backend" data-animate="edge" style="--step:3" stroke-width="1.5"/>
+        <path data-edge-from="collector" data-edge-to="c_tail" data-edge-key="27" data-tree-ancestors="collector crates root" data-composition-points="1107,407;1107,1113.5;1123,1113.5" d="M 1107 407 L 1107 1105.5 Q 1107 1113.5 1115 1113.5 L 1123 1113.5" class="a-default tree-edge tree-edge-hued tree-hue-backend" data-animate="edge" style="--step:3" stroke-width="1.5"/>
+        <path data-edge-from="collector" data-edge-to="c_winevt" data-edge-key="28" data-tree-ancestors="collector crates root" data-composition-points="1107,407;1107,1182.5;1123,1182.5" d="M 1107 407 L 1107 1174.5 Q 1107 1182.5 1115 1182.5 L 1123 1182.5" class="a-default tree-edge tree-edge-hued tree-hue-backend" data-animate="edge" style="--step:3" stroke-width="1.5"/>
+        <path data-edge-from="crates" data-edge-to="persist" data-edge-key="29" data-tree-ancestors="crates root" data-composition-points="890,274;890,302;1361,302;1361,330" d="M 890 274 L 890 292 Q 890 302 900 302 L 1351 302 Q 1361 302 1361 312 L 1361 330" class="a-default tree-edge tree-edge-hued tree-hue-backend" data-animate="edge" style="--step:2" stroke-width="1.5"/>
+        <path data-edge-from="persist" data-edge-to="p_evtx" data-edge-key="30" data-tree-ancestors="persist crates root" data-composition-points="1313,407;1313,501.5;1329,501.5" d="M 1313 407 L 1313 493.5 Q 1313 501.5 1321 501.5 L 1329 501.5" class="a-default tree-edge tree-edge-hued tree-hue-backend" data-animate="edge" style="--step:3" stroke-width="1.5"/>
+        <path data-edge-from="persist" data-edge-to="p_regression" data-edge-key="31" data-tree-ancestors="persist crates root" data-composition-points="1313,407;1313,588.5;1329,588.5" d="M 1313 407 L 1313 580.5 Q 1313 588.5 1321 588.5 L 1329 588.5" class="a-default tree-edge tree-edge-hued tree-hue-backend" data-animate="edge" style="--step:3" stroke-width="1.5"/>
+        <path data-edge-from="crates" data-edge-to="tools" data-edge-key="32" data-tree-ancestors="crates root" data-composition-points="890,274;890,302;1717,302;1717,330" d="M 890 274 L 890 292 Q 890 302 900 302 L 1707 302 Q 1717 302 1717 312 L 1717 330" class="a-default tree-edge tree-edge-hued tree-hue-backend" data-animate="edge" style="--step:2" stroke-width="1.5"/>
+        <path data-edge-from="tools" data-edge-to="t_check" data-edge-key="33" data-tree-ancestors="tools crates root" data-composition-points="1717,407;1717,463" d="M 1717 407 L 1717 463" class="a-default tree-edge tree-edge-hued tree-hue-backend" data-animate="edge" style="--step:3" stroke-width="1.5"/>
+        <path data-edge-from="root" data-edge-to="sensor" data-edge-key="34" data-tree-ancestors="root" data-composition-points="1401.5,141;1401.5,169;1913,169;1913,197" d="M 1401.5 141 L 1401.5 159 Q 1401.5 169 1411.5 169 L 1903 169 Q 1913 169 1913 179 L 1913 197" class="a-default tree-edge tree-edge-trunk" data-animate="edge" style="--step:1" stroke-width="1.8"/>
+        <path data-edge-from="sensor" data-edge-to="s_windows" data-edge-key="35" data-tree-ancestors="sensor root" data-composition-points="1865,274;1865,368.5;1881,368.5" d="M 1865 274 L 1865 360.5 Q 1865 368.5 1873 368.5 L 1881 368.5" class="a-default tree-edge tree-edge-hued tree-hue-database" data-animate="edge" style="--step:2" stroke-width="1.5"/>
+        <path data-edge-from="sensor" data-edge-to="s_protocol" data-edge-key="36" data-tree-ancestors="sensor root" data-composition-points="1865,274;1865,455.5;1881,455.5" d="M 1865 274 L 1865 447.5 Q 1865 455.5 1873 455.5 L 1881 455.5" class="a-default tree-edge tree-edge-hued tree-hue-database" data-animate="edge" style="--step:2" stroke-width="1.5"/>
+        <path data-edge-from="sensor" data-edge-to="s_ebpf" data-edge-key="37" data-tree-ancestors="sensor root" data-composition-points="1865,274;1865,542.5;1881,542.5" d="M 1865 274 L 1865 534.5 Q 1865 542.5 1873 542.5 L 1881 542.5" class="a-default tree-edge tree-edge-hued tree-hue-database" data-animate="edge" style="--step:2" stroke-width="1.5"/>
 
         <!-- Nodes -->
-        <g id="node-root" data-node-id="root" data-node-label="sigmacatch workspace" tabindex="0" role="button" aria-label="Focus sigmacatch workspace, 20 members, Root" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="20 members" data-node-context="Root" data-tree-depth="0" class="tree-hue-root">
-          <title>sigmacatch workspace · 20 members · Root</title>
-          <rect data-tree-stack="" x="697" y="69" width="215" height="77" rx="10" class="tree-stack-frontend" stroke-width="1.2"/>
-          <rect x="692" y="64" width="215" height="77" rx="10" class="c-mask"/>
-          <rect x="692" y="64" width="215" height="77" rx="10" class="c-frontend tree-root" data-animate="node" style="--step:0" stroke-width="0"/>
+        <g id="node-root" data-node-id="root" data-node-label="sigmacatch workspace" tabindex="0" role="button" aria-label="Focus sigmacatch workspace, 22 members, Root" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="22 members" data-node-context="Root" data-tree-depth="0" class="tree-hue-root">
+          <title>sigmacatch workspace · 22 members · Root</title>
+          <rect data-tree-stack="" x="1299" y="69" width="215" height="77" rx="10" class="tree-stack-frontend" stroke-width="1.2"/>
+          <rect x="1294" y="64" width="215" height="77" rx="10" class="c-mask"/>
+          <rect x="1294" y="64" width="215" height="77" rx="10" class="c-frontend tree-root" data-animate="node" style="--step:0" stroke-width="0"/>
 
 
-          <text data-node-label="" x="799.5" class="t-primary tree-label" font-size="14.5" font-weight="750" text-anchor="middle"><tspan x="799.5" y="106.5">sigmacatch workspace</tspan></text>
-          <text data-detail="context" x="799.5" class="t-muted tree-sublabel" font-size="11" text-anchor="middle"><tspan x="799.5" y="125.5">20 members</tspan></text>
+          <text data-node-label="" x="1401.5" class="t-primary tree-label" font-size="14.5" font-weight="750" text-anchor="middle"><tspan x="1401.5" y="106.5">sigmacatch workspace</tspan></text>
+          <text data-detail="context" x="1401.5" class="t-muted tree-sublabel" font-size="11" text-anchor="middle"><tspan x="1401.5" y="125.5">22 members</tspan></text>
         </g>
-        <g id="node-sigmacatch" data-node-id="sigmacatch" data-node-label="sigmacatch" tabindex="0" role="button" aria-label="Focus sigmacatch, bin + 2nd artifact, Branch" aria-pressed="false" data-node-kind="backend" data-node-sublabel="bin + 2nd artifact" data-node-context="Branch" data-tree-depth="1" data-tree-ancestors="root" class="tree-hue-backend">
-          <title>sigmacatch · bin + 2nd artifact · Branch</title>
-          <rect data-tree-stack="" x="37" y="202" width="148" height="77" rx="10" class="tree-stack-backend" stroke-width="1.2"/>
-          <rect x="32" y="197" width="148" height="77" rx="10" class="c-mask"/>
-          <rect x="32" y="197" width="148" height="77" rx="10" class="c-backend tree-branch" data-animate="node" style="--step:1" stroke-width="1.2"/>
+        <g id="node-crates" data-node-id="crates" data-node-label="crates/" tabindex="0" role="button" aria-label="Focus crates/, 21 of 22 members, Branch" aria-pressed="false" data-node-kind="backend" data-node-sublabel="21 of 22 members" data-node-context="Branch" data-tree-depth="1" data-tree-ancestors="root" class="tree-hue-backend">
+          <title>crates/ · 21 of 22 members · Branch</title>
+          <rect data-tree-stack="" x="825" y="202" width="140" height="77" rx="10" class="tree-stack-backend" stroke-width="1.2"/>
+          <rect x="820" y="197" width="140" height="77" rx="10" class="c-mask"/>
+          <rect x="820" y="197" width="140" height="77" rx="10" class="c-backend tree-branch" data-animate="node" style="--step:1" stroke-width="1.2"/>
 
-          <circle cx="106" cy="197" r="2.6" class="tree-socket" stroke-width="1.4"/>
-          <text data-node-label="" x="106" class="t-primary tree-label" font-size="13" font-weight="700" text-anchor="middle"><tspan x="106" y="239.5">sigmacatch</tspan></text>
-          <text data-detail="context" x="106" class="t-muted tree-sublabel" font-size="11" text-anchor="middle"><tspan x="106" y="258.5">bin + 2nd artifact</tspan></text>
+          <circle cx="890" cy="197" r="2.6" class="tree-socket" stroke-width="1.4"/>
+          <text data-node-label="" x="890" class="t-primary tree-label" font-size="13" font-weight="700" text-anchor="middle"><tspan x="890" y="239.5">crates/</tspan></text>
+          <text data-detail="context" x="890" class="t-muted tree-sublabel" font-size="11" text-anchor="middle"><tspan x="890" y="258.5">21 of 22 members</tspan></text>
         </g>
-        <g id="node-sigmacatch_bin" data-node-id="sigmacatch_bin" data-node-label="sigmacatch" tabindex="0" role="button" aria-label="Focus sigmacatch, main.rs + lib.rs, Leaf" aria-pressed="false" data-node-kind="external" data-node-sublabel="main.rs + lib.rs" data-node-context="Leaf" data-tree-depth="2" data-tree-ancestors="sigmacatch root" class="tree-hue-backend">
-          <title>sigmacatch · main.rs + lib.rs · Leaf</title>
+        <g id="node-sigmacatch" data-node-id="sigmacatch" data-node-label="sigmacatch" tabindex="0" role="button" aria-label="Focus sigmacatch, binary crate, Branch" aria-pressed="false" data-node-kind="backend" data-node-sublabel="binary crate" data-node-context="Branch" data-tree-depth="2" data-tree-ancestors="crates root" class="tree-hue-backend">
+          <title>sigmacatch · binary crate · Branch</title>
+          <rect data-tree-stack="" x="37" y="335" width="140" height="77" rx="10" class="tree-stack-backend" stroke-width="1.2"/>
+          <rect x="32" y="330" width="140" height="77" rx="10" class="c-mask"/>
+          <rect x="32" y="330" width="140" height="77" rx="10" class="c-backend tree-branch" data-animate="node" style="--step:2" stroke-width="1.2"/>
 
-          <rect x="70" y="330" width="196" height="77" rx="10" class="c-mask"/>
-          <rect x="70" y="330" width="196" height="77" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:2" stroke-width="1"/>
-          <path class="tree-accent" d="M 74.5 339 V 398" stroke-width="3" stroke-linecap="round" fill="none"/>
-          <circle cx="70" cy="368.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
-          <text data-node-label="" x="86" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="86" y="372.5">sigmacatch</tspan></text>
-          <text data-detail="context" x="86" class="t-muted tree-sublabel" font-size="11" text-anchor="start"><tspan x="86" y="391.5">main.rs + lib.rs</tspan></text>
+          <circle cx="102" cy="330" r="2.6" class="tree-socket" stroke-width="1.4"/>
+          <text data-node-label="" x="102" class="t-primary tree-label" font-size="13" font-weight="700" text-anchor="middle"><tspan x="102" y="372.5">sigmacatch</tspan></text>
+          <text data-detail="context" x="102" class="t-muted tree-sublabel" font-size="11" text-anchor="middle"><tspan x="102" y="391.5">binary crate</tspan></text>
         </g>
-        <g id="node-orchestrators" data-node-id="orchestrators" data-node-label="orchestrators/" tabindex="0" role="button" aria-label="Focus orchestrators/, windows + linux fan-in, Leaf" aria-pressed="false" data-node-kind="external" data-node-sublabel="windows + linux fan-in" data-node-context="Leaf" data-tree-depth="2" data-tree-ancestors="sigmacatch root" class="tree-hue-backend">
+        <g id="node-sigmacatch_bin" data-node-id="sigmacatch_bin" data-node-label="main.rs + lib.rs" tabindex="0" role="button" aria-label="Focus main.rs + lib.rs, dispatch, Leaf" aria-pressed="false" data-node-kind="external" data-node-sublabel="dispatch" data-node-context="Leaf" data-tree-depth="3" data-tree-ancestors="sigmacatch crates root" class="tree-hue-backend">
+          <title>main.rs + lib.rs · dispatch · Leaf</title>
+
+          <rect x="70" y="463" width="176" height="77" rx="10" class="c-mask"/>
+          <rect x="70" y="463" width="176" height="77" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:3" stroke-width="1"/>
+          <path class="tree-accent" d="M 74.5 472 V 531" stroke-width="3" stroke-linecap="round" fill="none"/>
+          <circle cx="70" cy="501.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
+          <text data-node-label="" x="86" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="86" y="505.5">main.rs + lib.rs</tspan></text>
+          <text data-detail="context" x="86" class="t-muted tree-sublabel" font-size="11" text-anchor="start"><tspan x="86" y="524.5">dispatch</tspan></text>
+        </g>
+        <g id="node-orchestrators" data-node-id="orchestrators" data-node-label="orchestrators/" tabindex="0" role="button" aria-label="Focus orchestrators/, windows + linux fan-in, Leaf" aria-pressed="false" data-node-kind="external" data-node-sublabel="windows + linux fan-in" data-node-context="Leaf" data-tree-depth="3" data-tree-ancestors="sigmacatch crates root" class="tree-hue-backend">
           <title>orchestrators/ · windows + linux fan-in · Leaf</title>
 
-          <rect x="70" y="417" width="196" height="77" rx="10" class="c-mask"/>
-          <rect x="70" y="417" width="196" height="77" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:2" stroke-width="1"/>
-          <path class="tree-accent" d="M 74.5 426 V 485" stroke-width="3" stroke-linecap="round" fill="none"/>
-          <circle cx="70" cy="455.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
-          <text data-node-label="" x="86" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="86" y="459.5">orchestrators/</tspan></text>
-          <text data-detail="context" x="86" class="t-muted tree-sublabel" font-size="11" text-anchor="start"><tspan x="86" y="478.5">windows + linux fan-in</tspan></text>
+          <rect x="70" y="550" width="176" height="77" rx="10" class="c-mask"/>
+          <rect x="70" y="550" width="176" height="77" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:3" stroke-width="1"/>
+          <path class="tree-accent" d="M 74.5 559 V 618" stroke-width="3" stroke-linecap="round" fill="none"/>
+          <circle cx="70" cy="588.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
+          <text data-node-label="" x="86" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="86" y="592.5">orchestrators/</tspan></text>
+          <text data-detail="context" x="86" class="t-muted tree-sublabel" font-size="11" text-anchor="start"><tspan x="86" y="611.5">windows + linux fan-in</tspan></text>
         </g>
-        <g id="node-output_factory" data-node-id="output_factory" data-node-label="output_factory/" tabindex="0" role="button" aria-label="Focus output_factory/, build sink, Leaf" aria-pressed="false" data-node-kind="external" data-node-sublabel="build sink" data-node-context="Leaf" data-tree-depth="2" data-tree-ancestors="sigmacatch root" class="tree-hue-backend">
+        <g id="node-output_factory" data-node-id="output_factory" data-node-label="output_factory/" tabindex="0" role="button" aria-label="Focus output_factory/, build sink, Leaf" aria-pressed="false" data-node-kind="external" data-node-sublabel="build sink" data-node-context="Leaf" data-tree-depth="3" data-tree-ancestors="sigmacatch crates root" class="tree-hue-backend">
           <title>output_factory/ · build sink · Leaf</title>
 
-          <rect x="70" y="504" width="196" height="77" rx="10" class="c-mask"/>
-          <rect x="70" y="504" width="196" height="77" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:2" stroke-width="1"/>
-          <path class="tree-accent" d="M 74.5 513 V 572" stroke-width="3" stroke-linecap="round" fill="none"/>
-          <circle cx="70" cy="542.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
-          <text data-node-label="" x="86" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="86" y="546.5">output_factory/</tspan></text>
-          <text data-detail="context" x="86" class="t-muted tree-sublabel" font-size="11" text-anchor="start"><tspan x="86" y="565.5">build sink</tspan></text>
+          <rect x="70" y="637" width="176" height="77" rx="10" class="c-mask"/>
+          <rect x="70" y="637" width="176" height="77" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:3" stroke-width="1"/>
+          <path class="tree-accent" d="M 74.5 646 V 705" stroke-width="3" stroke-linecap="round" fill="none"/>
+          <circle cx="70" cy="675.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
+          <text data-node-label="" x="86" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="86" y="679.5">output_factory/</tspan></text>
+          <text data-detail="context" x="86" class="t-muted tree-sublabel" font-size="11" text-anchor="start"><tspan x="86" y="698.5">build sink</tspan></text>
         </g>
-        <g id="node-validator" data-node-id="validator" data-node-label="regressiondata-check" tabindex="0" role="button" aria-label="Focus regressiondata-check, no collector, Leaf" aria-pressed="false" data-node-kind="external" data-node-sublabel="no collector" data-node-context="Leaf" data-tree-depth="2" data-tree-ancestors="sigmacatch root" class="tree-hue-backend">
-          <title>regressiondata-check · no collector · Leaf</title>
+        <g id="node-sigmacatch_tests" data-node-id="sigmacatch_tests" data-node-label="tests/" tabindex="0" role="button" aria-label="Focus tests/, CLI + e2e, Leaf" aria-pressed="false" data-node-kind="external" data-node-sublabel="CLI + e2e" data-node-context="Leaf" data-tree-depth="3" data-tree-ancestors="sigmacatch crates root" class="tree-hue-backend">
+          <title>tests/ · CLI + e2e · Leaf</title>
 
-          <rect x="70" y="591" width="196" height="77" rx="10" class="c-mask"/>
-          <rect x="70" y="591" width="196" height="77" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:2" stroke-width="1"/>
-          <path class="tree-accent" d="M 74.5 600 V 659" stroke-width="3" stroke-linecap="round" fill="none"/>
-          <circle cx="70" cy="629.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
-          <text data-node-label="" x="86" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="86" y="633.5">regressiondata-check</tspan></text>
-          <text data-detail="context" x="86" class="t-muted tree-sublabel" font-size="11" text-anchor="start"><tspan x="86" y="652.5">no collector</tspan></text>
+          <rect x="70" y="724" width="176" height="77" rx="10" class="c-mask"/>
+          <rect x="70" y="724" width="176" height="77" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:3" stroke-width="1"/>
+          <path class="tree-accent" d="M 74.5 733 V 792" stroke-width="3" stroke-linecap="round" fill="none"/>
+          <circle cx="70" cy="762.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
+          <text data-node-label="" x="86" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="86" y="766.5">tests/</tspan></text>
+          <text data-detail="context" x="86" class="t-muted tree-sublabel" font-size="11" text-anchor="start"><tspan x="86" y="785.5">CLI + e2e</tspan></text>
         </g>
-        <g id="node-common" data-node-id="common" data-node-label="common/" tabindex="0" role="button" aria-label="Focus common/, shared, Branch" aria-pressed="false" data-node-kind="backend" data-node-sublabel="shared" data-node-context="Branch" data-tree-depth="1" data-tree-ancestors="root" class="tree-hue-database">
-          <title>common/ · shared · Branch</title>
-          <rect data-tree-stack="" x="307" y="202" width="140" height="77" rx="10" class="tree-stack-backend" stroke-width="1.2"/>
-          <rect x="302" y="197" width="140" height="77" rx="10" class="c-mask"/>
-          <rect x="302" y="197" width="140" height="77" rx="10" class="c-backend tree-branch" data-animate="node" style="--step:1" stroke-width="1.2"/>
+        <g id="node-common" data-node-id="common" data-node-label="common/" tabindex="0" role="button" aria-label="Focus common/, 4 shared crates, Branch" aria-pressed="false" data-node-kind="backend" data-node-sublabel="4 shared crates" data-node-context="Branch" data-tree-depth="2" data-tree-ancestors="crates root" class="tree-hue-backend">
+          <title>common/ · 4 shared crates · Branch</title>
+          <rect data-tree-stack="" x="279" y="335" width="140" height="77" rx="10" class="tree-stack-backend" stroke-width="1.2"/>
+          <rect x="274" y="330" width="140" height="77" rx="10" class="c-mask"/>
+          <rect x="274" y="330" width="140" height="77" rx="10" class="c-backend tree-branch" data-animate="node" style="--step:2" stroke-width="1.2"/>
 
-          <circle cx="372" cy="197" r="2.6" class="tree-socket" stroke-width="1.4"/>
-          <text data-node-label="" x="372" class="t-primary tree-label" font-size="13" font-weight="700" text-anchor="middle"><tspan x="372" y="239.5">common/</tspan></text>
-          <text data-detail="context" x="372" class="t-muted tree-sublabel" font-size="11" text-anchor="middle"><tspan x="372" y="258.5">shared</tspan></text>
+          <circle cx="344" cy="330" r="2.6" class="tree-socket" stroke-width="1.4"/>
+          <text data-node-label="" x="344" class="t-primary tree-label" font-size="13" font-weight="700" text-anchor="middle"><tspan x="344" y="372.5">common/</tspan></text>
+          <text data-detail="context" x="344" class="t-muted tree-sublabel" font-size="11" text-anchor="middle"><tspan x="344" y="391.5">4 shared crates</tspan></text>
         </g>
-        <g id="node-sigmacatch_core" data-node-id="sigmacatch_core" data-node-label="sigmacatch-core" tabindex="0" role="button" aria-label="Focus sigmacatch-core, common/core, Leaf" aria-pressed="false" data-node-kind="external" data-node-sublabel="common/core" data-node-context="Leaf" data-tree-depth="2" data-tree-ancestors="common root" class="tree-hue-database">
-          <title>sigmacatch-core · common/core · Leaf</title>
+        <g id="node-sigmacatch_core" data-node-id="sigmacatch_core" data-node-label="sigmacatch-core" tabindex="0" role="button" aria-label="Focus sigmacatch-core, crates/common/core, Leaf" aria-pressed="false" data-node-kind="external" data-node-sublabel="crates/common/core" data-node-context="Leaf" data-tree-depth="3" data-tree-ancestors="common crates root" class="tree-hue-backend">
+          <title>sigmacatch-core · crates/common/core · Leaf</title>
 
-          <rect x="294" y="330" width="155" height="77" rx="10" class="c-mask"/>
-          <rect x="294" y="330" width="155" height="77" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:2" stroke-width="1"/>
-
-          <circle cx="371.5" cy="330" r="2.6" class="tree-socket" stroke-width="1.4"/>
-          <text data-node-label="" x="371.5" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="middle"><tspan x="371.5" y="372.5">sigmacatch-core</tspan></text>
-          <text data-detail="context" x="371.5" class="t-muted tree-sublabel" font-size="11" text-anchor="middle"><tspan x="371.5" y="391.5">common/core</tspan></text>
+          <rect x="312" y="463" width="229" height="77" rx="10" class="c-mask"/>
+          <rect x="312" y="463" width="229" height="77" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:3" stroke-width="1"/>
+          <path class="tree-accent" d="M 316.5 472 V 531" stroke-width="3" stroke-linecap="round" fill="none"/>
+          <circle cx="312" cy="501.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
+          <text data-node-label="" x="328" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="328" y="505.5">sigmacatch-core</tspan></text>
+          <text data-detail="context" x="328" class="t-muted tree-sublabel" font-size="11" text-anchor="start"><tspan x="328" y="524.5">crates/common/core</tspan></text>
         </g>
-        <g id="node-sigmacatch_repo" data-node-id="sigmacatch_repo" data-node-label="sigmacatch-repo" tabindex="0" role="button" aria-label="Focus sigmacatch-repo, common/repo, Leaf" aria-pressed="false" data-node-kind="external" data-node-sublabel="common/repo" data-node-context="Leaf" data-tree-depth="1" data-tree-ancestors="root" class="tree-hue-cloud">
-          <title>sigmacatch-repo · common/repo · Leaf</title>
+        <g id="node-sigmacatch_repo" data-node-id="sigmacatch_repo" data-node-label="sigmacatch-repo" tabindex="0" role="button" aria-label="Focus sigmacatch-repo, crates/common/repo, Leaf" aria-pressed="false" data-node-kind="external" data-node-sublabel="crates/common/repo" data-node-context="Leaf" data-tree-depth="3" data-tree-ancestors="common crates root" class="tree-hue-backend">
+          <title>sigmacatch-repo · crates/common/repo · Leaf</title>
 
-          <rect x="505" y="197" width="196" height="77" rx="10" class="c-mask"/>
-          <rect x="505" y="197" width="196" height="77" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:1" stroke-width="1"/>
-          <path class="tree-accent" d="M 509.5 206 V 265" stroke-width="3" stroke-linecap="round" fill="none"/>
-          <circle cx="505" cy="235.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
-          <text data-node-label="" x="521" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="521" y="239.5">sigmacatch-repo</tspan></text>
-          <text data-detail="context" x="521" class="t-muted tree-sublabel" font-size="11" text-anchor="start"><tspan x="521" y="258.5">common/repo</tspan></text>
+          <rect x="312" y="550" width="229" height="77" rx="10" class="c-mask"/>
+          <rect x="312" y="550" width="229" height="77" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:3" stroke-width="1"/>
+          <path class="tree-accent" d="M 316.5 559 V 618" stroke-width="3" stroke-linecap="round" fill="none"/>
+          <circle cx="312" cy="588.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
+          <text data-node-label="" x="328" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="328" y="592.5">sigmacatch-repo</tspan></text>
+          <text data-detail="context" x="328" class="t-muted tree-sublabel" font-size="11" text-anchor="start"><tspan x="328" y="611.5">crates/common/repo</tspan></text>
         </g>
-        <g id="node-sigma_regression" data-node-id="sigma_regression" data-node-label="sigma-regression" tabindex="0" role="button" aria-label="Focus sigma-regression, common/sigma-regression, Leaf" aria-pressed="false" data-node-kind="external" data-node-sublabel="common/sigma-regression" data-node-context="Leaf" data-tree-depth="1" data-tree-ancestors="root" class="tree-hue-frontend">
-          <title>sigma-regression · common/sigma-regression · Leaf</title>
+        <g id="node-sigma_regression" data-node-id="sigma_regression" data-node-label="sigma-regression" tabindex="0" role="button" aria-label="Focus sigma-regression, info.yml model, Leaf" aria-pressed="false" data-node-kind="external" data-node-sublabel="info.yml model" data-node-context="Leaf" data-tree-depth="3" data-tree-ancestors="common crates root" class="tree-hue-backend">
+          <title>sigma-regression · info.yml model · Leaf</title>
 
-          <rect x="505" y="284" width="196" height="77" rx="10" class="c-mask"/>
-          <rect x="505" y="284" width="196" height="77" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:1" stroke-width="1"/>
-          <path class="tree-accent" d="M 509.5 293 V 352" stroke-width="3" stroke-linecap="round" fill="none"/>
-          <circle cx="505" cy="322.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
-          <text data-node-label="" x="521" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="521" y="326.5">sigma-regression</tspan></text>
-          <text data-detail="context" x="521" class="t-muted tree-sublabel" font-size="11" text-anchor="start"><tspan x="521" y="345.5">common/sigma-regression</tspan></text>
+          <rect x="312" y="637" width="229" height="77" rx="10" class="c-mask"/>
+          <rect x="312" y="637" width="229" height="77" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:3" stroke-width="1"/>
+          <path class="tree-accent" d="M 316.5 646 V 705" stroke-width="3" stroke-linecap="round" fill="none"/>
+          <circle cx="312" cy="675.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
+          <text data-node-label="" x="328" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="328" y="679.5">sigma-regression</tspan></text>
+          <text data-detail="context" x="328" class="t-muted tree-sublabel" font-size="11" text-anchor="start"><tspan x="328" y="698.5">info.yml model</tspan></text>
         </g>
-        <g id="node-detection" data-node-id="detection" data-node-label="sigmacatch-detection" tabindex="0" role="button" aria-label="Focus sigmacatch-detection, detection/, Leaf" aria-pressed="false" data-node-kind="external" data-node-sublabel="detection/" data-node-context="Leaf" data-tree-depth="1" data-tree-ancestors="root" class="tree-hue-messagebus">
-          <title>sigmacatch-detection · detection/ · Leaf</title>
+        <g id="node-sysmon_format" data-node-id="sysmon_format" data-node-label="sigmacatch-sysmon-format" tabindex="0" role="button" aria-label="Focus sigmacatch-sysmon-format, Sysmon field formats, Leaf" aria-pressed="false" data-node-kind="external" data-node-sublabel="Sysmon field formats" data-node-context="Leaf" data-tree-depth="3" data-tree-ancestors="common crates root" class="tree-hue-backend">
+          <title>sigmacatch-sysmon-format · Sysmon field formats · Leaf</title>
 
-          <rect x="505" y="371" width="196" height="77" rx="10" class="c-mask"/>
-          <rect x="505" y="371" width="196" height="77" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:1" stroke-width="1"/>
-          <path class="tree-accent" d="M 509.5 380 V 439" stroke-width="3" stroke-linecap="round" fill="none"/>
-          <circle cx="505" cy="409.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
-          <text data-node-label="" x="521" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="521" y="413.5">sigmacatch-detection</tspan></text>
-          <text data-detail="context" x="521" class="t-muted tree-sublabel" font-size="11" text-anchor="start"><tspan x="521" y="432.5">detection/</tspan></text>
+          <rect x="312" y="724" width="229" height="77" rx="10" class="c-mask"/>
+          <rect x="312" y="724" width="229" height="77" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:3" stroke-width="1"/>
+          <path class="tree-accent" d="M 316.5 733 V 792" stroke-width="3" stroke-linecap="round" fill="none"/>
+          <circle cx="312" cy="762.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
+          <text data-node-label="" x="328" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="328" y="766.5">sigmacatch-sysmon-format</tspan></text>
+          <text data-detail="context" x="328" class="t-muted tree-sublabel" font-size="11" text-anchor="start"><tspan x="328" y="785.5">Sysmon field formats</tspan></text>
         </g>
-        <g id="node-runner" data-node-id="runner" data-node-label="sigmacatch-runner" tabindex="0" role="button" aria-label="Focus sigmacatch-runner, runner/, Leaf" aria-pressed="false" data-node-kind="external" data-node-sublabel="runner/" data-node-context="Leaf" data-tree-depth="1" data-tree-ancestors="root" class="tree-hue-external">
-          <title>sigmacatch-runner · runner/ · Leaf</title>
+        <g id="node-detection" data-node-id="detection" data-node-label="sigmacatch-detection" tabindex="0" role="button" aria-label="Focus sigmacatch-detection, crates/detection/, Branch" aria-pressed="false" data-node-kind="backend" data-node-sublabel="crates/detection/" data-node-context="Branch" data-tree-depth="2" data-tree-ancestors="crates root" class="tree-hue-backend">
+          <title>sigmacatch-detection · crates/detection/ · Branch</title>
+          <rect data-tree-stack="" x="574" y="335" width="196" height="77" rx="10" class="tree-stack-backend" stroke-width="1.2"/>
+          <rect x="569" y="330" width="196" height="77" rx="10" class="c-mask"/>
+          <rect x="569" y="330" width="196" height="77" rx="10" class="c-backend tree-branch" data-animate="node" style="--step:2" stroke-width="1.2"/>
 
-          <rect x="505" y="458" width="196" height="77" rx="10" class="c-mask"/>
-          <rect x="505" y="458" width="196" height="77" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:1" stroke-width="1"/>
-          <path class="tree-accent" d="M 509.5 467 V 526" stroke-width="3" stroke-linecap="round" fill="none"/>
-          <circle cx="505" cy="496.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
-          <text data-node-label="" x="521" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="521" y="500.5">sigmacatch-runner</tspan></text>
-          <text data-detail="context" x="521" class="t-muted tree-sublabel" font-size="11" text-anchor="start"><tspan x="521" y="519.5">runner/</tspan></text>
+          <circle cx="667" cy="330" r="2.6" class="tree-socket" stroke-width="1.4"/>
+          <text data-node-label="" x="667" class="t-primary tree-label" font-size="13" font-weight="700" text-anchor="middle"><tspan x="667" y="372.5">sigmacatch-detection</tspan></text>
+          <text data-detail="context" x="667" class="t-muted tree-sublabel" font-size="11" text-anchor="middle"><tspan x="667" y="391.5">crates/detection/</tspan></text>
         </g>
-        <g id="node-collector" data-node-id="collector" data-node-label="collector/" tabindex="0" role="button" aria-label="Focus collector/, 11 inputs, Branch" aria-pressed="false" data-node-kind="backend" data-node-sublabel="11 inputs" data-node-context="Branch" data-tree-depth="1" data-tree-ancestors="root" class="tree-hue-backend">
+        <g id="node-d_pipelines" data-node-id="d_pipelines" data-node-label="pipelines/" tabindex="0" role="button" aria-label="Focus pipelines/, field mappings, Leaf" aria-pressed="false" data-node-kind="external" data-node-sublabel="field mappings" data-node-context="Leaf" data-tree-depth="3" data-tree-ancestors="detection crates root" class="tree-hue-backend">
+          <title>pipelines/ · field mappings · Leaf</title>
+
+          <rect x="607" y="463" width="169" height="77" rx="10" class="c-mask"/>
+          <rect x="607" y="463" width="169" height="77" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:3" stroke-width="1"/>
+          <path class="tree-accent" d="M 611.5 472 V 531" stroke-width="3" stroke-linecap="round" fill="none"/>
+          <circle cx="607" cy="501.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
+          <text data-node-label="" x="623" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="623" y="505.5">pipelines/</tspan></text>
+          <text data-detail="context" x="623" class="t-muted tree-sublabel" font-size="11" text-anchor="start"><tspan x="623" y="524.5">field mappings</tspan></text>
+        </g>
+        <g id="node-d_tests" data-node-id="d_tests" data-node-label="tests/" tabindex="0" role="button" aria-label="Focus tests/, 4 field-mapping tests, Leaf" aria-pressed="false" data-node-kind="external" data-node-sublabel="4 field-mapping tests" data-node-context="Leaf" data-tree-depth="3" data-tree-ancestors="detection crates root" class="tree-hue-backend">
+          <title>tests/ · 4 field-mapping tests · Leaf</title>
+
+          <rect x="607" y="550" width="169" height="77" rx="10" class="c-mask"/>
+          <rect x="607" y="550" width="169" height="77" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:3" stroke-width="1"/>
+          <path class="tree-accent" d="M 611.5 559 V 618" stroke-width="3" stroke-linecap="round" fill="none"/>
+          <circle cx="607" cy="588.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
+          <text data-node-label="" x="623" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="623" y="592.5">tests/</tspan></text>
+          <text data-detail="context" x="623" class="t-muted tree-sublabel" font-size="11" text-anchor="start"><tspan x="623" y="611.5">4 field-mapping tests</tspan></text>
+        </g>
+        <g id="node-runner" data-node-id="runner" data-node-label="sigmacatch-runner" tabindex="0" role="button" aria-label="Focus sigmacatch-runner, crates/runner/, Branch" aria-pressed="false" data-node-kind="backend" data-node-sublabel="crates/runner/" data-node-context="Branch" data-tree-depth="2" data-tree-ancestors="crates root" class="tree-hue-backend">
+          <title>sigmacatch-runner · crates/runner/ · Branch</title>
+          <rect data-tree-stack="" x="809" y="335" width="171" height="77" rx="10" class="tree-stack-backend" stroke-width="1.2"/>
+          <rect x="804" y="330" width="171" height="77" rx="10" class="c-mask"/>
+          <rect x="804" y="330" width="171" height="77" rx="10" class="c-backend tree-branch" data-animate="node" style="--step:2" stroke-width="1.2"/>
+
+          <circle cx="889.5" cy="330" r="2.6" class="tree-socket" stroke-width="1.4"/>
+          <text data-node-label="" x="889.5" class="t-primary tree-label" font-size="13" font-weight="700" text-anchor="middle"><tspan x="889.5" y="372.5">sigmacatch-runner</tspan></text>
+          <text data-detail="context" x="889.5" class="t-muted tree-sublabel" font-size="11" text-anchor="middle"><tspan x="889.5" y="391.5">crates/runner/</tspan></text>
+        </g>
+        <g id="node-r_src" data-node-id="r_src" data-node-label="src/" tabindex="0" role="button" aria-label="Focus src/, run_with_cli · FanIn · drive, Leaf" aria-pressed="false" data-node-kind="external" data-node-sublabel="run_with_cli · FanIn · drive" data-node-context="Leaf" data-tree-depth="3" data-tree-ancestors="runner crates root" class="tree-hue-backend">
+          <title>src/ · run_with_cli · FanIn · drive · Leaf</title>
+
+          <rect x="842" y="463" width="215" height="77" rx="10" class="c-mask"/>
+          <rect x="842" y="463" width="215" height="77" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:3" stroke-width="1"/>
+          <path class="tree-accent" d="M 846.5 472 V 531" stroke-width="3" stroke-linecap="round" fill="none"/>
+          <circle cx="842" cy="501.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
+          <text data-node-label="" x="858" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="858" y="505.5">src/</tspan></text>
+          <text data-detail="context" x="858" class="t-muted tree-sublabel" font-size="11" text-anchor="start"><tspan x="858" y="524.5">run_with_cli · FanIn · drive</tspan></text>
+        </g>
+        <g id="node-r_tests" data-node-id="r_tests" data-node-label="tests/" tabindex="0" role="button" aria-label="Focus tests/, 9 run_with_cli tests, Leaf" aria-pressed="false" data-node-kind="external" data-node-sublabel="9 run_with_cli tests" data-node-context="Leaf" data-tree-depth="3" data-tree-ancestors="runner crates root" class="tree-hue-backend">
+          <title>tests/ · 9 run_with_cli tests · Leaf</title>
+
+          <rect x="842" y="550" width="215" height="77" rx="10" class="c-mask"/>
+          <rect x="842" y="550" width="215" height="77" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:3" stroke-width="1"/>
+          <path class="tree-accent" d="M 846.5 559 V 618" stroke-width="3" stroke-linecap="round" fill="none"/>
+          <circle cx="842" cy="588.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
+          <text data-node-label="" x="858" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="858" y="592.5">tests/</tspan></text>
+          <text data-detail="context" x="858" class="t-muted tree-sublabel" font-size="11" text-anchor="start"><tspan x="858" y="611.5">9 run_with_cli tests</tspan></text>
+        </g>
+        <g id="node-collector" data-node-id="collector" data-node-label="collector/" tabindex="0" role="button" aria-label="Focus collector/, 11 inputs, Branch" aria-pressed="false" data-node-kind="backend" data-node-sublabel="11 inputs" data-node-context="Branch" data-tree-depth="2" data-tree-ancestors="crates root" class="tree-hue-backend">
           <title>collector/ · 11 inputs · Branch</title>
-          <rect data-tree-stack="" x="734" y="202" width="140" height="77" rx="10" class="tree-stack-backend" stroke-width="1.2"/>
-          <rect x="729" y="197" width="140" height="77" rx="10" class="c-mask"/>
-          <rect x="729" y="197" width="140" height="77" rx="10" class="c-backend tree-branch" data-animate="node" style="--step:1" stroke-width="1.2"/>
+          <rect data-tree-stack="" x="1090" y="335" width="140" height="77" rx="10" class="tree-stack-backend" stroke-width="1.2"/>
+          <rect x="1085" y="330" width="140" height="77" rx="10" class="c-mask"/>
+          <rect x="1085" y="330" width="140" height="77" rx="10" class="c-backend tree-branch" data-animate="node" style="--step:2" stroke-width="1.2"/>
 
-          <circle cx="799" cy="197" r="2.6" class="tree-socket" stroke-width="1.4"/>
-          <text data-node-label="" x="799" class="t-primary tree-label" font-size="13" font-weight="700" text-anchor="middle"><tspan x="799" y="239.5">collector/</tspan></text>
-          <text data-detail="context" x="799" class="t-muted tree-sublabel" font-size="11" text-anchor="middle"><tspan x="799" y="258.5">11 inputs</tspan></text>
+          <circle cx="1155" cy="330" r="2.6" class="tree-socket" stroke-width="1.4"/>
+          <text data-node-label="" x="1155" class="t-primary tree-label" font-size="13" font-weight="700" text-anchor="middle"><tspan x="1155" y="372.5">collector/</tspan></text>
+          <text data-detail="context" x="1155" class="t-muted tree-sublabel" font-size="11" text-anchor="middle"><tspan x="1155" y="391.5">11 inputs</tspan></text>
         </g>
-        <g id="node-c_auditd" data-node-id="c_auditd" data-node-label="auditd" tabindex="0" role="button" aria-label="Focus auditd, Leaf" aria-pressed="false" data-node-kind="external" data-node-context="Leaf" data-tree-depth="2" data-tree-ancestors="collector root" class="tree-hue-backend">
+        <g id="node-c_auditd" data-node-id="c_auditd" data-node-label="auditd" tabindex="0" role="button" aria-label="Focus auditd, Leaf" aria-pressed="false" data-node-kind="external" data-node-context="Leaf" data-tree-depth="3" data-tree-ancestors="collector crates root" class="tree-hue-backend">
           <title>auditd · Leaf</title>
 
-          <rect x="767" y="330" width="140" height="59" rx="10" class="c-mask"/>
-          <rect x="767" y="330" width="140" height="59" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:2" stroke-width="1"/>
-          <path class="tree-accent" d="M 771.5 339 V 380" stroke-width="3" stroke-linecap="round" fill="none"/>
-          <circle cx="767" cy="359.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
-          <text data-node-label="" x="783" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="783" y="372.5">auditd</tspan></text>
+          <rect x="1123" y="463" width="140" height="59" rx="10" class="c-mask"/>
+          <rect x="1123" y="463" width="140" height="59" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:3" stroke-width="1"/>
+          <path class="tree-accent" d="M 1127.5 472 V 513" stroke-width="3" stroke-linecap="round" fill="none"/>
+          <circle cx="1123" cy="492.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
+          <text data-node-label="" x="1139" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="1139" y="505.5">auditd</tspan></text>
 
         </g>
-        <g id="node-c_ebpf" data-node-id="c_ebpf" data-node-label="ebpf" tabindex="0" role="button" aria-label="Focus ebpf, Leaf" aria-pressed="false" data-node-kind="external" data-node-context="Leaf" data-tree-depth="2" data-tree-ancestors="collector root" class="tree-hue-backend">
+        <g id="node-c_ebpf" data-node-id="c_ebpf" data-node-label="ebpf" tabindex="0" role="button" aria-label="Focus ebpf, Leaf" aria-pressed="false" data-node-kind="external" data-node-context="Leaf" data-tree-depth="3" data-tree-ancestors="collector crates root" class="tree-hue-backend">
           <title>ebpf · Leaf</title>
 
-          <rect x="767" y="399" width="140" height="59" rx="10" class="c-mask"/>
-          <rect x="767" y="399" width="140" height="59" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:2" stroke-width="1"/>
-          <path class="tree-accent" d="M 771.5 408 V 449" stroke-width="3" stroke-linecap="round" fill="none"/>
-          <circle cx="767" cy="428.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
-          <text data-node-label="" x="783" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="783" y="441.5">ebpf</tspan></text>
+          <rect x="1123" y="532" width="140" height="59" rx="10" class="c-mask"/>
+          <rect x="1123" y="532" width="140" height="59" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:3" stroke-width="1"/>
+          <path class="tree-accent" d="M 1127.5 541 V 582" stroke-width="3" stroke-linecap="round" fill="none"/>
+          <circle cx="1123" cy="561.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
+          <text data-node-label="" x="1139" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="1139" y="574.5">ebpf</tspan></text>
 
         </g>
-        <g id="node-c_etw_common" data-node-id="c_etw_common" data-node-label="etw-common" tabindex="0" role="button" aria-label="Focus etw-common, Leaf" aria-pressed="false" data-node-kind="external" data-node-context="Leaf" data-tree-depth="2" data-tree-ancestors="collector root" class="tree-hue-backend">
+        <g id="node-c_etw_common" data-node-id="c_etw_common" data-node-label="etw-common" tabindex="0" role="button" aria-label="Focus etw-common, Leaf" aria-pressed="false" data-node-kind="external" data-node-context="Leaf" data-tree-depth="3" data-tree-ancestors="collector crates root" class="tree-hue-backend">
           <title>etw-common · Leaf</title>
 
-          <rect x="767" y="468" width="140" height="59" rx="10" class="c-mask"/>
-          <rect x="767" y="468" width="140" height="59" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:2" stroke-width="1"/>
-          <path class="tree-accent" d="M 771.5 477 V 518" stroke-width="3" stroke-linecap="round" fill="none"/>
-          <circle cx="767" cy="497.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
-          <text data-node-label="" x="783" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="783" y="510.5">etw-common</tspan></text>
+          <rect x="1123" y="601" width="140" height="59" rx="10" class="c-mask"/>
+          <rect x="1123" y="601" width="140" height="59" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:3" stroke-width="1"/>
+          <path class="tree-accent" d="M 1127.5 610 V 651" stroke-width="3" stroke-linecap="round" fill="none"/>
+          <circle cx="1123" cy="630.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
+          <text data-node-label="" x="1139" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="1139" y="643.5">etw-common</tspan></text>
 
         </g>
-        <g id="node-c_etw" data-node-id="c_etw" data-node-label="etw" tabindex="0" role="button" aria-label="Focus etw, Leaf" aria-pressed="false" data-node-kind="external" data-node-context="Leaf" data-tree-depth="2" data-tree-ancestors="collector root" class="tree-hue-backend">
+        <g id="node-c_etw" data-node-id="c_etw" data-node-label="etw" tabindex="0" role="button" aria-label="Focus etw, Leaf" aria-pressed="false" data-node-kind="external" data-node-context="Leaf" data-tree-depth="3" data-tree-ancestors="collector crates root" class="tree-hue-backend">
           <title>etw · Leaf</title>
 
-          <rect x="767" y="537" width="140" height="59" rx="10" class="c-mask"/>
-          <rect x="767" y="537" width="140" height="59" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:2" stroke-width="1"/>
-          <path class="tree-accent" d="M 771.5 546 V 587" stroke-width="3" stroke-linecap="round" fill="none"/>
-          <circle cx="767" cy="566.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
-          <text data-node-label="" x="783" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="783" y="579.5">etw</tspan></text>
+          <rect x="1123" y="670" width="140" height="59" rx="10" class="c-mask"/>
+          <rect x="1123" y="670" width="140" height="59" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:3" stroke-width="1"/>
+          <path class="tree-accent" d="M 1127.5 679 V 720" stroke-width="3" stroke-linecap="round" fill="none"/>
+          <circle cx="1123" cy="699.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
+          <text data-node-label="" x="1139" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="1139" y="712.5">etw</tspan></text>
 
         </g>
-        <g id="node-c_etw_driver" data-node-id="c_etw_driver" data-node-label="etw-driver" tabindex="0" role="button" aria-label="Focus etw-driver, Leaf" aria-pressed="false" data-node-kind="external" data-node-context="Leaf" data-tree-depth="2" data-tree-ancestors="collector root" class="tree-hue-backend">
+        <g id="node-c_etw_driver" data-node-id="c_etw_driver" data-node-label="etw-driver" tabindex="0" role="button" aria-label="Focus etw-driver, Leaf" aria-pressed="false" data-node-kind="external" data-node-context="Leaf" data-tree-depth="3" data-tree-ancestors="collector crates root" class="tree-hue-backend">
           <title>etw-driver · Leaf</title>
 
-          <rect x="767" y="606" width="140" height="59" rx="10" class="c-mask"/>
-          <rect x="767" y="606" width="140" height="59" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:2" stroke-width="1"/>
-          <path class="tree-accent" d="M 771.5 615 V 656" stroke-width="3" stroke-linecap="round" fill="none"/>
-          <circle cx="767" cy="635.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
-          <text data-node-label="" x="783" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="783" y="648.5">etw-driver</tspan></text>
+          <rect x="1123" y="739" width="140" height="59" rx="10" class="c-mask"/>
+          <rect x="1123" y="739" width="140" height="59" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:3" stroke-width="1"/>
+          <path class="tree-accent" d="M 1127.5 748 V 789" stroke-width="3" stroke-linecap="round" fill="none"/>
+          <circle cx="1123" cy="768.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
+          <text data-node-label="" x="1139" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="1139" y="781.5">etw-driver</tspan></text>
 
         </g>
-        <g id="node-c_evtx" data-node-id="c_evtx" data-node-label="evtx" tabindex="0" role="button" aria-label="Focus evtx, Leaf" aria-pressed="false" data-node-kind="external" data-node-context="Leaf" data-tree-depth="2" data-tree-ancestors="collector root" class="tree-hue-backend">
+        <g id="node-c_evtx" data-node-id="c_evtx" data-node-label="evtx" tabindex="0" role="button" aria-label="Focus evtx, Leaf" aria-pressed="false" data-node-kind="external" data-node-context="Leaf" data-tree-depth="3" data-tree-ancestors="collector crates root" class="tree-hue-backend">
           <title>evtx · Leaf</title>
 
-          <rect x="767" y="675" width="140" height="59" rx="10" class="c-mask"/>
-          <rect x="767" y="675" width="140" height="59" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:2" stroke-width="1"/>
-          <path class="tree-accent" d="M 771.5 684 V 725" stroke-width="3" stroke-linecap="round" fill="none"/>
-          <circle cx="767" cy="704.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
-          <text data-node-label="" x="783" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="783" y="717.5">evtx</tspan></text>
+          <rect x="1123" y="808" width="140" height="59" rx="10" class="c-mask"/>
+          <rect x="1123" y="808" width="140" height="59" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:3" stroke-width="1"/>
+          <path class="tree-accent" d="M 1127.5 817 V 858" stroke-width="3" stroke-linecap="round" fill="none"/>
+          <circle cx="1123" cy="837.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
+          <text data-node-label="" x="1139" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="1139" y="850.5">evtx</tspan></text>
 
         </g>
-        <g id="node-c_macos" data-node-id="c_macos" data-node-label="macos" tabindex="0" role="button" aria-label="Focus macos, Leaf" aria-pressed="false" data-node-kind="external" data-node-context="Leaf" data-tree-depth="2" data-tree-ancestors="collector root" class="tree-hue-backend">
+        <g id="node-c_macos" data-node-id="c_macos" data-node-label="macos" tabindex="0" role="button" aria-label="Focus macos, Leaf" aria-pressed="false" data-node-kind="external" data-node-context="Leaf" data-tree-depth="3" data-tree-ancestors="collector crates root" class="tree-hue-backend">
           <title>macos · Leaf</title>
 
-          <rect x="767" y="744" width="140" height="59" rx="10" class="c-mask"/>
-          <rect x="767" y="744" width="140" height="59" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:2" stroke-width="1"/>
-          <path class="tree-accent" d="M 771.5 753 V 794" stroke-width="3" stroke-linecap="round" fill="none"/>
-          <circle cx="767" cy="773.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
-          <text data-node-label="" x="783" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="783" y="786.5">macos</tspan></text>
+          <rect x="1123" y="877" width="140" height="59" rx="10" class="c-mask"/>
+          <rect x="1123" y="877" width="140" height="59" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:3" stroke-width="1"/>
+          <path class="tree-accent" d="M 1127.5 886 V 927" stroke-width="3" stroke-linecap="round" fill="none"/>
+          <circle cx="1123" cy="906.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
+          <text data-node-label="" x="1139" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="1139" y="919.5">macos</tspan></text>
 
         </g>
-        <g id="node-c_syslog" data-node-id="c_syslog" data-node-label="syslog" tabindex="0" role="button" aria-label="Focus syslog, Leaf" aria-pressed="false" data-node-kind="external" data-node-context="Leaf" data-tree-depth="2" data-tree-ancestors="collector root" class="tree-hue-backend">
+        <g id="node-c_syslog" data-node-id="c_syslog" data-node-label="syslog" tabindex="0" role="button" aria-label="Focus syslog, Leaf" aria-pressed="false" data-node-kind="external" data-node-context="Leaf" data-tree-depth="3" data-tree-ancestors="collector crates root" class="tree-hue-backend">
           <title>syslog · Leaf</title>
 
-          <rect x="767" y="813" width="140" height="59" rx="10" class="c-mask"/>
-          <rect x="767" y="813" width="140" height="59" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:2" stroke-width="1"/>
-          <path class="tree-accent" d="M 771.5 822 V 863" stroke-width="3" stroke-linecap="round" fill="none"/>
-          <circle cx="767" cy="842.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
-          <text data-node-label="" x="783" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="783" y="855.5">syslog</tspan></text>
+          <rect x="1123" y="946" width="140" height="59" rx="10" class="c-mask"/>
+          <rect x="1123" y="946" width="140" height="59" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:3" stroke-width="1"/>
+          <path class="tree-accent" d="M 1127.5 955 V 996" stroke-width="3" stroke-linecap="round" fill="none"/>
+          <circle cx="1123" cy="975.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
+          <text data-node-label="" x="1139" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="1139" y="988.5">syslog</tspan></text>
 
         </g>
-        <g id="node-c_sysmon" data-node-id="c_sysmon" data-node-label="sysmon" tabindex="0" role="button" aria-label="Focus sysmon, Leaf" aria-pressed="false" data-node-kind="external" data-node-context="Leaf" data-tree-depth="2" data-tree-ancestors="collector root" class="tree-hue-backend">
+        <g id="node-c_sysmon" data-node-id="c_sysmon" data-node-label="sysmon" tabindex="0" role="button" aria-label="Focus sysmon, Leaf" aria-pressed="false" data-node-kind="external" data-node-context="Leaf" data-tree-depth="3" data-tree-ancestors="collector crates root" class="tree-hue-backend">
           <title>sysmon · Leaf</title>
 
-          <rect x="767" y="882" width="140" height="59" rx="10" class="c-mask"/>
-          <rect x="767" y="882" width="140" height="59" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:2" stroke-width="1"/>
-          <path class="tree-accent" d="M 771.5 891 V 932" stroke-width="3" stroke-linecap="round" fill="none"/>
-          <circle cx="767" cy="911.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
-          <text data-node-label="" x="783" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="783" y="924.5">sysmon</tspan></text>
+          <rect x="1123" y="1015" width="140" height="59" rx="10" class="c-mask"/>
+          <rect x="1123" y="1015" width="140" height="59" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:3" stroke-width="1"/>
+          <path class="tree-accent" d="M 1127.5 1024 V 1065" stroke-width="3" stroke-linecap="round" fill="none"/>
+          <circle cx="1123" cy="1044.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
+          <text data-node-label="" x="1139" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="1139" y="1057.5">sysmon</tspan></text>
 
         </g>
-        <g id="node-c_tail" data-node-id="c_tail" data-node-label="tail" tabindex="0" role="button" aria-label="Focus tail, Leaf" aria-pressed="false" data-node-kind="external" data-node-context="Leaf" data-tree-depth="2" data-tree-ancestors="collector root" class="tree-hue-backend">
+        <g id="node-c_tail" data-node-id="c_tail" data-node-label="tail" tabindex="0" role="button" aria-label="Focus tail, Leaf" aria-pressed="false" data-node-kind="external" data-node-context="Leaf" data-tree-depth="3" data-tree-ancestors="collector crates root" class="tree-hue-backend">
           <title>tail · Leaf</title>
 
-          <rect x="767" y="951" width="140" height="59" rx="10" class="c-mask"/>
-          <rect x="767" y="951" width="140" height="59" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:2" stroke-width="1"/>
-          <path class="tree-accent" d="M 771.5 960 V 1001" stroke-width="3" stroke-linecap="round" fill="none"/>
-          <circle cx="767" cy="980.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
-          <text data-node-label="" x="783" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="783" y="993.5">tail</tspan></text>
+          <rect x="1123" y="1084" width="140" height="59" rx="10" class="c-mask"/>
+          <rect x="1123" y="1084" width="140" height="59" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:3" stroke-width="1"/>
+          <path class="tree-accent" d="M 1127.5 1093 V 1134" stroke-width="3" stroke-linecap="round" fill="none"/>
+          <circle cx="1123" cy="1113.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
+          <text data-node-label="" x="1139" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="1139" y="1126.5">tail</tspan></text>
 
         </g>
-        <g id="node-c_winevt" data-node-id="c_winevt" data-node-label="winevt" tabindex="0" role="button" aria-label="Focus winevt, Leaf" aria-pressed="false" data-node-kind="external" data-node-context="Leaf" data-tree-depth="2" data-tree-ancestors="collector root" class="tree-hue-backend">
+        <g id="node-c_winevt" data-node-id="c_winevt" data-node-label="winevt" tabindex="0" role="button" aria-label="Focus winevt, Leaf" aria-pressed="false" data-node-kind="external" data-node-context="Leaf" data-tree-depth="3" data-tree-ancestors="collector crates root" class="tree-hue-backend">
           <title>winevt · Leaf</title>
 
-          <rect x="767" y="1020" width="140" height="59" rx="10" class="c-mask"/>
-          <rect x="767" y="1020" width="140" height="59" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:2" stroke-width="1"/>
-          <path class="tree-accent" d="M 771.5 1029 V 1070" stroke-width="3" stroke-linecap="round" fill="none"/>
-          <circle cx="767" cy="1049.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
-          <text data-node-label="" x="783" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="783" y="1062.5">winevt</tspan></text>
+          <rect x="1123" y="1153" width="140" height="59" rx="10" class="c-mask"/>
+          <rect x="1123" y="1153" width="140" height="59" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:3" stroke-width="1"/>
+          <path class="tree-accent" d="M 1127.5 1162 V 1203" stroke-width="3" stroke-linecap="round" fill="none"/>
+          <circle cx="1123" cy="1182.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
+          <text data-node-label="" x="1139" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="1139" y="1195.5">winevt</tspan></text>
 
         </g>
-        <g id="node-persist" data-node-id="persist" data-node-label="persist/" tabindex="0" role="button" aria-label="Focus persist/, 2 outputs, Branch" aria-pressed="false" data-node-kind="backend" data-node-sublabel="2 outputs" data-node-context="Branch" data-tree-depth="1" data-tree-ancestors="root" class="tree-hue-database">
+        <g id="node-persist" data-node-id="persist" data-node-label="persist/" tabindex="0" role="button" aria-label="Focus persist/, 2 outputs, Branch" aria-pressed="false" data-node-kind="backend" data-node-sublabel="2 outputs" data-node-context="Branch" data-tree-depth="2" data-tree-ancestors="crates root" class="tree-hue-backend">
           <title>persist/ · 2 outputs · Branch</title>
-          <rect data-tree-stack="" x="1109" y="202" width="140" height="77" rx="10" class="tree-stack-backend" stroke-width="1.2"/>
-          <rect x="1104" y="197" width="140" height="77" rx="10" class="c-mask"/>
-          <rect x="1104" y="197" width="140" height="77" rx="10" class="c-backend tree-branch" data-animate="node" style="--step:1" stroke-width="1.2"/>
+          <rect data-tree-stack="" x="1296" y="335" width="140" height="77" rx="10" class="tree-stack-backend" stroke-width="1.2"/>
+          <rect x="1291" y="330" width="140" height="77" rx="10" class="c-mask"/>
+          <rect x="1291" y="330" width="140" height="77" rx="10" class="c-backend tree-branch" data-animate="node" style="--step:2" stroke-width="1.2"/>
 
-          <circle cx="1174" cy="197" r="2.6" class="tree-socket" stroke-width="1.4"/>
-          <text data-node-label="" x="1174" class="t-primary tree-label" font-size="13" font-weight="700" text-anchor="middle"><tspan x="1174" y="239.5">persist/</tspan></text>
-          <text data-detail="context" x="1174" class="t-muted tree-sublabel" font-size="11" text-anchor="middle"><tspan x="1174" y="258.5">2 outputs</tspan></text>
+          <circle cx="1361" cy="330" r="2.6" class="tree-socket" stroke-width="1.4"/>
+          <text data-node-label="" x="1361" class="t-primary tree-label" font-size="13" font-weight="700" text-anchor="middle"><tspan x="1361" y="372.5">persist/</tspan></text>
+          <text data-detail="context" x="1361" class="t-muted tree-sublabel" font-size="11" text-anchor="middle"><tspan x="1361" y="391.5">2 outputs</tspan></text>
         </g>
-        <g id="node-p_evtx" data-node-id="p_evtx" data-node-label="sigmacatch-output-evtx" tabindex="0" role="button" aria-label="Focus sigmacatch-output-evtx, persist/evtx, Leaf" aria-pressed="false" data-node-kind="external" data-node-sublabel="persist/evtx" data-node-context="Leaf" data-tree-depth="2" data-tree-ancestors="persist root" class="tree-hue-database">
-          <title>sigmacatch-output-evtx · persist/evtx · Leaf</title>
+        <g id="node-p_evtx" data-node-id="p_evtx" data-node-label="sigmacatch-output-evtx" tabindex="0" role="button" aria-label="Focus sigmacatch-output-evtx, crates/persist/evtx, Leaf" aria-pressed="false" data-node-kind="external" data-node-sublabel="crates/persist/evtx" data-node-context="Leaf" data-tree-depth="3" data-tree-ancestors="persist crates root" class="tree-hue-backend">
+          <title>sigmacatch-output-evtx · crates/persist/evtx · Leaf</title>
 
-          <rect x="935" y="330" width="212" height="77" rx="10" class="c-mask"/>
-          <rect x="935" y="330" width="212" height="77" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:2" stroke-width="1"/>
-
-          <circle cx="1041" cy="330" r="2.6" class="tree-socket" stroke-width="1.4"/>
-          <text data-node-label="" x="1041" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="middle"><tspan x="1041" y="372.5">sigmacatch-output-evtx</tspan></text>
-          <text data-detail="context" x="1041" class="t-muted tree-sublabel" font-size="11" text-anchor="middle"><tspan x="1041" y="391.5">persist/evtx</tspan></text>
+          <rect x="1329" y="463" width="262" height="77" rx="10" class="c-mask"/>
+          <rect x="1329" y="463" width="262" height="77" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:3" stroke-width="1"/>
+          <path class="tree-accent" d="M 1333.5 472 V 531" stroke-width="3" stroke-linecap="round" fill="none"/>
+          <circle cx="1329" cy="501.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
+          <text data-node-label="" x="1345" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="1345" y="505.5">sigmacatch-output-evtx</tspan></text>
+          <text data-detail="context" x="1345" class="t-muted tree-sublabel" font-size="11" text-anchor="start"><tspan x="1345" y="524.5">crates/persist/evtx</tspan></text>
         </g>
-        <g id="node-p_regression" data-node-id="p_regression" data-node-label="sigmacatch-output-regression" tabindex="0" role="button" aria-label="Focus sigmacatch-output-regression, persist/regression, Leaf" aria-pressed="false" data-node-kind="external" data-node-sublabel="persist/regression" data-node-context="Leaf" data-tree-depth="2" data-tree-ancestors="persist root" class="tree-hue-database">
-          <title>sigmacatch-output-regression · persist/regression · Leaf</title>
+        <g id="node-p_regression" data-node-id="p_regression" data-node-label="sigmacatch-output-regression" tabindex="0" role="button" aria-label="Focus sigmacatch-output-regression, crates/persist/regression, Leaf" aria-pressed="false" data-node-kind="external" data-node-sublabel="crates/persist/regression" data-node-context="Leaf" data-tree-depth="3" data-tree-ancestors="persist crates root" class="tree-hue-backend">
+          <title>sigmacatch-output-regression · crates/persist/regression · Leaf</title>
 
-          <rect x="1175" y="330" width="262" height="77" rx="10" class="c-mask"/>
-          <rect x="1175" y="330" width="262" height="77" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:2" stroke-width="1"/>
-
-          <circle cx="1306" cy="330" r="2.6" class="tree-socket" stroke-width="1.4"/>
-          <text data-node-label="" x="1306" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="middle"><tspan x="1306" y="372.5">sigmacatch-output-regression</tspan></text>
-          <text data-detail="context" x="1306" class="t-muted tree-sublabel" font-size="11" text-anchor="middle"><tspan x="1306" y="391.5">persist/regression</tspan></text>
+          <rect x="1329" y="550" width="262" height="77" rx="10" class="c-mask"/>
+          <rect x="1329" y="550" width="262" height="77" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:3" stroke-width="1"/>
+          <path class="tree-accent" d="M 1333.5 559 V 618" stroke-width="3" stroke-linecap="round" fill="none"/>
+          <circle cx="1329" cy="588.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
+          <text data-node-label="" x="1345" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="1345" y="592.5">sigmacatch-output-regression</tspan></text>
+          <text data-detail="context" x="1345" class="t-muted tree-sublabel" font-size="11" text-anchor="start"><tspan x="1345" y="611.5">crates/persist/regression</tspan></text>
         </g>
-        <g id="node-sensor" data-node-id="sensor" data-node-label="sensor/" tabindex="0" role="button" aria-label="Focus sensor/, kernel sensors, Branch" aria-pressed="false" data-node-kind="backend" data-node-sublabel="kernel sensors" data-node-context="Branch" data-tree-depth="1" data-tree-ancestors="root" class="tree-hue-cloud">
+        <g id="node-tools" data-node-id="tools" data-node-label="tools/" tabindex="0" role="button" aria-label="Focus tools/, standalone tools, Branch" aria-pressed="false" data-node-kind="backend" data-node-sublabel="standalone tools" data-node-context="Branch" data-tree-depth="2" data-tree-ancestors="crates root" class="tree-hue-backend">
+          <title>tools/ · standalone tools · Branch</title>
+          <rect data-tree-stack="" x="1652" y="335" width="140" height="77" rx="10" class="tree-stack-backend" stroke-width="1.2"/>
+          <rect x="1647" y="330" width="140" height="77" rx="10" class="c-mask"/>
+          <rect x="1647" y="330" width="140" height="77" rx="10" class="c-backend tree-branch" data-animate="node" style="--step:2" stroke-width="1.2"/>
+
+          <circle cx="1717" cy="330" r="2.6" class="tree-socket" stroke-width="1.4"/>
+          <text data-node-label="" x="1717" class="t-primary tree-label" font-size="13" font-weight="700" text-anchor="middle"><tspan x="1717" y="372.5">tools/</tspan></text>
+          <text data-detail="context" x="1717" class="t-muted tree-sublabel" font-size="11" text-anchor="middle"><tspan x="1717" y="391.5">standalone tools</tspan></text>
+        </g>
+        <g id="node-t_check" data-node-id="t_check" data-node-label="regressiondata-check" tabindex="0" role="button" aria-label="Focus regressiondata-check, crates/tools/regressiondata-check, Leaf" aria-pressed="false" data-node-kind="external" data-node-sublabel="crates/tools/regressiondata-check" data-node-context="Leaf" data-tree-depth="3" data-tree-ancestors="tools crates root" class="tree-hue-backend">
+          <title>regressiondata-check · crates/tools/regressiondata-check · Leaf</title>
+
+          <rect x="1619" y="463" width="196" height="91" rx="10" class="c-mask"/>
+          <rect x="1619" y="463" width="196" height="91" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:3" stroke-width="1"/>
+
+          <circle cx="1717" cy="463" r="2.6" class="tree-socket" stroke-width="1.4"/>
+          <text data-node-label="" x="1717" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="middle"><tspan x="1717" y="505.5">regressiondata-check</tspan></text>
+          <text data-detail="context" x="1717" class="t-muted tree-sublabel" font-size="11" text-anchor="middle"><tspan x="1717" y="524.5">crates/tools/regressionda</tspan><tspan x="1717" y="538.5">ta-check</tspan></text>
+        </g>
+        <g id="node-sensor" data-node-id="sensor" data-node-label="sensor/" tabindex="0" role="button" aria-label="Focus sensor/, kernel sensors, Branch" aria-pressed="false" data-node-kind="backend" data-node-sublabel="kernel sensors" data-node-context="Branch" data-tree-depth="1" data-tree-ancestors="root" class="tree-hue-database">
           <title>sensor/ · kernel sensors · Branch</title>
-          <rect data-tree-stack="" x="1470" y="202" width="140" height="77" rx="10" class="tree-stack-backend" stroke-width="1.2"/>
-          <rect x="1465" y="197" width="140" height="77" rx="10" class="c-mask"/>
-          <rect x="1465" y="197" width="140" height="77" rx="10" class="c-backend tree-branch" data-animate="node" style="--step:1" stroke-width="1.2"/>
+          <rect data-tree-stack="" x="1848" y="202" width="140" height="77" rx="10" class="tree-stack-backend" stroke-width="1.2"/>
+          <rect x="1843" y="197" width="140" height="77" rx="10" class="c-mask"/>
+          <rect x="1843" y="197" width="140" height="77" rx="10" class="c-backend tree-branch" data-animate="node" style="--step:1" stroke-width="1.2"/>
 
-          <circle cx="1535" cy="197" r="2.6" class="tree-socket" stroke-width="1.4"/>
-          <text data-node-label="" x="1535" class="t-primary tree-label" font-size="13" font-weight="700" text-anchor="middle"><tspan x="1535" y="239.5">sensor/</tspan></text>
-          <text data-detail="context" x="1535" class="t-muted tree-sublabel" font-size="11" text-anchor="middle"><tspan x="1535" y="258.5">kernel sensors</tspan></text>
+          <circle cx="1913" cy="197" r="2.6" class="tree-socket" stroke-width="1.4"/>
+          <text data-node-label="" x="1913" class="t-primary tree-label" font-size="13" font-weight="700" text-anchor="middle"><tspan x="1913" y="239.5">sensor/</tspan></text>
+          <text data-detail="context" x="1913" class="t-muted tree-sublabel" font-size="11" text-anchor="middle"><tspan x="1913" y="258.5">kernel sensors</tspan></text>
         </g>
-        <g id="node-s_windows" data-node-id="s_windows" data-node-label="KMDF driver" tabindex="0" role="button" aria-label="Focus KMDF driver, sensor/windows, Leaf" aria-pressed="false" data-node-kind="external" data-node-sublabel="sensor/windows" data-node-context="Leaf" data-tree-depth="2" data-tree-ancestors="sensor root" class="tree-hue-cloud">
+        <g id="node-s_windows" data-node-id="s_windows" data-node-label="KMDF driver" tabindex="0" role="button" aria-label="Focus KMDF driver, sensor/windows, Leaf" aria-pressed="false" data-node-kind="external" data-node-sublabel="sensor/windows" data-node-context="Leaf" data-tree-depth="2" data-tree-ancestors="sensor root" class="tree-hue-database">
           <title>KMDF driver · sensor/windows · Leaf</title>
 
-          <rect x="1503" y="330" width="245" height="77" rx="10" class="c-mask"/>
-          <rect x="1503" y="330" width="245" height="77" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:2" stroke-width="1"/>
-          <path class="tree-accent" d="M 1507.5 339 V 398" stroke-width="3" stroke-linecap="round" fill="none"/>
-          <circle cx="1503" cy="368.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
-          <text data-node-label="" x="1519" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="1519" y="372.5">KMDF driver</tspan></text>
-          <text data-detail="context" x="1519" class="t-muted tree-sublabel" font-size="11" text-anchor="start"><tspan x="1519" y="391.5">sensor/windows</tspan></text>
+          <rect x="1881" y="330" width="245" height="77" rx="10" class="c-mask"/>
+          <rect x="1881" y="330" width="245" height="77" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:2" stroke-width="1"/>
+          <path class="tree-accent" d="M 1885.5 339 V 398" stroke-width="3" stroke-linecap="round" fill="none"/>
+          <circle cx="1881" cy="368.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
+          <text data-node-label="" x="1897" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="1897" y="372.5">KMDF driver</tspan></text>
+          <text data-detail="context" x="1897" class="t-muted tree-sublabel" font-size="11" text-anchor="start"><tspan x="1897" y="391.5">sensor/windows</tspan></text>
         </g>
-        <g id="node-s_protocol" data-node-id="s_protocol" data-node-label="sigmacatch-driver-protocol" tabindex="0" role="button" aria-label="Focus sigmacatch-driver-protocol, windows/protocol, Leaf" aria-pressed="false" data-node-kind="external" data-node-sublabel="windows/protocol" data-node-context="Leaf" data-tree-depth="2" data-tree-ancestors="sensor root" class="tree-hue-cloud">
+        <g id="node-s_protocol" data-node-id="s_protocol" data-node-label="sigmacatch-driver-protocol" tabindex="0" role="button" aria-label="Focus sigmacatch-driver-protocol, windows/protocol, Leaf" aria-pressed="false" data-node-kind="external" data-node-sublabel="windows/protocol" data-node-context="Leaf" data-tree-depth="2" data-tree-ancestors="sensor root" class="tree-hue-database">
           <title>sigmacatch-driver-protocol · windows/protocol · Leaf</title>
 
-          <rect x="1503" y="417" width="245" height="77" rx="10" class="c-mask"/>
-          <rect x="1503" y="417" width="245" height="77" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:2" stroke-width="1"/>
-          <path class="tree-accent" d="M 1507.5 426 V 485" stroke-width="3" stroke-linecap="round" fill="none"/>
-          <circle cx="1503" cy="455.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
-          <text data-node-label="" x="1519" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="1519" y="459.5">sigmacatch-driver-protocol</tspan></text>
-          <text data-detail="context" x="1519" class="t-muted tree-sublabel" font-size="11" text-anchor="start"><tspan x="1519" y="478.5">windows/protocol</tspan></text>
+          <rect x="1881" y="417" width="245" height="77" rx="10" class="c-mask"/>
+          <rect x="1881" y="417" width="245" height="77" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:2" stroke-width="1"/>
+          <path class="tree-accent" d="M 1885.5 426 V 485" stroke-width="3" stroke-linecap="round" fill="none"/>
+          <circle cx="1881" cy="455.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
+          <text data-node-label="" x="1897" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="1897" y="459.5">sigmacatch-driver-protocol</tspan></text>
+          <text data-detail="context" x="1897" class="t-muted tree-sublabel" font-size="11" text-anchor="start"><tspan x="1897" y="478.5">windows/protocol</tspan></text>
         </g>
-        <g id="node-s_ebpf" data-node-id="s_ebpf" data-node-label="eBPF probe" tabindex="0" role="button" aria-label="Focus eBPF probe, sensor/ebpf, Leaf" aria-pressed="false" data-node-kind="external" data-node-sublabel="sensor/ebpf" data-node-context="Leaf" data-tree-depth="2" data-tree-ancestors="sensor root" class="tree-hue-cloud">
-          <title>eBPF probe · sensor/ebpf · Leaf</title>
+        <g id="node-s_ebpf" data-node-id="s_ebpf" data-node-label="eBPF probe" tabindex="0" role="button" aria-label="Focus eBPF probe, sensor/ebpf · nightly, Leaf" aria-pressed="false" data-node-kind="external" data-node-sublabel="sensor/ebpf · nightly" data-node-context="Leaf" data-tree-depth="2" data-tree-ancestors="sensor root" class="tree-hue-database">
+          <title>eBPF probe · sensor/ebpf · nightly · Leaf</title>
 
-          <rect x="1503" y="504" width="245" height="77" rx="10" class="c-mask"/>
-          <rect x="1503" y="504" width="245" height="77" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:2" stroke-width="1"/>
-          <path class="tree-accent" d="M 1507.5 513 V 572" stroke-width="3" stroke-linecap="round" fill="none"/>
-          <circle cx="1503" cy="542.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
-          <text data-node-label="" x="1519" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="1519" y="546.5">eBPF probe</tspan></text>
-          <text data-detail="context" x="1519" class="t-muted tree-sublabel" font-size="11" text-anchor="start"><tspan x="1519" y="565.5">sensor/ebpf</tspan></text>
+          <rect x="1881" y="504" width="245" height="77" rx="10" class="c-mask"/>
+          <rect x="1881" y="504" width="245" height="77" rx="10" class="c-external tree-leaf" data-animate="node" style="--step:2" stroke-width="1"/>
+          <path class="tree-accent" d="M 1885.5 513 V 572" stroke-width="3" stroke-linecap="round" fill="none"/>
+          <circle cx="1881" cy="542.5" r="2.6" class="tree-socket" stroke-width="1.4"/>
+          <text data-node-label="" x="1897" class="t-primary tree-label" font-size="13" font-weight="560" text-anchor="start"><tspan x="1897" y="546.5">eBPF probe</tspan></text>
+          <text data-detail="context" x="1897" class="t-muted tree-sublabel" font-size="11" text-anchor="start"><tspan x="1897" y="565.5">sensor/ebpf · nightly</tspan></text>
         </g>
 
         <!-- Branch toggles -->
-        <g data-tree-toggle="root" data-tree-count="30" data-tree-label-collapse="Collapse sigmacatch workspace (30 below)" data-tree-label-expand="Expand sigmacatch workspace (30 hidden)" role="button" tabindex="0" aria-expanded="true" aria-label="Collapse sigmacatch workspace (30 below)" class="tree-hue-root">
-          <circle cx="799.5" cy="141" r="14.5" class="tree-toggle-hit"/>
-          <circle cx="799.5" cy="141" r="7.5" class="tree-toggle-disc" stroke-width="1.2"/>
-          <path class="tree-toggle-glyph" d="M 796.35 141 H 802.65" stroke-width="1.5" stroke-linecap="round"/>
-          <path class="tree-toggle-glyph tree-toggle-plus" d="M 799.5 137.85 V 144.15" stroke-width="1.5" stroke-linecap="round"/>
+        <g data-tree-toggle="root" data-tree-count="38" data-tree-label-collapse="Collapse sigmacatch workspace (38 below)" data-tree-label-expand="Expand sigmacatch workspace (38 hidden)" role="button" tabindex="0" aria-expanded="true" aria-label="Collapse sigmacatch workspace (38 below)" class="tree-hue-root">
+          <circle cx="1401.5" cy="141" r="14.5" class="tree-toggle-hit"/>
+          <circle cx="1401.5" cy="141" r="7.5" class="tree-toggle-disc" stroke-width="1.2"/>
+          <path class="tree-toggle-glyph" d="M 1398.35 141 H 1404.65" stroke-width="1.5" stroke-linecap="round"/>
+          <path class="tree-toggle-glyph tree-toggle-plus" d="M 1401.5 137.85 V 144.15" stroke-width="1.5" stroke-linecap="round"/>
           <g class="tree-toggle-count">
-            <rect x="810" y="133.5" width="23.4" height="15" rx="7.5" class="tree-count-pill"/>
-            <text x="821.7" y="144.6" class="t-primary" font-size="10" font-weight="700" text-anchor="middle">30</text>
+            <rect x="1412" y="133.5" width="23.4" height="15" rx="7.5" class="tree-count-pill"/>
+            <text x="1423.7" y="144.6" class="t-primary" font-size="10" font-weight="700" text-anchor="middle">38</text>
           </g>
         </g>
-        <g data-tree-toggle="sigmacatch" data-tree-count="4" data-tree-ancestors="root" data-tree-label-collapse="Collapse sigmacatch (4 below)" data-tree-label-expand="Expand sigmacatch (4 hidden)" role="button" tabindex="0" aria-expanded="true" aria-label="Collapse sigmacatch (4 below)" class="tree-hue-backend">
-          <circle cx="54" cy="274" r="14.5" class="tree-toggle-hit"/>
-          <circle cx="54" cy="274" r="7.5" class="tree-toggle-disc" stroke-width="1.2"/>
-          <path class="tree-toggle-glyph" d="M 50.85 274 H 57.15" stroke-width="1.5" stroke-linecap="round"/>
-          <path class="tree-toggle-glyph tree-toggle-plus" d="M 54 270.85 V 277.15" stroke-width="1.5" stroke-linecap="round"/>
+        <g data-tree-toggle="crates" data-tree-count="33" data-tree-ancestors="root" data-tree-label-collapse="Collapse crates/ (33 below)" data-tree-label-expand="Expand crates/ (33 hidden)" role="button" tabindex="0" aria-expanded="true" aria-label="Collapse crates/ (33 below)" class="tree-hue-backend">
+          <circle cx="890" cy="274" r="14.5" class="tree-toggle-hit"/>
+          <circle cx="890" cy="274" r="7.5" class="tree-toggle-disc" stroke-width="1.2"/>
+          <path class="tree-toggle-glyph" d="M 886.85 274 H 893.15" stroke-width="1.5" stroke-linecap="round"/>
+          <path class="tree-toggle-glyph tree-toggle-plus" d="M 890 270.85 V 277.15" stroke-width="1.5" stroke-linecap="round"/>
           <g class="tree-toggle-count">
-            <rect x="64.5" y="266.5" width="17.2" height="15" rx="7.5" class="tree-count-pill"/>
-            <text x="73.1" y="277.6" class="t-primary" font-size="10" font-weight="700" text-anchor="middle">4</text>
+            <rect x="900.5" y="266.5" width="23.4" height="15" rx="7.5" class="tree-count-pill"/>
+            <text x="912.2" y="277.6" class="t-primary" font-size="10" font-weight="700" text-anchor="middle">33</text>
           </g>
         </g>
-        <g data-tree-toggle="common" data-tree-count="1" data-tree-ancestors="root" data-tree-label-collapse="Collapse common/ (1 below)" data-tree-label-expand="Expand common/ (1 hidden)" role="button" tabindex="0" aria-expanded="true" aria-label="Collapse common/ (1 below)" class="tree-hue-database">
-          <circle cx="372" cy="274" r="14.5" class="tree-toggle-hit"/>
-          <circle cx="372" cy="274" r="7.5" class="tree-toggle-disc" stroke-width="1.2"/>
-          <path class="tree-toggle-glyph" d="M 368.85 274 H 375.15" stroke-width="1.5" stroke-linecap="round"/>
-          <path class="tree-toggle-glyph tree-toggle-plus" d="M 372 270.85 V 277.15" stroke-width="1.5" stroke-linecap="round"/>
+        <g data-tree-toggle="sigmacatch" data-tree-count="4" data-tree-ancestors="crates root" data-tree-label-collapse="Collapse sigmacatch (4 below)" data-tree-label-expand="Expand sigmacatch (4 hidden)" role="button" tabindex="0" aria-expanded="true" aria-label="Collapse sigmacatch (4 below)" class="tree-hue-backend">
+          <circle cx="54" cy="407" r="14.5" class="tree-toggle-hit"/>
+          <circle cx="54" cy="407" r="7.5" class="tree-toggle-disc" stroke-width="1.2"/>
+          <path class="tree-toggle-glyph" d="M 50.85 407 H 57.15" stroke-width="1.5" stroke-linecap="round"/>
+          <path class="tree-toggle-glyph tree-toggle-plus" d="M 54 403.85 V 410.15" stroke-width="1.5" stroke-linecap="round"/>
           <g class="tree-toggle-count">
-            <rect x="382.5" y="266.5" width="17.2" height="15" rx="7.5" class="tree-count-pill"/>
-            <text x="391.1" y="277.6" class="t-primary" font-size="10" font-weight="700" text-anchor="middle">1</text>
+            <rect x="64.5" y="399.5" width="17.2" height="15" rx="7.5" class="tree-count-pill"/>
+            <text x="73.1" y="410.6" class="t-primary" font-size="10" font-weight="700" text-anchor="middle">4</text>
           </g>
         </g>
-        <g data-tree-toggle="collector" data-tree-count="11" data-tree-ancestors="root" data-tree-label-collapse="Collapse collector/ (11 below)" data-tree-label-expand="Expand collector/ (11 hidden)" role="button" tabindex="0" aria-expanded="true" aria-label="Collapse collector/ (11 below)" class="tree-hue-backend">
-          <circle cx="751" cy="274" r="14.5" class="tree-toggle-hit"/>
-          <circle cx="751" cy="274" r="7.5" class="tree-toggle-disc" stroke-width="1.2"/>
-          <path class="tree-toggle-glyph" d="M 747.85 274 H 754.15" stroke-width="1.5" stroke-linecap="round"/>
-          <path class="tree-toggle-glyph tree-toggle-plus" d="M 751 270.85 V 277.15" stroke-width="1.5" stroke-linecap="round"/>
+        <g data-tree-toggle="common" data-tree-count="4" data-tree-ancestors="crates root" data-tree-label-collapse="Collapse common/ (4 below)" data-tree-label-expand="Expand common/ (4 hidden)" role="button" tabindex="0" aria-expanded="true" aria-label="Collapse common/ (4 below)" class="tree-hue-backend">
+          <circle cx="296" cy="407" r="14.5" class="tree-toggle-hit"/>
+          <circle cx="296" cy="407" r="7.5" class="tree-toggle-disc" stroke-width="1.2"/>
+          <path class="tree-toggle-glyph" d="M 292.85 407 H 299.15" stroke-width="1.5" stroke-linecap="round"/>
+          <path class="tree-toggle-glyph tree-toggle-plus" d="M 296 403.85 V 410.15" stroke-width="1.5" stroke-linecap="round"/>
           <g class="tree-toggle-count">
-            <rect x="761.5" y="266.5" width="23.4" height="15" rx="7.5" class="tree-count-pill"/>
-            <text x="773.2" y="277.6" class="t-primary" font-size="10" font-weight="700" text-anchor="middle">11</text>
+            <rect x="306.5" y="399.5" width="17.2" height="15" rx="7.5" class="tree-count-pill"/>
+            <text x="315.1" y="410.6" class="t-primary" font-size="10" font-weight="700" text-anchor="middle">4</text>
           </g>
         </g>
-        <g data-tree-toggle="persist" data-tree-count="2" data-tree-ancestors="root" data-tree-label-collapse="Collapse persist/ (2 below)" data-tree-label-expand="Expand persist/ (2 hidden)" role="button" tabindex="0" aria-expanded="true" aria-label="Collapse persist/ (2 below)" class="tree-hue-database">
-          <circle cx="1174" cy="274" r="14.5" class="tree-toggle-hit"/>
-          <circle cx="1174" cy="274" r="7.5" class="tree-toggle-disc" stroke-width="1.2"/>
-          <path class="tree-toggle-glyph" d="M 1170.85 274 H 1177.15" stroke-width="1.5" stroke-linecap="round"/>
-          <path class="tree-toggle-glyph tree-toggle-plus" d="M 1174 270.85 V 277.15" stroke-width="1.5" stroke-linecap="round"/>
+        <g data-tree-toggle="detection" data-tree-count="2" data-tree-ancestors="crates root" data-tree-label-collapse="Collapse sigmacatch-detection (2 below)" data-tree-label-expand="Expand sigmacatch-detection (2 hidden)" role="button" tabindex="0" aria-expanded="true" aria-label="Collapse sigmacatch-detection (2 below)" class="tree-hue-backend">
+          <circle cx="591" cy="407" r="14.5" class="tree-toggle-hit"/>
+          <circle cx="591" cy="407" r="7.5" class="tree-toggle-disc" stroke-width="1.2"/>
+          <path class="tree-toggle-glyph" d="M 587.85 407 H 594.15" stroke-width="1.5" stroke-linecap="round"/>
+          <path class="tree-toggle-glyph tree-toggle-plus" d="M 591 403.85 V 410.15" stroke-width="1.5" stroke-linecap="round"/>
           <g class="tree-toggle-count">
-            <rect x="1184.5" y="266.5" width="17.2" height="15" rx="7.5" class="tree-count-pill"/>
-            <text x="1193.1" y="277.6" class="t-primary" font-size="10" font-weight="700" text-anchor="middle">2</text>
+            <rect x="601.5" y="399.5" width="17.2" height="15" rx="7.5" class="tree-count-pill"/>
+            <text x="610.1" y="410.6" class="t-primary" font-size="10" font-weight="700" text-anchor="middle">2</text>
           </g>
         </g>
-        <g data-tree-toggle="sensor" data-tree-count="3" data-tree-ancestors="root" data-tree-label-collapse="Collapse sensor/ (3 below)" data-tree-label-expand="Expand sensor/ (3 hidden)" role="button" tabindex="0" aria-expanded="true" aria-label="Collapse sensor/ (3 below)" class="tree-hue-cloud">
-          <circle cx="1487" cy="274" r="14.5" class="tree-toggle-hit"/>
-          <circle cx="1487" cy="274" r="7.5" class="tree-toggle-disc" stroke-width="1.2"/>
-          <path class="tree-toggle-glyph" d="M 1483.85 274 H 1490.15" stroke-width="1.5" stroke-linecap="round"/>
-          <path class="tree-toggle-glyph tree-toggle-plus" d="M 1487 270.85 V 277.15" stroke-width="1.5" stroke-linecap="round"/>
+        <g data-tree-toggle="runner" data-tree-count="2" data-tree-ancestors="crates root" data-tree-label-collapse="Collapse sigmacatch-runner (2 below)" data-tree-label-expand="Expand sigmacatch-runner (2 hidden)" role="button" tabindex="0" aria-expanded="true" aria-label="Collapse sigmacatch-runner (2 below)" class="tree-hue-backend">
+          <circle cx="826" cy="407" r="14.5" class="tree-toggle-hit"/>
+          <circle cx="826" cy="407" r="7.5" class="tree-toggle-disc" stroke-width="1.2"/>
+          <path class="tree-toggle-glyph" d="M 822.85 407 H 829.15" stroke-width="1.5" stroke-linecap="round"/>
+          <path class="tree-toggle-glyph tree-toggle-plus" d="M 826 403.85 V 410.15" stroke-width="1.5" stroke-linecap="round"/>
           <g class="tree-toggle-count">
-            <rect x="1497.5" y="266.5" width="17.2" height="15" rx="7.5" class="tree-count-pill"/>
-            <text x="1506.1" y="277.6" class="t-primary" font-size="10" font-weight="700" text-anchor="middle">3</text>
+            <rect x="836.5" y="399.5" width="17.2" height="15" rx="7.5" class="tree-count-pill"/>
+            <text x="845.1" y="410.6" class="t-primary" font-size="10" font-weight="700" text-anchor="middle">2</text>
+          </g>
+        </g>
+        <g data-tree-toggle="collector" data-tree-count="11" data-tree-ancestors="crates root" data-tree-label-collapse="Collapse collector/ (11 below)" data-tree-label-expand="Expand collector/ (11 hidden)" role="button" tabindex="0" aria-expanded="true" aria-label="Collapse collector/ (11 below)" class="tree-hue-backend">
+          <circle cx="1107" cy="407" r="14.5" class="tree-toggle-hit"/>
+          <circle cx="1107" cy="407" r="7.5" class="tree-toggle-disc" stroke-width="1.2"/>
+          <path class="tree-toggle-glyph" d="M 1103.85 407 H 1110.15" stroke-width="1.5" stroke-linecap="round"/>
+          <path class="tree-toggle-glyph tree-toggle-plus" d="M 1107 403.85 V 410.15" stroke-width="1.5" stroke-linecap="round"/>
+          <g class="tree-toggle-count">
+            <rect x="1117.5" y="399.5" width="23.4" height="15" rx="7.5" class="tree-count-pill"/>
+            <text x="1129.2" y="410.6" class="t-primary" font-size="10" font-weight="700" text-anchor="middle">11</text>
+          </g>
+        </g>
+        <g data-tree-toggle="persist" data-tree-count="2" data-tree-ancestors="crates root" data-tree-label-collapse="Collapse persist/ (2 below)" data-tree-label-expand="Expand persist/ (2 hidden)" role="button" tabindex="0" aria-expanded="true" aria-label="Collapse persist/ (2 below)" class="tree-hue-backend">
+          <circle cx="1313" cy="407" r="14.5" class="tree-toggle-hit"/>
+          <circle cx="1313" cy="407" r="7.5" class="tree-toggle-disc" stroke-width="1.2"/>
+          <path class="tree-toggle-glyph" d="M 1309.85 407 H 1316.15" stroke-width="1.5" stroke-linecap="round"/>
+          <path class="tree-toggle-glyph tree-toggle-plus" d="M 1313 403.85 V 410.15" stroke-width="1.5" stroke-linecap="round"/>
+          <g class="tree-toggle-count">
+            <rect x="1323.5" y="399.5" width="17.2" height="15" rx="7.5" class="tree-count-pill"/>
+            <text x="1332.1" y="410.6" class="t-primary" font-size="10" font-weight="700" text-anchor="middle">2</text>
+          </g>
+        </g>
+        <g data-tree-toggle="tools" data-tree-count="1" data-tree-ancestors="crates root" data-tree-label-collapse="Collapse tools/ (1 below)" data-tree-label-expand="Expand tools/ (1 hidden)" role="button" tabindex="0" aria-expanded="true" aria-label="Collapse tools/ (1 below)" class="tree-hue-backend">
+          <circle cx="1717" cy="407" r="14.5" class="tree-toggle-hit"/>
+          <circle cx="1717" cy="407" r="7.5" class="tree-toggle-disc" stroke-width="1.2"/>
+          <path class="tree-toggle-glyph" d="M 1713.85 407 H 1720.15" stroke-width="1.5" stroke-linecap="round"/>
+          <path class="tree-toggle-glyph tree-toggle-plus" d="M 1717 403.85 V 410.15" stroke-width="1.5" stroke-linecap="round"/>
+          <g class="tree-toggle-count">
+            <rect x="1727.5" y="399.5" width="17.2" height="15" rx="7.5" class="tree-count-pill"/>
+            <text x="1736.1" y="410.6" class="t-primary" font-size="10" font-weight="700" text-anchor="middle">1</text>
+          </g>
+        </g>
+        <g data-tree-toggle="sensor" data-tree-count="3" data-tree-ancestors="root" data-tree-label-collapse="Collapse sensor/ (3 below)" data-tree-label-expand="Expand sensor/ (3 hidden)" role="button" tabindex="0" aria-expanded="true" aria-label="Collapse sensor/ (3 below)" class="tree-hue-database">
+          <circle cx="1865" cy="274" r="14.5" class="tree-toggle-hit"/>
+          <circle cx="1865" cy="274" r="7.5" class="tree-toggle-disc" stroke-width="1.2"/>
+          <path class="tree-toggle-glyph" d="M 1861.85 274 H 1868.15" stroke-width="1.5" stroke-linecap="round"/>
+          <path class="tree-toggle-glyph tree-toggle-plus" d="M 1865 270.85 V 277.15" stroke-width="1.5" stroke-linecap="round"/>
+          <g class="tree-toggle-count">
+            <rect x="1875.5" y="266.5" width="17.2" height="15" rx="7.5" class="tree-count-pill"/>
+            <text x="1884.1" y="277.6" class="t-primary" font-size="10" font-weight="700" text-anchor="middle">3</text>
           </g>
         </g>
 
@@ -6964,7 +7092,101 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         </button>
       </div>
     </details>
-  </footer>
+  <!-- archify-update-notice:start --><style data-archify-update-notice-style="">.archify-update-notice{display:flex;justify-content:center;box-sizing:border-box;width:100%;margin:16px 0 20px;grid-column:1/-1;flex:1 0 100%;font:500 11px/1.45 ui-sans-serif,system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;letter-spacing:0;text-align:center}
+.page-feedback>.archify-update-notice{margin:0}
+.archify-update-notice[data-header]{position:absolute;width:max-content;margin:0;z-index:10}
+.archify-update-notice__pill{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;column-gap:8px;row-gap:2px;box-sizing:border-box;width:max-content;max-width:calc(100% - 32px);padding:2px 2px 2px 12px;border:1px solid rgba(100,116,139,.30);border-radius:14px;background:rgba(255,255,255,.88);color:#475569}
+.archify-update-notice[data-header] .archify-update-notice__pill{flex-wrap:nowrap;max-width:none;white-space:nowrap}
+.archify-update-notice__link,.archify-update-notice__copy{color:#0f766e;text-decoration:underline;text-underline-offset:2px}
+.archify-update-notice__copy{font:inherit;background:none;border:0;padding:0;cursor:pointer}
+.archify-update-notice__close{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:999px;color:#64748b;cursor:pointer;font-size:14px;line-height:1}
+.archify-update-notice__close:hover{background:rgba(100,116,139,.16)}
+.archify-update-notice__close:focus-within{outline:2px solid currentColor;outline-offset:1px}
+.archify-update-notice__dismiss{position:absolute;width:1px;height:1px;margin:0;opacity:0;pointer-events:none}
+.archify-update-notice:has(.archify-update-notice__dismiss:checked){display:none}
+html[data-theme="dark"] .archify-update-notice__pill{background:rgba(15,23,42,.80);color:#cbd5e1;border-color:rgba(148,163,184,.28)}
+html[data-theme="dark"] :is(.archify-update-notice__link,.archify-update-notice__copy){color:#5eead4}
+html[data-theme="dark"] .archify-update-notice__close{color:#94a3b8}
+@media (prefers-color-scheme:dark){html:not([data-theme]) .archify-update-notice__pill{background:rgba(15,23,42,.80);color:#cbd5e1;border-color:rgba(148,163,184,.28)}html:not([data-theme]) :is(.archify-update-notice__link,.archify-update-notice__copy){color:#5eead4}}
+html .archify-update-notice[data-header] .archify-update-notice__pill{border-color:color-mix(in srgb,var(--panel-border,#94a3b8) 85%,transparent);background:color-mix(in srgb,var(--panel,#fff) 78%,transparent);box-shadow:0 1px 2px rgba(15,23,42,.04),0 8px 20px -14px rgba(15,23,42,.22);backdrop-filter:blur(12px)}
+html[data-present="true"] .archify-update-notice,html[data-embed="true"] .archify-update-notice{display:none}
+@media (min-width:1080px){html:not([data-present="true"], [data-embed="true"]):has(.archify-update-notice[data-viewer]) .header-row{width:fit-content;max-width:100%}}
+@media print{.archify-update-notice{display:none!important}}</style>
+<div class="archify-update-notice no-print" data-archify-update-notice="" data-installed-version="3.3.5" data-available-version="3.4.0" role="note" aria-label="Archify update"><div class="archify-update-notice__pill"><span class="archify-update-notice__text">↑ Archify 3.4.0 available</span><button class="archify-update-notice__copy" type="button" hidden data-prompt="Update my installed Archify skill to 3.4.0 (confirm my current install method and scope first, then follow https://archify.si/llms.txt)." data-copied-label="Copied for Agent"><span aria-live="polite">Copy update prompt</span></button><a class="archify-update-notice__link" href="https://github.com/tt-a1i/archify/releases/tag/v3.4.0" target="_blank" rel="noopener noreferrer">Notes</a><label class="archify-update-notice__close" title="Dismiss update notice"><input class="archify-update-notice__dismiss" type="checkbox" aria-label="Dismiss update notice"><span aria-hidden="true">×</span></label></div><script>(() => {
+  const notice = document.currentScript.parentElement;
+  const copy = notice.querySelector('.archify-update-notice__copy');
+  const label = copy.firstElementChild;
+  const originalLabel = label.textContent;
+  let resetLabel;
+  copy.hidden = false;
+  copy.addEventListener('click', async () => {
+    const prompt = copy.dataset.prompt;
+    try {
+      await navigator.clipboard.writeText(prompt);
+    } catch {
+      const textarea = document.createElement('textarea');
+      textarea.value = prompt;
+      textarea.readOnly = true;
+      textarea.style.cssText = 'position:fixed;inset:0 auto auto 0;opacity:0';
+      document.body.append(textarea);
+      textarea.focus({ preventScroll: true });
+      textarea.select();
+      try {
+        if (!document.execCommand('copy')) return;
+      } catch {
+        return;
+      } finally {
+        textarea.remove();
+        copy.focus({ preventScroll: true });
+      }
+    }
+    label.textContent = copy.dataset.copiedLabel;
+    copy.dataset.copied = 'true';
+    clearTimeout(resetLabel);
+    resetLabel = setTimeout(() => {
+      label.textContent = originalLabel;
+      delete copy.dataset.copied;
+    }, 2000);
+  });
+
+  const header = document.querySelector('.header');
+  const toolbar = document.querySelector('.toolbar');
+  const title = header?.querySelector('h1');
+  const root = document.documentElement;
+  if (!title || !toolbar || root.matches('[data-archify-artifact="explainer"], [data-hosted="explainer"]')) return;
+  const row = title.closest('.header-row') || title;
+  const footer = notice.parentElement;
+  notice.dataset.viewer = '';
+  const wide = matchMedia('(min-width: 1080px)');
+  const pill = notice.firstElementChild;
+  function dock() {
+    if (!notice.isConnected) {
+      observer.disconnect();
+      return;
+    }
+    const box = pill.getBoundingClientRect();
+    if (!box.width) return;
+    const heading = row.getBoundingClientRect();
+    const left = Math.max(heading.right, title.getBoundingClientRect().right) + 12;
+    const right = toolbar.getBoundingClientRect().left - 12;
+    if (!wide.matches || right - left < box.width) {
+      if (notice.hasAttribute('data-header')) {
+        delete notice.dataset.header;
+        footer.append(notice);
+      }
+      return;
+    }
+    notice.style.left = (left + (right - left - box.width) / 2 + scrollX) + 'px';
+    notice.style.top = (heading.top + (heading.height - box.height) / 2 + scrollY) + 'px';
+    if (!notice.hasAttribute('data-header')) {
+      notice.dataset.header = '';
+      document.body.append(notice);
+    }
+  }
+  const observer = new ResizeObserver(() => requestAnimationFrame(dock));
+  for (const element of new Set([root, header, row, title, toolbar, pill])) observer.observe(element);
+})();</script></div><!-- archify-update-notice:end -->
+</footer>
 
 
   <script>
@@ -8392,12 +8614,15 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
             };
           }).filter(function (edge) { return edge && edge.points.length > 1; });
 
-          var nodes = Array.prototype.slice.call(root.querySelectorAll('[data-node-id][data-animate="node"]')).map(function (element, index) {
+          var nodeSelector = sequence ? '[data-animate="node"]' : '[data-node-id][data-animate="node"]';
+          var nodes = Array.prototype.slice.call(root.querySelectorAll(nodeSelector)).map(function (element, index) {
+            var wrapper = sequence ? element.closest('[data-node-id]') : element;
+            if (!wrapper) return null;
             var box;
             try { box = element.getBBox(); } catch (_) { return null; }
             var painted = element.querySelector('[class*="c-"]') || element;
             var computed = getComputedStyle(painted);
-            var windows = sequence && sequence.nodes[element.getAttribute('data-node-id')];
+            var windows = sequence && sequence.nodes[wrapper.getAttribute('data-node-id')];
             return {
               x: box.x,
               y: box.y,

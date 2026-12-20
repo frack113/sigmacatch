@@ -9,10 +9,10 @@ command line and user of a process ETW cannot deliver). Both feed the normal
 Windows pipeline. No Sysmon, no driver.
 
 ```text
-collector/etw/src/         # sigmacatch-input-etw
+crates/collector/etw/src/         # sigmacatch-input-etw
 └── lib.rs            # sessions + callback loop (the ebpf.rs analogue)
 
-collector/etw-common/src/  # sigmacatch-input-etw-common
+crates/collector/etw-common/src/  # sigmacatch-input-etw-common
 ├── etw_event.rs      # TDH property → typed fields
 ├── etw_process.rs    # live-process facts (CommandLine, User, parent, creation)
 ├── etw_registry.rs   # Kernel-Registry handle → path cache
@@ -20,7 +20,7 @@ collector/etw-common/src/  # sigmacatch-input-etw-common
 ├── registry_format.rs / wmi_format.rs / pe_format.rs
 └── nt_file.rs / signature.rs / version_info.rs
 
-sigmacatch/src/orchestrators/windows.rs   # orchestrator: channels + one process source
+crates/sigmacatch/src/orchestrators/windows.rs   # orchestrator: channels + one process source
 ```
 
 - **Rendering**: unlike eBPF (nested JSON, Linux), produce Sysmon-shaped data
@@ -53,7 +53,7 @@ our mission:
 ## Inherited invariants
 
 Each is a bug Rustinel fixed the hard way. None of them is encoded as a test in
-this crate: `collector/etw` is a single `lib.rs` with no test module (the unit
+this crate: `crates/collector/etw` is a single `lib.rs` with no test module (the unit
 tests live in `etw-common`), so the invariants below are held by the code and
 review, not by an assertion:
 
@@ -83,6 +83,8 @@ shape the code:
 - **The classic kernel logger needs the system-logger bit.** `EVENT_TRACE_REAL_TIME_MODE`
   alone starts the session, delivers its configuration events and then goes
   silent; `EVENT_TRACE_SYSTEM_LOGGER_MODE` makes live process events flow.
+  With the next finding, this is why the collector never starts a classic
+  kernel logger session.
 - **TDH does not decode classic (MOF) kernel events.** They arrive with the
   Process MOF provider GUID and `EventID 0`; `TdhGetEventInformation` returns
   the `MSNT_SystemTrace` generic template, not the `CommandLine` fields

@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: MIT
+# SPDX-FileCopyrightText: 2026 sigmacatch contributors
+
+[package]
+name = "sigmacatch-runner"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "sigmacatch runner: orchestrates collectors, detection engine, and output sinks"
+license.workspace = true
+
+[lib]
+doctest = false
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = [
+  "Win32_Foundation",
+  "Win32_System_Console",
+] }
+
+[dependencies]
+anyhow.workspace = true
+async-trait.workspace = true
+sigmacatch-core = { path = "../common/core" }
+sigmacatch-detection = { path = "../detection" }
+time = { workspace = true, features = ["local-offset"] }
+tokio = { workspace = true, features = [
+  "rt",
+  "rt-multi-thread",
+  "macros",
+  "sync",
+  "time",
+  "signal",
+  "fs",
+  "io-util",
+  "process",
+] }
+tracing.workspace = true
+uuid = { workspace = true, features = ["v4", "serde"] }
+
+[dev-dependencies]
+serde_json.workspace = true
+sigmacatch-output-regression = { path = "../persist/regression" }
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: MIT
+# SPDX-FileCopyrightText: 2026 sigmacatch contributors
+
+[package]
+name = "sigmacatch-input-etw"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "sigmacatch native Windows ETW collector"
+license.workspace = true
+
+[lib]
+doctest = false
+
+# Realtime ETW sessions only exist on Windows. Target-scoping keeps the crate
+# empty — and warning-free — on Linux while the host still enables the feature.
+[target.'cfg(target_os = "windows")'.dependencies]
+anyhow.workspace = true
+async-trait.workspace = true
+sigmacatch-core = { path = "../../common/core" }
+sigmacatch-input-etw-common = { path = "../etw-common" }
+sigmacatch-sysmon-format = { path = "../../common/sysmon-format" }
+time.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
+tracing.workspace = true
+windows = { workspace = true, features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_System_Diagnostics_Etw",
+  "Win32_System_Threading",
+  "Win32_System_Time",
+] }
+
+[lints]
+workspace = true

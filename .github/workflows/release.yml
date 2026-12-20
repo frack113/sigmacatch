@@ -20,8 +20,30 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # Cheap checks first: a tag that does not match the version, or has no
+  # changelog section, fails here, before any build or signing request runs.
+  preflight:
+    name: Check tag and changelog
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate tag matches sigmacatch version
+        run: |
+          version="$(sed -n 's/^version = "\([^"]*\)".*/\1/p' Cargo.toml | head -1)"
+          tag="${GITHUB_REF_NAME#v}"
+          if [ "$tag" != "$version" ]; then
+            echo "::error::Tag v${tag} does not match sigmacatch version ${version}"
+            exit 1
+          fi
+      - name: Validate the changelog has a section for the tag
+        run: .github/scripts/release-notes.sh "${GITHUB_REF_NAME#v}" > /dev/null
+
   build-linux:
     name: Build Linux executable (all inputs)
+    needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -75,6 +97,7 @@ jobs:
   # use: a static musl build carries no glibc requirement.
   build-regressiondata-check:
     name: Build regressiondata-check (static musl)
+    needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -91,7 +114,7 @@ jobs:
       - name: Build regressiondata-check
         run: >
           cargo build --release --locked --target x86_64-unknown-linux-musl
-          -p sigmacatch --no-default-features --bin regressiondata-check
+          -p sigmacatch-regressiondata-check --bin regressiondata-check
       - name: Check the binary is static and runs
         run: |
           set -euo pipefail
@@ -107,6 +130,7 @@ jobs:
 
   build-windows:
     name: Build Windows executables
+    needs: preflight
     runs-on: windows-latest
     timeout-minutes: 45
     outputs:
@@ -142,7 +166,7 @@ jobs:
         run: |
           Copy-Item target/x86_64-pc-windows-msvc/release/sigmacatch.exe `
             target/x86_64-pc-windows-msvc/release/sigmacatch-windows-etw.exe -Force
-      # The version embedded in the VERSIONINFO resource (sigmacatch/build.rs),
+      # The version embedded in the VERSIONINFO resource (crates/sigmacatch/build.rs),
       # which the signing request declares.
       - name: Read sigmacatch version
         id: version
@@ -212,6 +236,7 @@ jobs:
   # macOS architectures, like the build/test/clippy gates.
   build-macos:
     name: Build macOS executable (${{ matrix.name }})
+    needs: preflight
     strategy:
       fail-fast: false
       matrix:
@@ -246,6 +271,7 @@ jobs:
   # docs/dev/windows/driver.md#distribution.
   build-driver:
     name: Build kernel driver image
+    needs: preflight
     uses: $/.github/workflows/driver.yml
     with:
       release: true
@@ -256,7 +282,7 @@ jobs:
     name: Create GitHub release
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    needs: [build-linux, build-regressiondata-check, sign-windows, build-macos, build-driver]
+    needs: [preflight, build-linux, build-regressiondata-check, sign-windows, build-macos, build-driver]
     permissions:
       contents: write
       id-token: write  # Sigstore keyless signing (cosign sign-blob, attestations)
@@ -265,21 +291,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          fetch-depth: 0
-          fetch-tags: true
           persist-credentials: false
-      - name: Validate tag matches sigmacatch version
-        run: |
-          version="$(sed -n 's/^version = "\([^"]*\)".*/\1/p' Cargo.toml | head -1)"
-          tag="${GITHUB_REF_NAME#v}"
-          if [ "$tag" != "$version" ]; then
-            echo "::error::Tag v${tag} does not match sigmacatch version ${version}"
-            exit 1
-          fi
-      - uses: taiki-e/install-action@v2.90.19
-        with:
-          tool: git-cliff@2.14.2
-      - run: git-cliff --latest -o docs/changelog.md
+      # The release notes are the tag's hand-written `## [x.y.z]` section of
+      # docs/changelog.md (the preflight job already checked it exists).
+      - name: Release notes from docs/changelog.md
+        run: .github/scripts/release-notes.sh "${GITHUB_REF_NAME#v}" > "$RUNNER_TEMP/release-notes.md"
       - uses: actions/download-artifact@v8.0.2
         with:
           pattern: sigmacatch-*
@@ -312,4 +328,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         # List files only: gh cannot upload a directory, and download-artifact
         # recreates the per-artifact layout under artifacts/.
-        run: gh release create "$GITHUB_REF_NAME" --notes-file docs/changelog.md $(find artifacts -type f | sort)
+        run: gh release create "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/release-notes.md" $(find artifacts -type f | sort)

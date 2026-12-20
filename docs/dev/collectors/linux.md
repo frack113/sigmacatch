@@ -42,7 +42,7 @@ The `sysmon` and `ebpf` features add a dedicated collector:
 
 ## Shared tail driver
 
-The `sigmacatch-input-tail` crate (`collector/tail/src/lib.rs`) is the
+The `sigmacatch-input-tail` crate (`crates/collector/tail/src/lib.rs`) is the
 shared tail driver for the Linux file collectors (auditd, builtin syslog,
 sysmon): it owns the file handle, the 100 ms poll loop, rotation
 detection (dev/ino change → re-open from offset 0) and the channel, and drives a

@@ -1,0 +1,377 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 sigmacatch contributors
+
+//! Linux syslog event collector (tail of the central syslog file).
+//!
+//! The builtin linux Sigma rules (`sigma/rules/linux/builtin/{sshd,syslog,cron,
+//! vsftpd,clamav,guacamole}`) are keyword rules matched against the raw message
+//! text. Each non-sysmon line of the central syslog is emitted as one [`Event`]
+//! carrying `product: linux` and a `service` derived from the RFC3164 program
+//! tag (`sshd` → `sshd`, `CRON` → `cron`, …). Sysmon-for-Linux lines
+//! (program tag `sysmon`, XML body) are excluded and handled by the dedicated
+//! sysmon collector to prevent double-capture. Non-matching lines are dropped.
+//!
+//! # API
+//! - `EventCollector::new()` → collector discovering the first existing default
+//!   syslog path at start-up
+//! - `EventCollector::with_path(path)` → collector pinned to a custom path
+//! - Implements `EventProducer` — calls `run(tx, stop)` to collect
+//!
+//! The blocking tail loop runs in `spawn_blocking`; stopping is via the `stop`
+//! watch or by dropping the receiver. Log rotation (inode change) is detected
+//! and the file re-opened. The crate is Linux-only: on any other target it
+//! compiles to nothing.
+
+#![cfg(target_os = "linux")]
+
+use async_trait::async_trait;
+use sigmacatch_core::types::{Event, EventProducer, ProducerError};
+use tokio::sync::{mpsc, watch};
+
+/// Central syslog files, in discovery order (general messages + Sysmon-for-
+/// Linux XML lines). The first existing one is tailed by the sysmon collector;
+/// the builtin collector tails every existing default file.
+pub const DEFAULT_LOG_PATHS: &[&str] = &["/var/log/messages", "/var/log/syslog"];
+
+/// authpriv files: sshd, sudo, su, login, … Rsyslog routes the authpriv
+/// facility here and EXCLUDES it from the central files (`/var/log/secure` on
+/// RHEL families, `/var/log/auth.log` on Debian families).
+pub const AUTH_LOG_PATHS: &[&str] = &["/var/log/secure", "/var/log/auth.log"];
+
+/// cron files (`cron.*` facility, also excluded from the central files).
+pub const CRON_LOG_PATHS: &[&str] = &["/var/log/cron", "/var/log/cron.log"];
+
+/// Which default file group a tailed path belongs to. Drives the fallback
+/// service injected for programs that carry no explicit mapping: an unknown
+/// program writing to the authpriv file is Sigma service `auth`, one writing
+/// to the cron file is `cron` (Sigma taxonomy appendix).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum SourceKind {
+    Central,
+    Auth,
+    Cron,
+}
+
+impl SourceKind {
+    fn paths(self) -> &'static [&'static str] {
+        match self {
+            Self::Central => DEFAULT_LOG_PATHS,
+            Self::Auth => AUTH_LOG_PATHS,
+            Self::Cron => CRON_LOG_PATHS,
+        }
+    }
+
+    fn fallback_service(self) -> Option<&'static str> {
+        match self {
+            Self::Central => None,
+            Self::Auth => Some("auth"),
+            Self::Cron => Some("cron"),
+        }
+    }
+
+    fn all() -> [Self; 3] {
+        [Self::Central, Self::Auth, Self::Cron]
+    }
+}
+
+/// Map a syslog program tag to the Sigma linux service name (taxonomy appendix).
+/// Unknown programs carry no mapping — the caller applies its source-file
+/// fallback, else keeps the lowercased name so logsource pruning stays exact.
+pub use sigmacatch_core::syslog_reader::mapped_service;
+
+/// First existing default syslog path, or `None` (central files only — used
+/// by the sysmon collector which pins to them).
+pub fn discover_default_path() -> Option<&'static str> {
+    DEFAULT_LOG_PATHS
+        .iter()
+        .copied()
+        .find(|p| std::path::Path::new(p).exists())
+}
+
+/// Every existing default file across all groups (central + authpriv + cron).
+fn discover_sources() -> Vec<(&'static str, SourceKind)> {
+    SourceKind::all()
+        .into_iter()
+        .flat_map(|kind| {
+            kind.paths()
+                .iter()
+                .filter(|p| std::path::Path::new(p).exists())
+                .map(move |p| (*p, kind))
+        })
+        .collect()
+}
+
+/// True when any default syslog path exists on disk.
+pub fn default_log_exists() -> bool {
+    !discover_sources().is_empty()
+}
+
+/// A parsed syslog line: host, program tag, message and the original bytes.
+pub struct Record {
+    /// Optional emitting host.
+    pub host: Option<String>,
+    /// RFC3164 program tag.
+    pub program: String,
+    /// Log message body (everything after `program[pid]: `).
+    pub message: String,
+    /// Original line bytes (regression data source).
+    pub raw: Vec<u8>,
+}
+
+/// Parse a single syslog line into a [`Record`]. Returns `None` when the line
+/// does not match the standard BSD/RFC3164 format.
+pub fn parse_line(line: &[u8]) -> Option<Record> {
+    let parsed = sigmacatch_core::syslog_reader::parse_line(line)?;
+    Some(Record {
+        host: parsed.host,
+        program: parsed.program,
+        message: parsed.message,
+        raw: line.to_vec(),
+    })
+}
+
+impl Record {
+    fn as_syslog_record(&self) -> sigmacatch_core::syslog_reader::SyslogRecord {
+        sigmacatch_core::syslog_reader::SyslogRecord {
+            host: self.host.clone(),
+            program: self.program.clone(),
+            message: self.message.clone(),
+        }
+    }
+}
+
+/// Build the [`Event`] for a syslog line:
+/// - `event_json` (detection): `{message, program, host?, service, product}`
+///   with `product: linux` + the derived `service` injected;
+/// - `event_raw`: the original line.
+pub fn record_to_event(raw: &[u8], record: &Record) -> Event {
+    build_event(SourceKind::Central, raw, record)
+}
+
+fn build_event(kind: SourceKind, raw: &[u8], record: &Record) -> Event {
+    sigmacatch_core::syslog_reader::syslog_event(
+        raw,
+        &record.as_syslog_record(),
+        kind.fallback_service(),
+    )
+}
+
+/// Linux syslog event collector (implements `EventProducer` directly).
+pub struct EventCollector {
+    /// Pinned path, or `None` to discover the first existing default path.
+    path: Option<String>,
+    tail: sigmacatch_input_tail::TailOptions,
+}
+
+impl Default for EventCollector {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl EventCollector {
+    /// Create a new collector discovering every existing default file.
+    pub fn new() -> Self {
+        let path = None::<String>;
+        Self {
+            path,
+            tail: sigmacatch_input_tail::TailOptions::default(),
+        }
+    }
+
+    /// Create a new collector pinned to a single custom path, or `None` to
+    /// discover all defaults.
+    pub fn with_path(path: Option<impl Into<String>>) -> Self {
+        let path = path.map(Into::into);
+        Self {
+            path,
+            tail: sigmacatch_input_tail::TailOptions::default(),
+        }
+    }
+
+    /// Override the tail timing and READY barrier (tests). Production keeps
+    /// the 100 ms default and no barrier when this is not called.
+    pub fn tail_options(mut self, options: sigmacatch_input_tail::TailOptions) -> Self {
+        self.tail = options;
+        self
+    }
+}
+
+#[async_trait]
+impl EventProducer for EventCollector {
+    async fn run(
+        self: Box<Self>,
+        tx: mpsc::Sender<Event>,
+        stop: watch::Receiver<bool>,
+    ) -> Result<(), ProducerError> {
+        let sources = match &self.path {
+            Some(p) => vec![(p.clone(), SourceKind::Central)],
+            None => discover_sources()
+                .into_iter()
+                .map(|(p, kind)| (p.to_string(), kind))
+                .collect(),
+        };
+        if sources.is_empty() {
+            return Err(ProducerError::Message("no syslog source found".to_string()));
+        }
+        // A READY barrier can only be fired once: give it to the first
+        // source (tests pin a single path; production never arms it).
+        let sigmacatch_input_tail::TailOptions {
+            poll_interval,
+            ready,
+        } = self.tail;
+        let mut ready = ready;
+        let mut tasks = Vec::with_capacity(sources.len());
+        for (index, (path, kind)) in sources.into_iter().enumerate() {
+            let ready = if index == 0 { ready.take() } else { None };
+            let tx = tx.clone();
+            let stop = stop.clone();
+            tasks.push(tokio::task::spawn_blocking(move || {
+                tracing::info!("builtin syslog collector starting (tail {path})");
+                sigmacatch_input_tail::run(
+                    &path,
+                    SyslogHandler { kind },
+                    tx,
+                    stop,
+                    sigmacatch_input_tail::TailOptions {
+                        poll_interval,
+                        ready,
+                    },
+                )
+            }));
+        }
+        drop(tx);
+        let mut result: Result<(), ProducerError> = Ok(());
+        for task in tasks {
+            match task.await {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) if result.is_ok() => {
+                    result = Err(ProducerError::Collector(e.into()));
+                }
+                Ok(Err(_)) => {}
+                Err(e) if result.is_ok() => {
+                    result = Err(ProducerError::Collector(
+                        anyhow::anyhow!("syslog tail task panicked: {e}").into(),
+                    ));
+                }
+                Err(_) => {}
+            }
+        }
+        result
+    }
+}
+
+/// Handles one tailed syslog file: parses each line and emits one [`Event`]
+/// per valid line, excluding `sysmon` lines (handled exclusively by the sysmon
+/// collector to prevent double-capture).
+struct SyslogHandler {
+    kind: SourceKind,
+}
+
+impl sigmacatch_input_tail::LineHandler for SyslogHandler {
+    fn on_line(&mut self, line: &[u8]) -> anyhow::Result<Vec<Event>> {
+        let Some(record) = parse_line(line) else {
+            return Ok(Vec::new());
+        };
+        // sysmon for Linux handled exclusively by the sysmon collector.
+        if record.program.eq_ignore_ascii_case("sysmon") {
+            return Ok(Vec::new());
+        }
+        Ok(vec![build_event(self.kind, line, &record)])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_service_map_known_programs() {
+        assert_eq!(mapped_service("sshd"), Some("sshd"));
+        assert_eq!(mapped_service("sshd-session"), Some("sshd"));
+        assert_eq!(mapped_service("CRON"), Some("cron"));
+        assert_eq!(mapped_service("vsftpd"), Some("vsftpd"));
+        assert_eq!(mapped_service("clamd.scan"), Some("clamav"));
+        assert_eq!(mapped_service("guacamole"), Some("guacamole"));
+        assert_eq!(mapped_service("sudo"), Some("sudo"));
+        assert_eq!(mapped_service("rsyslogd"), Some("syslog"));
+    }
+
+    #[test]
+    fn test_source_kind_fallback_service() {
+        let su = b"Aug 23 10:00:00 sigmacatch-linux su[999]: pam_unix(su:session): session opened";
+        let record = parse_line(su).unwrap();
+        // Unknown program in the authpriv file → Sigma service `auth`.
+        let event = build_event(SourceKind::Auth, su, &record);
+        assert_eq!(event.event_json["service"], "auth");
+        // Same line from a central file keeps its own (lowercased) name.
+        let event = build_event(SourceKind::Central, su, &record);
+        assert_eq!(event.event_json["service"], "su");
+
+        let crond = b"Aug 23 10:01:01 sigmacatch-linux CROND[3805]: (root) CMD (run-parts /etc/cron.hourly)";
+        let record = parse_line(crond).unwrap();
+        // Explicit mapping wins over the file fallback.
+        let event = build_event(SourceKind::Cron, crond, &record);
+        assert_eq!(event.event_json["service"], "cron");
+    }
+
+    #[test]
+    fn test_service_map_unknown_has_no_mapping() {
+        assert_eq!(mapped_service("nginx"), None);
+        assert_eq!(mapped_service("Kernel"), None);
+    }
+
+    #[test]
+    fn test_parse_line_with_pid() {
+        let line = b"May 11 14:23:33 host123 sshd[12345]: Failed password for invalid user root from 1.2.3.4";
+        let rec = parse_line(line).expect("line must parse");
+        assert_eq!(rec.host.as_deref(), Some("host123"));
+        assert_eq!(rec.program, "sshd");
+        assert_eq!(
+            rec.message,
+            "Failed password for invalid user root from 1.2.3.4"
+        );
+        assert_eq!(mapped_service(&rec.program), Some("sshd"));
+    }
+
+    #[test]
+    fn test_parse_line_with_priority() {
+        let line = b"<134>May 11 14:23:33 host CRON[90]: (root) CMD (run-pam)";
+        let rec = parse_line(line).expect("PRI line must parse");
+        assert_eq!(rec.program, "CRON");
+        assert_eq!(rec.message, "(root) CMD (run-pam)");
+        assert_eq!(mapped_service(&rec.program), Some("cron"));
+    }
+
+    #[test]
+    fn test_parse_line_without_pid() {
+        let line = b"May 11 14:23:33 host kernel: Uptime: 12345 secs";
+        let rec = parse_line(line).expect("no-pid line must parse");
+        assert_eq!(rec.program, "kernel");
+        assert_eq!(rec.message, "Uptime: 12345 secs");
+    }
+
+    #[test]
+    fn test_parse_line_rejects_garbage() {
+        assert!(parse_line(b"this is not a syslog line").is_none());
+        assert!(parse_line(b"").is_none());
+    }
+
+    #[test]
+    fn test_record_to_event_injects_logsource() {
+        let line = b"May 11 14:23:33 host123 sshd[12345]: Failed password for root";
+        let rec = parse_line(line).unwrap();
+        let event = record_to_event(line, &rec);
+        assert_eq!(event.event_json["product"], "linux");
+        assert_eq!(event.event_json["service"], "sshd");
+        assert_eq!(event.event_json["program"], "sshd");
+        assert_eq!(event.event_json["message"], "Failed password for root");
+        assert_eq!(event.event_raw.as_ref().clone(), line);
+    }
+
+    #[test]
+    fn test_discover_default_path_falls_back() {
+        // With no default path present, discovery returns None (nothing panics).
+        let _ = discover_default_path();
+    }
+}

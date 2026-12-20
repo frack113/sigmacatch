@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: MIT
+# SPDX-FileCopyrightText: 2026 sigmacatch contributors
+
+[package]
+name = "sigmacatch-detection"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "sigmacatch Sigma detection engine"
+license.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+rayon.workspace = true
+rsigma-eval = { version = "0.31.0", features = ["daachorse-index", "parallel"] }
+rsigma-parser.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+sha1.workspace = true
+sigmacatch-core = { path = "../common/core" }
+sigmacatch-sysmon-format = { path = "../common/sysmon-format" }
+thiserror.workspace = true
+tracing.workspace = true
+uuid = { workspace = true, features = ["v4", "serde"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

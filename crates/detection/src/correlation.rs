@@ -1,0 +1,575 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 sigmacatch contributors
+
+//! Correlation state for the detection engine: a separate rsigma
+//! `CorrelationEngine` fed with sigmacatch's own detections, a bounded buffer
+//! of the raw [`Alert`]s its references point back to, and the base-rule lock.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use rsigma_eval::{
+    CorrelationAction, CorrelationConfig, CorrelationEngine, CorrelationEventMode,
+    EvaluationResult, TimestampFallback,
+};
+use rsigma_parser::{CorrelationRule, SigmaRule};
+use serde_json::Value;
+use sigmacatch_core::rule::RuleProvider;
+use sigmacatch_core::types::Alert;
+use uuid::Uuid;
+
+use crate::Pipelines;
+use crate::indexed_event::IndexedEvent;
+
+/// Everything needed to rebuild a fresh [`CorrelationState`] for one replay
+/// entry (the base rules its correlations reference and the correlations
+/// themselves), independent of the live detection engine.
+#[derive(Clone)]
+pub(crate) struct CorrelationTemplate {
+    /// Base rules referenced by at least one correlation.
+    base_rules: Vec<SigmaRule>,
+    /// Kept correlation rules.
+    correlations: Vec<CorrelationRule>,
+    /// Correlation id → path its regression entry directory derives from
+    /// ([`RuleProvider::correlation_output_path`]).
+    correlation_paths: HashMap<Uuid, PathBuf>,
+    /// Correlation id → replay horizon: `timespan` plus the absence
+    /// `rsigma.absence_grace` and `rsigma.absence_max_lag` it may wait for.
+    horizons: HashMap<Uuid, u64>,
+}
+
+impl CorrelationTemplate {
+    /// Collect the template from a rule provider; `None` when no correlation
+    /// is loaded.
+    pub(crate) fn from_rules(rules: &dyn RuleProvider) -> Option<Self> {
+        if rules.correlations().is_empty() {
+            return None;
+        }
+        let mut ref_to_id: HashMap<String, Uuid> = HashMap::new();
+        for rule in rules.rules() {
+            let Some(uuid) = rule.id.as_deref().and_then(|id| Uuid::parse_str(id).ok()) else {
+                continue;
+            };
+            if let Some(id) = rule.id.as_deref() {
+                ref_to_id.insert(id.to_string(), uuid);
+            }
+            if let Some(name) = rule.name.as_deref() {
+                ref_to_id.insert(name.to_string(), uuid);
+            }
+            if !rule.title.is_empty() {
+                ref_to_id.entry(rule.title.clone()).or_insert(uuid);
+            }
+        }
+
+        let mut referenced: HashSet<Uuid> = HashSet::new();
+        for correlation in rules.correlations() {
+            for reference in &correlation.rules {
+                if let Some(id) = ref_to_id.get(reference) {
+                    referenced.insert(*id);
+                }
+            }
+        }
+        let base_rules: Vec<SigmaRule> = rules
+            .rules()
+            .iter()
+            .filter(|rule| {
+                rule.id
+                    .as_deref()
+                    .and_then(|id| Uuid::parse_str(id).ok())
+                    .is_some_and(|id| referenced.contains(&id))
+            })
+            .cloned()
+            .collect();
+        let mut correlation_paths = HashMap::new();
+        let mut horizons = HashMap::new();
+        for correlation in rules.correlations() {
+            let Some(id) = correlation
+                .id
+                .as_deref()
+                .and_then(|id| Uuid::parse_str(id).ok())
+            else {
+                continue;
+            };
+            horizons.insert(id, replay_horizon_secs(correlation));
+            if let Some(path) = rules.correlation_output_path(&id) {
+                correlation_paths.insert(id, path);
+            }
+        }
+        Some(Self {
+            base_rules,
+            correlations: rules.correlations().to_vec(),
+            correlation_paths,
+            horizons,
+        })
+    }
+
+    /// The template restricted to the correlations in `ids` (a replay entry
+    /// only compiles what it tests). `None` when none of them is loaded.
+    pub(crate) fn subset(&self, ids: &HashSet<Uuid>) -> Option<Self> {
+        let correlations: Vec<CorrelationRule> = self
+            .correlations
+            .iter()
+            .filter(|c| {
+                c.id.as_deref()
+                    .and_then(|id| Uuid::parse_str(id).ok())
+                    .is_some_and(|id| ids.contains(&id))
+            })
+            .cloned()
+            .collect();
+        if correlations.is_empty() {
+            return None;
+        }
+        Some(Self {
+            base_rules: self.base_rules.clone(),
+            correlations,
+            correlation_paths: self
+                .correlation_paths
+                .iter()
+                .filter(|(id, _)| ids.contains(id))
+                .map(|(id, path)| (*id, path.clone()))
+                .collect(),
+            horizons: self
+                .horizons
+                .iter()
+                .filter(|(id, _)| ids.contains(id))
+                .map(|(id, secs)| (*id, *secs))
+                .collect(),
+        })
+    }
+
+    /// Longest replay horizon among the template's correlations: advancing
+    /// the clock this far past the last event fires every pending absence.
+    pub(crate) fn horizon_secs(&self) -> u64 {
+        self.horizons.values().copied().max().unwrap_or(0)
+    }
+}
+
+/// `timespan` plus the absence grace and maximum lag rsigma adds to a
+/// deadline (`rsigma.absence_grace`, `rsigma.absence_max_lag`).
+fn replay_horizon_secs(correlation: &CorrelationRule) -> u64 {
+    let attribute = |key: &str| {
+        correlation
+            .custom_attributes
+            .get(key)
+            .and_then(|value| value.as_str())
+            .and_then(|value| rsigma_parser::Timespan::parse(value).ok())
+            .map_or(0, |ts| ts.seconds)
+    };
+    correlation
+        .timespan
+        .seconds
+        .saturating_add(attribute("rsigma.absence_grace"))
+        .saturating_add(attribute("rsigma.absence_max_lag"))
+}
+
+/// Correlation limits from the `regression` config section.
+#[derive(Debug, Clone, Copy)]
+pub struct CorrelationOptions {
+    /// Largest capturable correlation `timespan`, in seconds. Bounds the
+    /// alert buffer retention.
+    pub max_timespan_secs: u64,
+    /// Largest contributing sample a firing may carry. rsigma reports one ref
+    /// more (`max_correlation_events = event_count_max + 1`) so a larger
+    /// window is detected and refused; each base rule retains as many alerts.
+    pub event_count_max: usize,
+    /// Bound event times by the wall clock (rsigma `clamp_future_timestamps`):
+    /// an event a little ahead is moved to now, one far ahead is skipped.
+    /// Live capture keeps it; a replay turns it off, since a fresh sample is
+    /// not in the future of its own events.
+    pub bound_by_wall_clock: bool,
+}
+
+impl Default for CorrelationOptions {
+    fn default() -> Self {
+        Self {
+            max_timespan_secs: 15 * 60,
+            event_count_max: 100,
+            bound_by_wall_clock: true,
+        }
+    }
+}
+
+/// One correlation rule accepted by the rsigma engine.
+struct LoadedCorrelation {
+    id: Uuid,
+    path: Option<PathBuf>,
+    /// Base-rule UUIDs resolved from this correlation's `rules:` references.
+    base_rule_ids: HashSet<Uuid>,
+}
+
+/// Live correlation state owned by the detection engine.
+pub(crate) struct CorrelationState {
+    engine: CorrelationEngine,
+    loaded: Vec<LoadedCorrelation>,
+    /// Correlations already captured as regression data: their later firings
+    /// are ignored.
+    captured: HashSet<Uuid>,
+    /// Base rules locked because an uncaptured correlation references them.
+    referenced_rule_ids: HashSet<Uuid>,
+    /// Alert buffer keyed by the sigmacatch sequence id exposed to rsigma as
+    /// the event id: one alert per locked base rule the event matched.
+    buffer: HashMap<u64, Vec<Alert>>,
+    /// Per base rule, buffer insertion order for time and size eviction, so a
+    /// noisy base rule never evicts the events of another rule.
+    order: HashMap<Uuid, VecDeque<(u64, i64)>>,
+    next_seq: u64,
+    max_timespan_secs: i64,
+    /// Retained events per base rule: one more than `event_count_max`, so a
+    /// window holding too many events is seen as such.
+    max_events_per_rule: usize,
+    /// Event count cap for a correlation alert's contributing sample. rsigma
+    /// reports up to `event_count_max + 1` refs: reaching that many means the
+    /// window held more events than a sample may carry, and the firing is
+    /// refused instead of writing a truncated sample.
+    event_count_max: usize,
+}
+
+impl CorrelationState {
+    /// Build the correlation state for `template`. Returns `None` when no
+    /// correlation could be compiled.
+    pub(crate) fn build(
+        template: &CorrelationTemplate,
+        pipelines: &Pipelines,
+        options: CorrelationOptions,
+    ) -> Option<Self> {
+        // reorder_window stays 0: with a reorder window rsigma serializes held
+        // events and loses our overridden event_id(), breaking ref mapping.
+        // One extra ref beyond event_count_max exposes a truncated window.
+        // Reset after a firing: the next firing needs a fresh window, so a
+        // captured sample fires exactly once on replay (match_count: 1) even
+        // when an earlier firing of the same window was refused.
+        let event_count_max = options.event_count_max.max(1);
+        let config = CorrelationConfig {
+            correlation_event_mode: CorrelationEventMode::Refs,
+            max_correlation_events: event_count_max.saturating_add(1),
+            action_on_match: CorrelationAction::Reset,
+            reorder_window: 0,
+            timestamp_fallback: TimestampFallback::Skip,
+            clamp_future_timestamps: options.bound_by_wall_clock,
+            ..CorrelationConfig::default()
+        };
+        let mut engine = CorrelationEngine::new(config);
+        for pipeline in pipelines.ordered() {
+            engine.add_pipeline(pipeline.clone());
+        }
+
+        // Reference string (id, name or title) → rule UUID, as rsigma resolves
+        // correlation `rules:` entries.
+        let mut ref_to_id: HashMap<String, Uuid> = HashMap::new();
+        for rule in &template.base_rules {
+            let Some(uuid) = rule.id.as_deref().and_then(|id| Uuid::parse_str(id).ok()) else {
+                continue;
+            };
+            if let Some(id) = rule.id.as_deref() {
+                ref_to_id.insert(id.to_string(), uuid);
+            }
+            if let Some(name) = rule.name.as_deref() {
+                ref_to_id.insert(name.to_string(), uuid);
+            }
+            if !rule.title.is_empty() {
+                ref_to_id.entry(rule.title.clone()).or_insert(uuid);
+            }
+        }
+
+        let mut loaded: Vec<LoadedCorrelation> = Vec::new();
+        let mut added_rule_ids: HashSet<Uuid> = HashSet::new();
+        for correlation in &template.correlations {
+            let mut base_rule_ids = HashSet::new();
+            for reference in &correlation.rules {
+                match ref_to_id.get(reference) {
+                    Some(id) => {
+                        base_rule_ids.insert(*id);
+                    }
+                    None => tracing::warn!(
+                        "Correlation {:?} references rule {:?}, which is not loaded",
+                        correlation.title,
+                        reference
+                    ),
+                }
+            }
+
+            for rule in &template.base_rules {
+                let Some(uuid) = rule.id.as_deref().and_then(|id| Uuid::parse_str(id).ok()) else {
+                    continue;
+                };
+                if !base_rule_ids.contains(&uuid) || !added_rule_ids.insert(uuid) {
+                    continue;
+                }
+                if let Err(e) = engine.add_rule(rule) {
+                    tracing::warn!(
+                        "Base rule {:?} of correlation {:?} could not be added to the correlation \
+                         engine: {e}",
+                        rule.title,
+                        correlation.title
+                    );
+                }
+            }
+
+            if let Err(e) = engine.add_correlation(correlation) {
+                tracing::warn!(
+                    "Correlation {:?} could not be added to the correlation engine: {e}",
+                    correlation.title
+                );
+                continue;
+            }
+            let id = correlation
+                .id
+                .as_deref()
+                .and_then(|id| Uuid::parse_str(id).ok())
+                .unwrap_or(Uuid::nil());
+            loaded.push(LoadedCorrelation {
+                id,
+                path: template.correlation_paths.get(&id).cloned(),
+                base_rule_ids,
+            });
+        }
+
+        if loaded.is_empty() {
+            return None;
+        }
+
+        let referenced_rule_ids = loaded
+            .iter()
+            .flat_map(|c| c.base_rule_ids.iter().copied())
+            .collect();
+
+        Some(Self {
+            engine,
+            loaded,
+            captured: HashSet::new(),
+            referenced_rule_ids,
+            buffer: HashMap::new(),
+            order: HashMap::new(),
+            next_seq: 0,
+            max_timespan_secs: i64::try_from(options.max_timespan_secs).unwrap_or(i64::MAX),
+            max_events_per_rule: event_count_max.saturating_add(1),
+            event_count_max,
+        })
+    }
+
+    /// Process one event's detections, buffering `alerts` before the
+    /// correlation engine runs so the firing can resolve its own event.
+    /// Returns the correlation alerts emitted by this event.
+    pub(crate) fn process_event(
+        &mut self,
+        event: &sigmacatch_core::types::Event,
+        detections: Vec<EvaluationResult>,
+        timestamp_secs: i64,
+        alerts: &[Alert],
+    ) -> Vec<Alert> {
+        let seq = self.next_seq;
+        self.next_seq = self.next_seq.saturating_add(1);
+
+        let mut buffered: HashSet<Uuid> = HashSet::new();
+        for alert in alerts {
+            if self.referenced_rule_ids.contains(&alert.rule_id) && buffered.insert(alert.rule_id) {
+                self.push_buffer(seq, timestamp_secs, alert.clone());
+            }
+        }
+
+        let indexed = IndexedEvent::with_id(&event.event_json, Some(seq));
+        let results = self
+            .engine
+            .process_with_detections(&indexed, detections, timestamp_secs);
+        let emitted = self.collect_alerts(results);
+        self.evict(timestamp_secs);
+        emitted
+    }
+
+    /// Advance the correlation event-time clock to `to_secs`, firing any
+    /// pending absence deadline. Returns the correlation alerts emitted.
+    pub(crate) fn advance_clock(&mut self, to_secs: i64) -> Vec<Alert> {
+        let results = self.engine.advance_clock(None, to_secs);
+        let emitted = self.collect_alerts(results);
+        self.evict(to_secs);
+        emitted
+    }
+
+    /// Mark a correlation as captured: its later firings are ignored and the
+    /// base rules no longer locked by another uncaptured correlation are
+    /// released.
+    pub(crate) fn mark_captured(&mut self, id: &Uuid) {
+        if !self.captured.insert(*id) {
+            return;
+        }
+        self.referenced_rule_ids = self
+            .loaded
+            .iter()
+            .filter(|c| !self.captured.contains(&c.id))
+            .flat_map(|c| c.base_rule_ids.iter().copied())
+            .collect();
+    }
+
+    /// True when `id` is a base rule of an uncaptured correlation and must not
+    /// be retired from the detection engine yet.
+    pub(crate) fn is_locked_rule(&self, id: &Uuid) -> bool {
+        self.referenced_rule_ids.contains(id)
+    }
+
+    /// All base rules locked by uncaptured correlations.
+    pub(crate) fn locked_rule_ids(&self) -> HashSet<Uuid> {
+        self.referenced_rule_ids.clone()
+    }
+
+    fn push_buffer(&mut self, seq: u64, timestamp_secs: i64, alert: Alert) {
+        let rule_id = alert.rule_id;
+        self.buffer.entry(seq).or_default().push(alert);
+        let queue = self.order.entry(rule_id).or_default();
+        queue.push_back((seq, timestamp_secs));
+        let mut dropped = Vec::new();
+        while queue.len() > self.max_events_per_rule {
+            if let Some((old_seq, _)) = queue.pop_front() {
+                dropped.push(old_seq);
+            }
+        }
+        for old_seq in dropped {
+            self.drop_buffered(old_seq, &rule_id);
+        }
+    }
+
+    /// Remove `rule_id`'s alert for event `seq`, and the event once no rule
+    /// holds it any more.
+    fn drop_buffered(&mut self, seq: u64, rule_id: &Uuid) {
+        if let Some(alerts) = self.buffer.get_mut(&seq) {
+            alerts.retain(|a| a.rule_id != *rule_id);
+            if alerts.is_empty() {
+                self.buffer.remove(&seq);
+            }
+        }
+    }
+
+    fn evict(&mut self, now: i64) {
+        let cutoff = now.saturating_sub(self.max_timespan_secs);
+        let mut dropped: Vec<(u64, Uuid)> = Vec::new();
+        for (rule_id, queue) in &mut self.order {
+            while let Some(&(seq, ts)) = queue.front() {
+                if ts < cutoff {
+                    queue.pop_front();
+                    dropped.push((seq, *rule_id));
+                } else {
+                    break;
+                }
+            }
+        }
+        self.order.retain(|_, queue| !queue.is_empty());
+        for (seq, rule_id) in dropped {
+            self.drop_buffered(seq, &rule_id);
+        }
+    }
+
+    /// Turn the correlation results of one rsigma call into sigmacatch
+    /// alerts. A firing whose contributing events cannot all be resolved from
+    /// the buffer is skipped with a warning (never emit an incomplete sample).
+    fn collect_alerts(&mut self, results: Vec<EvaluationResult>) -> Vec<Alert> {
+        let mut emitted = Vec::new();
+        for result in results {
+            let Some(body) = result.as_correlation() else {
+                continue;
+            };
+            let id = result
+                .header
+                .rule_id
+                .as_deref()
+                .and_then(|id| Uuid::parse_str(id).ok())
+                .unwrap_or(Uuid::nil());
+            if self.captured.contains(&id) {
+                continue;
+            }
+            if !self.loaded.iter().any(|c| c.id == id) {
+                continue;
+            }
+            let base_rule_ids = self
+                .loaded
+                .iter()
+                .find(|c| c.id == id)
+                .map(|c| c.base_rule_ids.clone())
+                .unwrap_or_default();
+            let contributing = match self.resolve_contributing(body, &base_rule_ids) {
+                Some(alerts) => alerts,
+                None => {
+                    tracing::warn!(
+                        "Correlation {:?} fired but its contributing events are no longer in the \
+                         buffer — capture refused",
+                        result.header.rule_title
+                    );
+                    continue;
+                }
+            };
+            if contributing.len() > self.event_count_max {
+                tracing::warn!(
+                    "Correlation {:?} fired over a window of more than {} events \
+                     (event_count_max {}) — capture refused, the sample would be truncated",
+                    result.header.rule_title,
+                    contributing.len(),
+                    self.event_count_max
+                );
+                continue;
+            }
+            let path = self
+                .loaded
+                .iter()
+                .find(|c| c.id == id)
+                .and_then(|c| c.path.clone());
+            let (event_json_raw, event_json, event_raw, event_json_raw_all) =
+                match contributing.first() {
+                    Some(first) => (
+                        first.event_json_raw.clone(),
+                        first.event_json.clone(),
+                        first.event_raw.clone(),
+                        first.event_json_raw_all.clone(),
+                    ),
+                    None => (
+                        Arc::new(Value::Null),
+                        Arc::new(Value::Null),
+                        Arc::new(Vec::new()),
+                        None,
+                    ),
+                };
+            emitted.push(Alert {
+                rule_id: id,
+                rule_title: result.header.rule_title.clone(),
+                description: None,
+                rule_path: path,
+                severity: result
+                    .header
+                    .level
+                    .as_ref()
+                    .map(|l| format!("{:?}", l))
+                    .unwrap_or_else(|| "unknown".to_string()),
+                event_json_raw,
+                event_json,
+                event_raw,
+                event_json_raw_all,
+                contributing: Some(contributing),
+            });
+        }
+        emitted
+    }
+
+    /// Resolve the `event_refs` of a correlation result to the buffered raw
+    /// alerts, in firing order and deduplicated by event. Each event resolves
+    /// to the alert of one of this correlation's own base rules.
+    fn resolve_contributing(
+        &self,
+        body: &rsigma_eval::CorrelationBody,
+        base_rule_ids: &HashSet<Uuid>,
+    ) -> Option<Vec<Alert>> {
+        let refs = body.event_refs.as_ref()?;
+        let mut seen = HashSet::new();
+        let mut alerts = Vec::with_capacity(refs.len());
+        for event_ref in refs {
+            let seq: u64 = event_ref.id.as_deref()?.parse().ok()?;
+            if !seen.insert(seq) {
+                continue;
+            }
+            let alert = self
+                .buffer
+                .get(&seq)?
+                .iter()
+                .find(|a| base_rule_ids.contains(&a.rule_id))?;
+            alerts.push(alert.clone());
+        }
+        Some(alerts)
+    }
+}

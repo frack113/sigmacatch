@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: MIT
+# SPDX-FileCopyrightText: 2026 sigmacatch contributors
+
+[package]
+name = "sigma-regression"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "SigmaHQ regression-data info.yml model"
+license.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+serde = { workspace = true, features = ["derive"] }
+serde_yaml.workspace = true
+thiserror.workspace = true
+time.workspace = true
+tracing.workspace = true
+uuid = { workspace = true, features = ["v4", "serde"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

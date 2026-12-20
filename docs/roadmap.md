@@ -116,9 +116,10 @@ be spec-complete.
 ## Codebase organization
 
 - Review codebase organization. The project is a single Cargo workspace with
-  20 members after the layered reorganisation: `common/` (shared data models and
-  services), `detection/` (Sigma engine), `runner/` (orchestration),
-  `collector/*` (adapters in) and `persist/*` (adapters out), plus the binary.
+  22 members under `crates/` after the layered reorganisation: `common/`
+  (shared data models and services), `detection/` (Sigma engine), `runner/`
+  (orchestration), `collector/*` (adapters in), `persist/*` (adapters out) and
+  `tools/` (the standalone validator), plus the binary.
   Layout is documented in [Dev Layout](dev/layout.md).
   Further structure changes still to define.
 
@@ -126,4 +127,4 @@ be spec-complete.
 
 - Keep changelog and roadmap in `docs/`, not at the repository root. Roadmap
   lives at `docs/roadmap.md`; changelog lives at `docs/changelog.md`.
-  The release workflow now writes `docs/changelog.md` via git-cliff.
+  The release notes are the tag's section of `docs/changelog.md`.

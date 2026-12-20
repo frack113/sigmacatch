@@ -2346,7 +2346,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "sigma-regression"
-version = "0.10.1"
+version = "0.10.2"
 dependencies = [
  "serde",
  "tempfile",
@@ -2359,15 +2359,10 @@ dependencies = [
 
 [[package]]
 name = "sigmacatch"
-version = "0.10.1"
+version = "0.10.2"
 dependencies = [
  "anyhow",
- "async-trait",
  "embed-resource",
- "rayon",
- "serde",
- "serde_json",
- "sigma-regression",
  "sigmacatch-core",
  "sigmacatch-detection",
  "sigmacatch-input-auditd",
@@ -2385,17 +2380,14 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
- "tracing-subscriber",
- "uuid",
 ]
 
 [[package]]
 name = "sigmacatch-core"
-version = "0.10.1"
+version = "0.10.2"
 dependencies = [
  "anyhow",
  "async-trait",
- "base64",
  "dunce",
  "evtx",
  "linux-audit-parser",
@@ -2409,6 +2401,7 @@ dependencies = [
  "sha1",
  "sigma-regression",
  "sigmacatch-repo",
+ "sigmacatch-sysmon-format",
  "tempfile",
  "thiserror",
  "time",
@@ -2422,7 +2415,7 @@ dependencies = [
 
 [[package]]
 name = "sigmacatch-detection"
-version = "0.10.1"
+version = "0.10.2"
 dependencies = [
  "rayon",
  "rsigma-eval",
@@ -2431,6 +2424,7 @@ dependencies = [
  "serde_json",
  "sha1",
  "sigmacatch-core",
+ "sigmacatch-sysmon-format",
  "tempfile",
  "thiserror",
  "tracing",
@@ -2443,7 +2437,7 @@ version = "0.9.0"
 
 [[package]]
 name = "sigmacatch-input-auditd"
-version = "0.10.1"
+version = "0.10.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2457,16 +2451,16 @@ dependencies = [
 
 [[package]]
 name = "sigmacatch-input-ebpf"
-version = "0.10.1"
+version = "0.10.2"
 dependencies = [
  "anyhow",
  "async-trait",
  "aya",
  "bytemuck",
- "hex",
  "serde_json",
  "sha2",
  "sigmacatch-core",
+ "sigmacatch-sysmon-format",
  "tempfile",
  "time",
  "tokio",
@@ -2476,12 +2470,13 @@ dependencies = [
 
 [[package]]
 name = "sigmacatch-input-etw"
-version = "0.10.1"
+version = "0.10.2"
 dependencies = [
  "anyhow",
  "async-trait",
  "sigmacatch-core",
  "sigmacatch-input-etw-common",
+ "sigmacatch-sysmon-format",
  "time",
  "tokio",
  "tracing",
@@ -2490,18 +2485,19 @@ dependencies = [
 
 [[package]]
 name = "sigmacatch-input-etw-common"
-version = "0.10.1"
+version = "0.10.2"
 dependencies = [
  "md-5",
  "sha1",
  "sha2",
+ "sigmacatch-sysmon-format",
  "time",
  "windows",
 ]
 
 [[package]]
 name = "sigmacatch-input-etw-driver"
-version = "0.10.1"
+version = "0.10.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2509,6 +2505,7 @@ dependencies = [
  "sigmacatch-core",
  "sigmacatch-driver-protocol",
  "sigmacatch-input-etw-common",
+ "sigmacatch-sysmon-format",
  "time",
  "tokio",
  "tracing",
@@ -2517,11 +2514,10 @@ dependencies = [
 
 [[package]]
 name = "sigmacatch-input-evtx"
-version = "0.10.1"
+version = "0.10.2"
 dependencies = [
  "anyhow",
  "sigmacatch-core",
- "sigmacatch-runner",
  "tempfile",
  "tokio",
  "walkdir",
@@ -2529,7 +2525,7 @@ dependencies = [
 
 [[package]]
 name = "sigmacatch-input-macos"
-version = "0.10.1"
+version = "0.10.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2537,7 +2533,7 @@ dependencies = [
  "libc",
  "serde_json",
  "sigmacatch-core",
- "sigmacatch-runner",
+ "sigmacatch-sysmon-format",
  "time",
  "tokio",
  "tracing",
@@ -2545,7 +2541,7 @@ dependencies = [
 
 [[package]]
 name = "sigmacatch-input-syslog"
-version = "0.10.1"
+version = "0.10.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2557,7 +2553,7 @@ dependencies = [
 
 [[package]]
 name = "sigmacatch-input-sysmon"
-version = "0.10.1"
+version = "0.10.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2571,7 +2567,7 @@ dependencies = [
 
 [[package]]
 name = "sigmacatch-input-tail"
-version = "0.10.1"
+version = "0.10.2"
 dependencies = [
  "anyhow",
  "sigmacatch-core",
@@ -2581,7 +2577,7 @@ dependencies = [
 
 [[package]]
 name = "sigmacatch-input-winevt"
-version = "0.10.1"
+version = "0.10.2"
 dependencies = [
  "async-trait",
  "sigmacatch-core",
@@ -2592,12 +2588,11 @@ dependencies = [
 
 [[package]]
 name = "sigmacatch-output-evtx"
-version = "0.10.1"
+version = "0.10.2"
 dependencies = [
  "crc32fast",
  "evtx",
  "roxmltree",
- "sigma-regression",
  "sigmacatch-core",
  "tempfile",
  "thiserror",
@@ -2608,7 +2603,7 @@ dependencies = [
 
 [[package]]
 name = "sigmacatch-output-regression"
-version = "0.10.1"
+version = "0.10.2"
 dependencies = [
  "anyhow",
  "serde_json",
@@ -2623,8 +2618,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "sigmacatch-regressiondata-check"
+version = "0.10.2"
+dependencies = [
+ "anyhow",
+ "rayon",
+ "serde",
+ "serde_json",
+ "sigma-regression",
+ "sigmacatch-core",
+ "sigmacatch-detection",
+ "sigmacatch-output-regression",
+ "tempfile",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
 name = "sigmacatch-repo"
-version = "0.10.1"
+version = "0.10.2"
 dependencies = [
  "anyhow",
  "crc32fast",
@@ -2634,7 +2646,6 @@ dependencies = [
  "rayon",
  "sha1",
  "sha2",
- "sigma-regression",
  "ssh-key",
  "tempfile",
  "thiserror",
@@ -2645,18 +2656,29 @@ dependencies = [
 
 [[package]]
 name = "sigmacatch-runner"
-version = "0.10.1"
+version = "0.10.2"
 dependencies = [
  "anyhow",
  "async-trait",
+ "serde_json",
  "sigmacatch-core",
  "sigmacatch-detection",
+ "sigmacatch-output-regression",
  "tempfile",
  "time",
  "tokio",
  "tracing",
  "uuid",
  "windows",
+]
+
+[[package]]
+name = "sigmacatch-sysmon-format"
+version = "0.10.2"
+dependencies = [
+ "base64",
+ "sha1",
+ "time",
 ]
 
 [[package]]

@@ -7,32 +7,34 @@
 # packages, but a virtual workspace must opt in.
 resolver = "3"
 members = [
-  "sigmacatch",
-  "common/core",
-  "detection",
-  "runner",
-  "common/repo",
-  "common/sigma-regression",
-  "collector/ebpf",
-  "collector/tail",
-  "collector/etw-common",
-  "collector/auditd",
-  "collector/syslog",
-  "collector/sysmon",
-  "collector/winevt",
-  "collector/evtx",
-  "collector/macos",
-  "collector/etw",
-  "collector/etw-driver",
+  "crates/sigmacatch",
+  "crates/common/core",
+  "crates/detection",
+  "crates/runner",
+  "crates/common/repo",
+  "crates/common/sigma-regression",
+  "crates/common/sysmon-format",
+  "crates/collector/ebpf",
+  "crates/collector/tail",
+  "crates/collector/etw-common",
+  "crates/collector/auditd",
+  "crates/collector/syslog",
+  "crates/collector/sysmon",
+  "crates/collector/winevt",
+  "crates/collector/evtx",
+  "crates/collector/macos",
+  "crates/collector/etw",
+  "crates/collector/etw-driver",
   # Shared with the standalone driver workspace by path dependency.
   "sensor/windows/protocol",
-  "persist/evtx",
-  "persist/regression",
+  "crates/persist/evtx",
+  "crates/persist/regression",
+  "crates/tools/regressiondata-check",
 ]
 
 # The ebpf probe (sensor/ebpf) is excluded: built separately by build.rs.
 [workspace.package]
-version = "0.10.1"
+version = "0.10.2"
 edition = "2024"
 # Floor set by rsigma-eval 0.31.0 / rsigma-parser 0.31.0 (crates.io declares
 # 1.97.1); our own code uses nothing newer (`clippy::incompatible_msrv` is
@@ -42,9 +44,30 @@ license = "MIT"
 
 # Cherry-pick individual lints only; each ratcheted to zero before adding.
 [workspace.dependencies]
+# One version per third-party crate used by two or more members; each member
+# still lists the features it needs. `sensor/windows/protocol` is shared with
+# the standalone driver workspace and keeps its own declarations.
+anyhow = "1.0.105"
+async-trait = "0.1.92"
+crc32fast = "1.5.6"
+evtx = "0.17.0"
+linux-audit-parser = "0.3.0"
+rayon = "1.12.0"
+roxmltree = "0.21.3"
+rsigma-parser = "0.31.0"
+serde = "1.0.230"
+serde_json = "1.0.157"
+serde_yaml = { package = "yaml_serde", version = "0.10.7" }
+sha1 = "0.11.0"
+sha2 = "0.11.3"
+tempfile = "3.27.0"
 thiserror = "2.0.21"
+time = "0.3.55"
+tokio = "1.54.2"
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+uuid = "1.29.3"
+windows = "0.101.0"
 
 [workspace.lints.rust]
 missing_docs = "warn"

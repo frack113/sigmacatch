@@ -48,6 +48,9 @@ jobs:
           filters: |
             rust:
               - '**/*.rs'
+              # Compiled into the binary with include_str!.
+              - 'crates/detection/src/pipelines/**'
+              - 'crates/collector/ebpf/ebpf_taxonomy.json'
               - 'Cargo.toml'
               - '**/Cargo.toml'
               - 'Cargo.lock'
@@ -132,21 +135,24 @@ jobs:
           -p sigmacatch-input-winevt
           -p sigmacatch-input-evtx
           -p sigmacatch-input-macos
+          -p sigmacatch-sysmon-format
+          -p sigmacatch-regressiondata-check
       - name: Test (auditd+builtin+sysmon)
         run: cargo test --locked -p sigmacatch --no-default-features --features auditd,builtin,sysmon
       - name: Test (evtx)
         run: cargo test --locked -p sigmacatch --no-default-features --features evtx
       - name: Test (macOS event model, on Linux)
         run: cargo test --locked -p sigmacatch --no-default-features --features macos
-      # `--all-targets` builds the regressiondata-check bin, which the
-      # regression checks below run in place (no separate job).
       - name: Build (auditd+builtin, --all-targets)
         run: cargo build --locked -p sigmacatch --no-default-features --features auditd,builtin --all-targets
+      # The regression checks below run this debug build in place.
+      - name: Build regressiondata-check
+        run: cargo build --locked -p sigmacatch-regressiondata-check
       - name: Build (auditd+builtin+sysmon)
         run: cargo build --locked -p sigmacatch --no-default-features --features auditd,builtin,sysmon
       - name: Run regression checks
         run: |
-          out=$(./target/debug/regressiondata-check --json --path sigmacatch/tests/fixtures/sigma)
+          out=$(./target/debug/regressiondata-check --json --path crates/tools/regressiondata-check/tests/fixtures/sigma)
           printf '%s\n' "$out"
           jq -e '.total == 2 and .failed_count == 0' <<<"$out"
       # The correlation and placeholder test lot: rules plus samples captured
@@ -168,7 +174,7 @@ jobs:
         run: |
           neg="$RUNNER_TEMP/regress-negative"
           rm -rf "$neg"
-          cp -r sigmacatch/tests/fixtures/sigma "$neg"
+          cp -r crates/tools/regressiondata-check/tests/fixtures/sigma "$neg"
           rm "$neg/rules/windows/builtin/win_alert_mimikatz_keywords.yml"
           set +e
           out=$(./target/debug/regressiondata-check --json --path "$neg")
@@ -187,7 +193,7 @@ jobs:
         run: |
           tmp="$RUNNER_TEMP/regress-malformed"
           rm -rf "$tmp"
-          cp -r sigmacatch/tests/fixtures/sigma "$tmp"
+          cp -r crates/tools/regressiondata-check/tests/fixtures/sigma "$tmp"
           json="$tmp/regression_data/rules/windows/builtin/win_alert_mimikatz_keywords/06d71506-7beb-4f22-8888-e2e5e2ca7fd8.json"
           info="$tmp/regression_data/rules/windows/builtin/win_alert_mimikatz_keywords/info.yml"
           truncate -s -1 "$json"
@@ -317,6 +323,8 @@ jobs:
       - run: cargo clippy --locked --all-targets --no-default-features --features macos -- -W warnings
       - name: Test (macOS Endpoint Security)
         run: cargo test --locked -p sigmacatch --no-default-features --features macos
+      - name: Test regressiondata-check
+        run: cargo test --locked -p sigmacatch-regressiondata-check
       - name: Build (Endpoint Security, --all-targets)
         run: >
           cargo build --locked -p sigmacatch

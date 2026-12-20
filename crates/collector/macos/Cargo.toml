@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: MIT
+# SPDX-FileCopyrightText: 2026 sigmacatch contributors
+
+[package]
+name = "sigmacatch-input-macos"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "sigmacatch macOS Endpoint Security collector"
+license.workspace = true
+
+[lib]
+doctest = false
+
+# The event model, Kind/Backend mapping and field tests are target-independent
+# and must stay compiled on Linux. Only the ES client and eslogger backends
+# are macOS-only, so their bindings are declared in the target table below.
+[dependencies]
+anyhow.workspace = true
+async-trait.workspace = true
+serde_json.workspace = true
+sigmacatch-core = { path = "../../common/core" }
+tokio = { workspace = true, features = ["rt", "sync"] }
+tracing.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+endpoint-sec = { version = "0.6.2", features = ["max"] }
+libc = "0.2.191"
+sigmacatch-sysmon-format = { path = "../../common/sysmon-format" }
+time.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "process", "time"] }
+
+[lints]
+workspace = true

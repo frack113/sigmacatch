@@ -22,8 +22,8 @@ coverage list — is in [Linux collectors](../collectors/linux.md).
 
 ## Where the code lives
 
-- `sigmacatch/src/orchestrators/linux.rs` holds `LinuxCollector`, the shared
-  orchestrator; `sigmacatch/src/orchestrators/mod.rs` aliases the leaf crates.
+- `crates/sigmacatch/src/orchestrators/linux.rs` holds `LinuxCollector`, the shared
+  orchestrator; `crates/sigmacatch/src/orchestrators/mod.rs` aliases the leaf crates.
 - `sigmacatch-input-auditd`, `sigmacatch-input-syslog` and
   `sigmacatch-input-sysmon` parse their respective streams;
   `sigmacatch-input-tail` is the shared 100 ms poll/rotate tail driver.
@@ -44,6 +44,6 @@ regression output get checked end to end — the Linux analogue of the
 
 The committed regression fixtures include one real auditd EXECVE capture of
 `passwd -S` made on that VM; its origin and regeneration steps are documented
-in `sigmacatch/tests/fixtures/sigma/README.md`.
+in `crates/tools/regressiondata-check/tests/fixtures/sigma/README.md`.
 
 Build commands for the Linux features are in [Build — Linux](../build.md#linux).

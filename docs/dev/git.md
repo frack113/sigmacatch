@@ -4,7 +4,7 @@ How sigmacatch interacts with the SigmaHQ repository: clone, working branch,
 per-rule commits, push to your fork, and the skip set that keeps a fresh VM
 from re-capturing data that is already on a pending PR. All git operations
 run through **grit-lib** (pure Rust) in the `sigmacatch-repo` crate
-(`common/repo/`, re-exported as `sigmacatch_core::repo`) — never a `git`
+(`crates/common/repo/`, re-exported as `sigmacatch_core::repo`) — never a `git`
 binary on PATH. The configuration keys for every step live in
 [config.md](../user/config.md#git).
 
@@ -26,6 +26,10 @@ Windows and executed directly.
   actionable error.
 - A missing `ssh` binary (Windows without OpenSSH) or a key not accepted by
   GitHub **aborts the run** with the exact cause — there is no fallback.
+- `GIT_SSH` and `GIT_SSH_COMMAND` are not honoured: sigmacatch opens its
+  repositories with an empty environment, so grit-lib never sees them, and a
+  warning names the variable when one is set. `core.sshCommand` in the
+  clone's `.git/config` is read from the repository and still replaces `ssh`.
 
 When `git.ssh_key_path` is set, every regression commit is signed with
 pure-Rust ed25519 (`ssh-key`); the `gpgsig` header reproduces
@@ -35,9 +39,10 @@ pure-Rust ed25519 (`ssh-key`); the `gpgsig` header reproduces
 ## Clone
 
 - **Shallow by default** (`git.shallow_clone: true`): the initial clone uses
-  `depth=1` for a fast first run. Before any push, the repository is
-  unshallowed (full history) in the background, so the push has the
-  ancestors it needs.
+  `depth=1` for a fast first run. With `git.contrib` on, the full history is
+  fetched at startup, before the capture begins, so the push has the
+  ancestors it needs without stalling the capture loop; if that fetch fails,
+  the first push fetches it instead.
 - **Sparse checkout** (`git.sparse_checkout: true`): cone mode materializes
   only `rules/`, `rules-emerging-threats/`, `regression_data/` — the rest of
   the Sigma repo (docs/tools/tests, ~500 MB+) is never written to disk.

@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: MIT
+# SPDX-FileCopyrightText: 2026 sigmacatch contributors
+
+[package]
+name = "sigmacatch-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "sigmacatch common library: shared data models, config, rule loading, repo, and regression seams"
+license.workspace = true
+
+[lib]
+doctest = false
+
+[target.'cfg(not(unix))'.dependencies]
+dunce = "1.0.5"
+
+[dependencies]
+anyhow.workspace = true
+async-trait.workspace = true
+evtx.workspace = true
+linux-audit-parser.workspace = true
+phf = { version = "0.14.0", features = ["macros"] }
+rayon.workspace = true
+regex = "1.13.2"
+roxmltree.workspace = true
+rsigma-parser.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+serde_yaml.workspace = true
+sigma-regression = { path = "../sigma-regression" }
+sha1.workspace = true
+sigmacatch-repo = { path = "../repo" }
+sigmacatch-sysmon-format = { path = "../sysmon-format" }
+thiserror.workspace = true
+time = { workspace = true, features = ["local-offset"] }
+tokio = { workspace = true, features = ["sync"] }
+tracing.workspace = true
+tracing-appender = "0.2.6"
+tracing-subscriber.workspace = true
+uuid = { workspace = true, features = ["v4", "serde"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt"] }
+
+[lints]
+workspace = true

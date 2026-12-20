@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: MIT
+# SPDX-FileCopyrightText: 2026 sigmacatch contributors
+
+[package]
+name = "sigmacatch-input-etw-driver"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "sigmacatch Windows kernel-sensor client"
+license.workspace = true
+
+[lib]
+doctest = false
+
+# The kernel device and its Win32 IOCTLs are Windows-only. The wire format
+# comes from `sigmacatch-driver-protocol`, shared with the WDK driver crate.
+[target.'cfg(target_os = "windows")'.dependencies]
+anyhow.workspace = true
+async-trait.workspace = true
+sha1.workspace = true
+sigmacatch-core = { path = "../../common/core" }
+sigmacatch-driver-protocol = { path = "../../../sensor/windows/protocol" }
+sigmacatch-input-etw-common = { path = "../etw-common" }
+sigmacatch-sysmon-format = { path = "../../common/sysmon-format" }
+time.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
+tracing.workspace = true
+windows = { workspace = true, features = [
+  "Win32_Foundation",
+  "Win32_Storage_FileSystem",
+  "Win32_System_IO",
+] }
+
+[lints]
+workspace = true

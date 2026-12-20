@@ -27,7 +27,7 @@ VM carries a **high-integrity token**, so kernel providers can be enabled.
 | Kernel-File 12/13/14/… | `FileName` as `\Device\HarddiskVolume3\...`, caller-preserved case, ~1 % empty | device→DOS mapping required |
 | Kernel-Registry 1/2/5/6/13 | `RelativeName` (**sometimes** `\Registry\Machine\...`, sometimes `Software\...`), `KeyName` empty on `SetValueKey`, `BaseName` always empty | pairing by `KeyObject` required |
 | DNS-Client 3006/3008/3010/3020 | `QueryName`, `QueryResults`, `QueryStatus`, `ClientPID` | EID 22 |
-| Classic kernel logger (opcode 1) | `ProcessId`, `ParentId`, `UserSID`, `ImageFileName`, `CommandLine`, `PackageFullName`, `ApplicationId` | **not used**: `start_kernel_logger` has no caller. EID 1 `CommandLine`/`User` come from `NtQueryInformationProcess` and the process token instead |
+| Classic kernel logger (opcode 1) | `ProcessId`, `ParentId`, `UserSID`, `ImageFileName`, `CommandLine`, `PackageFullName`, `ApplicationId` | **not used**: sigmacatch never starts it. EID 1 `CommandLine`/`User` come from `NtQueryInformationProcess` and the process token instead |
 
 **Corrections to the design.**
 
@@ -166,7 +166,7 @@ test_cases:
 ```
 
 The synthetic events deliberately carry **no `EventRecordID`**: that is the
-signal `sigmacatch_output_evtx::write_evtx` (`persist/evtx`) uses to write the
+signal `sigmacatch_output_evtx::write_evtx` (`crates/persist/evtx`) uses to write the
 `.evtx` from the event XML with the pure-Rust writer, instead of `EvtExportLog`
 on `sigmacatch/Operational` (a channel that does not exist in the Event Log).
 
