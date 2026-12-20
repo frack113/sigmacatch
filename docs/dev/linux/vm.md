@@ -88,7 +88,7 @@ regression entries are pre-existing data, not collector output.
 
 ## Regenerating the committed auditd fixture
 
-The `passwd -S` sample in `tools/regressiondata-check/tests/fixtures/sigma/` was captured on
+The `passwd -S` sample in `crates/tools/regressiondata-check/tests/fixtures/sigma/` was captured on
 this VM. To reproduce it, run
 `sigmacatch --no-default-features --features auditd,builtin` with a filter
 config pointing at the rule, execute `passwd -S`, then stop gracefully with

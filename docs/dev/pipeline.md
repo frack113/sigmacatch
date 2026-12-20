@@ -1,7 +1,7 @@
 # Pipeline
 
 The shared `run_with_cli<C: CollectorKind>()` runner in
-`sigmacatch-runner` (`runner/src/lib.rs`, loop in `runner/src/drive.rs`)
+`sigmacatch-runner` (`crates/runner/src/lib.rs`, loop in `crates/runner/src/drive.rs`)
 drives every collector — continuous
 and one-shot alike. Collectors push events into an mpsc channel; the runner
 runs the detection engine and the regression generation off it.

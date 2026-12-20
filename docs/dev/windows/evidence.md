@@ -166,7 +166,7 @@ test_cases:
 ```
 
 The synthetic events deliberately carry **no `EventRecordID`**: that is the
-signal `sigmacatch_output_evtx::write_evtx` (`persist/evtx`) uses to write the
+signal `sigmacatch_output_evtx::write_evtx` (`crates/persist/evtx`) uses to write the
 `.evtx` from the event XML with the pure-Rust writer, instead of `EvtExportLog`
 on `sigmacatch/Operational` (a channel that does not exist in the Event Log).
 

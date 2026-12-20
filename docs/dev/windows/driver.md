@@ -46,7 +46,7 @@ Two layers, same output:
   503-506 (rename/chmod/chown/truncate) and 509/510 (open for write, write).
   With the driver loaded, the ETW **main** session alone still runs (network,
   DNS, WMI, registry 12/13, image/driver unload):
-  `sigmacatch/src/orchestrators/windows.rs` starts one process source, the two
+  `crates/sigmacatch/src/orchestrators/windows.rs` starts one process source, the two
   producers share the pid→image cache, and nothing is reported twice.
 
 Constraints accepted up front:
@@ -71,9 +71,9 @@ sensor/windows/                 # kernel sensor (outside the workspace)
 └── protocol/                     # sigmacatch-driver-protocol, workspace member
     └── src/protocol.rs           # wire record + IOCTLs (v6), shared with the client
 
-collector/etw-common/src/ # sigmacatch-input-etw-common: NT paths,
+crates/collector/etw-common/src/ # sigmacatch-input-etw-common: NT paths,
                                  #   signature and PE version helpers
-collector/etw-driver/src/lib.rs  # client: open device, check version,
+crates/collector/etw-driver/src/lib.rs  # client: open device, check version,
                                          #   drain IOCTL_READ_EVENTS, map kind → Sysmon event
 ```
 

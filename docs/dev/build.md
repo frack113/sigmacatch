@@ -19,7 +19,7 @@
 The `sigmacatch` package builds one `sigmacatch` binary; the **cargo features**
 select which inputs are compiled in, and `--inputs` narrows the Linux set at
 runtime. The standalone `regressiondata-check` validator is its own package,
-`sigmacatch-regressiondata-check` (`tools/regressiondata-check`), with no
+`sigmacatch-regressiondata-check` (`crates/tools/regressiondata-check`), with no
 input and no feature:
 
 | Feature | Input | Platform | Default? |
@@ -99,7 +99,7 @@ is out of scope: a SignPath signature would not make it loadable (see
 
 What is in place:
 
-- **Version resource.** `sigmacatch/build.rs` embeds a `VERSIONINFO` resource
+- **Version resource.** `crates/sigmacatch/build.rs` embeds a `VERSIONINFO` resource
   in `sigmacatch.exe` (`ProductName` `sigmacatch`, `ProductVersion` the
   workspace version), the metadata SignPath checks before it signs. It needs a
   resource compiler: `rc.exe` from the Windows SDK on a native build,

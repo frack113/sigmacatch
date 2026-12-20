@@ -31,12 +31,12 @@ plus the sigmacatch extension ids Sysmon does not define (503-506 for
 rename/ACL/owner/truncate, 507 module unload, 509-511 for the kernel sensor and
 driver unload) — but
 published under the `sigmacatch` provider and the `sigmacatch/Operational`
-channel, which `common/core/src/exchange.rs` maps to `service: sysmon`, so
+channel, which `crates/common/core/src/exchange.rs` maps to `service: sysmon`, so
 the stock Sysmon rules match unchanged. They carry no `EventRecordID`, which is
 what makes the EVTX format take the pure-Rust writer instead of `EvtExportLog`
 (the channel does not exist in the Event Log). Each input crate owns its gates;
-`sigmacatch/src/orchestrators/mod.rs` only aliases them, and the orchestrator is
-`sigmacatch/src/orchestrators/windows.rs` (`mode` is `windows winevt`,
+`crates/sigmacatch/src/orchestrators/mod.rs` only aliases them, and the orchestrator is
+`crates/sigmacatch/src/orchestrators/windows.rs` (`mode` is `windows winevt`,
 `windows winevt+etw`, or `windows winevt+driver` / `windows winevt+driver+etw`
 when the sensor is loaded).
 
