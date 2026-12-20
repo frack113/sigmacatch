@@ -17,12 +17,26 @@ attributed, so nothing about it can be trusted.
 A set is **complete** if:
 
 - `info.yml` exists and declares at least one `rules` entry and one `test_cases` entry
-- every `test_cases[].path` is repository-relative (no absolute path, no `..`), and resolves to an
+- every path of `test_cases[].path` (a string, or a list for a correlation test) is
+  repository-relative (no absolute path, no `..`), and resolves to an
   existing, non-empty file that passes the writer's own
   cheap check before it is read whole: EVTX header, UTF-8 text, JSON prefix, and at most 64 MiB
 - every `pipelines` or `filters` file referenced by a test case (or by the root-level
   `pipelines`) resolves when searched from the entry directory and then from each ancestor — the
   upstream runner's `get_absolute_path` walk
+
+For a correlation entry (`path` is a list, or `rules` names a correlation
+rule), `regressiondata-check` loads every listed file, merges their events by
+event time, replays detection plus the correlations named in `rules` with the
+event-time clock, and advances the clock past pending absence deadlines
+(timespan plus `rsigma.absence_grace` and `rsigma.absence_max_lag`) at the end.
+`date` must be `YYYY-MM-DD`: it anchors events without their own time, and a
+dateless RFC3164 syslog line is read in UTC on every replaying host. `match_count`
+counts correlation firings (always 1 in a captured sample), not base events.
+
+A `.log` sample made only of RFC3164 syslog lines is read as the syslog and
+Sysmon-tail collectors emitted it (plain lines, or Sysmon-for-Linux XML
+bodies); any other `.log` sample is read as auditd records.
 
 The file name itself is arbitrary: only `path` matters. A JSON sample — the data file itself, or
 the auxiliary `<rule_id>.json` beside an EVTX/log entry — must hold valid JSON (one document, or

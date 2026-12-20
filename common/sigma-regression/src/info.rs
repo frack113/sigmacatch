@@ -68,6 +68,118 @@ pub struct RuleRef {
     pub title: Option<String>,
 }
 
+/// Data sample declaration of one test case: a single repository-relative path,
+/// or a list of them for a correlation test (one file per Path).
+///
+/// The plain string form is unchanged, and a single path always serializes as
+/// a plain string, so every single-sample entry stays byte-identical to what
+/// SigmaHQ expects. Only two or more paths are written as a YAML sequence; a
+/// one-element sequence is normalised to the plain string on load.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SamplePath {
+    /// One sample file.
+    Single(String),
+    /// Two or more sample files, all of the same format.
+    Many(Vec<String>),
+}
+
+impl SamplePath {
+    /// Every declared path, in order.
+    pub fn paths(&self) -> &[String] {
+        match self {
+            Self::Single(path) => std::slice::from_ref(path),
+            Self::Many(paths) => paths,
+        }
+    }
+
+    /// The first declared path, when there is one.
+    pub fn first(&self) -> Option<&str> {
+        self.paths().first().map(String::as_str)
+    }
+
+    /// True when the test case declares more than one file.
+    pub fn is_multi(&self) -> bool {
+        matches!(self, Self::Many(paths) if paths.len() > 1)
+    }
+
+    /// Human-readable form for error messages.
+    pub fn display(&self) -> String {
+        match self {
+            Self::Single(path) => path.clone(),
+            Self::Many(paths) => paths.join(", "),
+        }
+    }
+}
+
+impl From<String> for SamplePath {
+    fn from(path: String) -> Self {
+        Self::Single(path)
+    }
+}
+
+impl From<&str> for SamplePath {
+    fn from(path: &str) -> Self {
+        Self::Single(path.to_string())
+    }
+}
+
+impl From<Vec<String>> for SamplePath {
+    fn from(mut paths: Vec<String>) -> Self {
+        if paths.len() == 1 {
+            Self::Single(paths.remove(0))
+        } else {
+            Self::Many(paths)
+        }
+    }
+}
+
+impl Serialize for SamplePath {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Single(path) => serializer.serialize_str(path),
+            Self::Many(paths) => paths.serialize(serializer),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for SamplePath {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = SamplePath;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a path string or a non-empty list of path strings")
+            }
+
+            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<SamplePath, E> {
+                Ok(SamplePath::Single(value.to_string()))
+            }
+
+            fn visit_string<E: serde::de::Error>(self, value: String) -> Result<SamplePath, E> {
+                Ok(SamplePath::Single(value))
+            }
+
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<SamplePath, A::Error> {
+                let mut paths: Vec<String> = Vec::new();
+                while let Some(path) = seq.next_element::<String>()? {
+                    paths.push(path);
+                }
+                if paths.is_empty() {
+                    return Err(serde::de::Error::custom("path must not be an empty list"));
+                }
+                Ok(SamplePath::from(paths))
+            }
+        }
+
+        deserializer.deserialize_any(Visitor)
+    }
+}
+
 /// A single regression test entry declared in `info.yml`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -94,8 +206,9 @@ pub struct TestCase {
     /// only). Modelled so a `filters:` key is not silently dropped on load.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filters: Option<Vec<String>>,
-    /// Relative path to the data file; the file name itself is arbitrary.
-    pub path: String,
+    /// Relative path(s) to the data file(s); the file name itself is arbitrary.
+    /// A plain string, or a list for a correlation over several Paths.
+    pub path: SamplePath,
 }
 
 /// Configuration of the positive-detection test entry written to `info.yml`.
@@ -162,7 +275,7 @@ impl InfoYml {
                 match_count: Some(event_count),
                 pipelines: None,
                 filters: None,
-                path: sigma_data_path.to_string(),
+                path: SamplePath::Single(sigma_data_path.to_string()),
             }],
         }
     }
@@ -278,16 +391,18 @@ impl InfoYml {
         // climbs out with `..` names a file the checkout cannot vouch for, and
         // the resolver's walk-up would happily follow it.
         for (i, case) in info.test_cases.iter().enumerate() {
-            let path = Path::new(&case.path);
-            let escapes = path.is_absolute()
-                || path
-                    .components()
-                    .any(|c| c == std::path::Component::ParentDir);
-            if escapes {
-                return Err(crate::Error::Invalid(format!(
-                    "info.yml: test_cases[{i}].path must be repository-relative, got {:?}",
-                    case.path
-                )));
+            for declared in case.path.paths() {
+                let path = Path::new(declared);
+                let escapes = path.is_absolute()
+                    || path
+                        .components()
+                        .any(|c| c == std::path::Component::ParentDir);
+                if escapes {
+                    return Err(crate::Error::Invalid(format!(
+                        "info.yml: test_cases[{i}].path must be repository-relative, got {:?}",
+                        declared
+                    )));
+                }
             }
         }
         Ok(info)
@@ -396,7 +511,9 @@ mod tests {
         assert_eq!(parsed.test_cases[0].match_count, Some(1));
         assert_eq!(
             parsed.test_cases[0].path,
-            "regression_data/rules/windows/builtin/security/win_security_susp_scheduled_task_delete_or_disable/7595ba94-cf3b-4471-aa03-4f6baa9e5fad.evtx"
+            SamplePath::Single(
+                "regression_data/rules/windows/builtin/security/win_security_susp_scheduled_task_delete_or_disable/7595ba94-cf3b-4471-aa03-4f6baa9e5fad.evtx".to_string()
+            )
         );
     }
 
@@ -645,6 +762,120 @@ rules:
         let file = tmp.path().join("info.yml");
         std::fs::write(&file, ok).unwrap();
         assert!(InfoYml::load(&file).is_ok());
+    }
+
+    /// A correlation test lists one file per Path under the existing `path`
+    /// key. Two or more paths serialize as a YAML sequence in SigmaHQ's
+    /// 4-space layout; a single path stays a plain string.
+    #[test]
+    fn path_accepts_a_list_and_serializes_the_sigma_layout() {
+        let content = r#"
+id: a1b2c3d4-e5f6-7890-abcd-ef1234567890
+description: N/A
+date: 2024-01-15
+author: sigmacatch
+rules:
+  - id: d059842b-6b9d-4ed1-b5c3-5b89143c6ede
+test_cases:
+  - name: Positive Detection Test
+    type: evtx
+    match_count: 1
+    path:
+      - regression_data/rules/x/Security.evtx
+      - regression_data/rules/x/System.evtx
+"#;
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("info.yml");
+        std::fs::write(&path, content).unwrap();
+
+        let info = InfoYml::load(&path).unwrap();
+        assert_eq!(
+            info.test_cases[0].path,
+            SamplePath::Many(vec![
+                "regression_data/rules/x/Security.evtx".to_string(),
+                "regression_data/rules/x/System.evtx".to_string(),
+            ])
+        );
+        assert!(info.test_cases[0].path.is_multi());
+        assert_eq!(
+            info.test_cases[0].path.first(),
+            Some("regression_data/rules/x/Security.evtx")
+        );
+
+        let yaml = info.canonical_yaml().unwrap();
+        assert!(
+            yaml.contains(
+                "      path:\n          - regression_data/rules/x/Security.evtx\n          - regression_data/rules/x/System.evtx"
+            ),
+            "got: {yaml}"
+        );
+        assert!(!yaml.contains("paths:"), "got: {yaml}");
+        let reparsed: InfoYml = serde_yaml::from_str(&yaml).unwrap();
+        assert_eq!(reparsed.test_cases[0].path, info.test_cases[0].path);
+    }
+
+    /// A single path is written as a plain string — never as a one-element
+    /// sequence — so existing entries stay byte-identical.
+    #[test]
+    fn single_path_stays_a_plain_string() {
+        let content = "id: a1b2c3d4-e5f6-7890-abcd-ef1234567890\ndescription: N/A\ndate: 2024-01-15\nauthor: sigmacatch\nrules:\n  - id: d059842b-6b9d-4ed1-b5c3-5b89143c6ede\ntest_cases:\n  - type: evtx\n    path:\n      - regression_data/rules/x/sample.evtx\n";
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("info.yml");
+        std::fs::write(&path, content).unwrap();
+
+        let info = InfoYml::load(&path).unwrap();
+        assert_eq!(
+            info.test_cases[0].path,
+            SamplePath::Single("regression_data/rules/x/sample.evtx".to_string())
+        );
+        let yaml = info.canonical_yaml().unwrap();
+        assert!(
+            yaml.contains("      path: regression_data/rules/x/sample.evtx"),
+            "got: {yaml}"
+        );
+    }
+
+    #[test]
+    fn load_rejects_an_empty_or_escaping_path_list() {
+        for (path_yaml, expected) in [
+            ("[]", "must not be an empty list"),
+            (
+                "[regression_data/rules/x/a.evtx, /etc/passwd]",
+                "repository-relative",
+            ),
+            (
+                "[regression_data/rules/x/a.evtx, ../x.evtx]",
+                "repository-relative",
+            ),
+        ] {
+            let content = format!(
+                "id: a1b2c3d4-e5f6-7890-abcd-ef1234567890\ndescription: N/A\ndate: 2024-01-15\nauthor: sigmacatch\nrules:\n  - id: d059842b-6b9d-4ed1-b5c3-5b89143c6ede\ntest_cases:\n  - type: evtx\n    path: {path_yaml}\n"
+            );
+            let tmp = tempfile::tempdir().unwrap();
+            let file = tmp.path().join("info.yml");
+            std::fs::write(&file, content).unwrap();
+
+            let err = InfoYml::load(&file).unwrap_err().to_string();
+            assert!(
+                err.contains(expected),
+                "{path_yaml} must be rejected with {expected:?}, got: {err}"
+            );
+        }
+    }
+
+    /// There is no `paths` key: the existing `path` field carries the list.
+    #[test]
+    fn load_rejects_an_unknown_paths_key() {
+        let content = "id: a1b2c3d4-e5f6-7890-abcd-ef1234567890\ndescription: N/A\ndate: 2024-01-15\nauthor: sigmacatch\nrules:\n  - id: d059842b-6b9d-4ed1-b5c3-5b89143c6ede\ntest_cases:\n  - type: evtx\n    paths:\n      - regression_data/rules/x/a.evtx\n";
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("info.yml");
+        std::fs::write(&file, content).unwrap();
+
+        let err = InfoYml::load(&file).unwrap_err().to_string();
+        assert!(
+            err.contains("unknown field") && err.contains("paths"),
+            "got: {err}"
+        );
     }
 
     #[test]

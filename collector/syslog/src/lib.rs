@@ -24,10 +24,7 @@
 #![cfg(target_os = "linux")]
 
 use async_trait::async_trait;
-use regex::Regex;
-use serde_json::{Map, Value as JsonValue};
 use sigmacatch_core::types::{Event, EventProducer, ProducerError};
-use std::sync::OnceLock;
 use tokio::sync::{mpsc, watch};
 
 /// Central syslog files, in discovery order (general messages + Sysmon-for-
@@ -79,24 +76,10 @@ impl SourceKind {
     }
 }
 
-/// Compiled RFC3164 line parser.
-static SYSLOG_RE: OnceLock<Regex> = OnceLock::new();
-
 /// Map a syslog program tag to the Sigma linux service name (taxonomy appendix).
 /// Unknown programs carry no mapping — the caller applies its source-file
 /// fallback, else keeps the lowercased name so logsource pruning stays exact.
-fn mapped_service(program: &str) -> Option<&'static str> {
-    match program.to_lowercase().as_str() {
-        "sshd" | "sshd-session" => Some("sshd"),
-        "cron" | "crond" => Some("cron"),
-        "vsftpd" | "proftpd" | "pure-ftpd" => Some("vsftpd"),
-        "clamd" | "clamd.scan" | "clamonacc" | "freshclam" => Some("clamav"),
-        "guacamole" | "guac" => Some("guacamole"),
-        "sudo" => Some("sudo"),
-        "syslog" | "rsyslogd" | "rsyslog" => Some("syslog"),
-        _ => None,
-    }
-}
+pub use sigmacatch_core::syslog_reader::mapped_service;
 
 /// First existing default syslog path, or `None` (central files only — used
 /// by the sysmon collector which pins to them).
@@ -141,42 +124,26 @@ pub struct Record {
     pub raw: Vec<u8>,
 }
 
-fn syslog_re() -> &'static Regex {
-    SYSLOG_RE.get_or_init(|| {
-        // Optional <PRI>, BSD timestamp (Mmm dd hh:mm:ss), host, program
-        // (optionally `[pid]`), then `: ` and the message.
-        Regex::new(
-            r"(?s)^(?:<\d+>\s*)?(?:\w{3}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2})\s+(?P<host>\S+)\s+(?P<program>[\w.\-]+)(?:\[\d+\])?:\s?(?P<msg>.*)$",
-        )
-        .expect("syslog regex compiles")
-    })
-}
-
 /// Parse a single syslog line into a [`Record`]. Returns `None` when the line
 /// does not match the standard BSD/RFC3164 format.
 pub fn parse_line(line: &[u8]) -> Option<Record> {
-    let text = std::str::from_utf8(line).ok()?;
-    let text = text.trim_end_matches(['\n', '\r', ' ']);
-    if text.is_empty() {
-        return None;
-    }
-    let caps = syslog_re().captures(text)?;
-    let host = caps.name("host").map(|h| h.as_str().to_string());
-    let program = caps
-        .name("program")
-        .expect("regex defines an unconditional 'program' group")
-        .as_str()
-        .to_string();
-    let message = caps
-        .name("msg")
-        .map(|m| m.as_str().to_string())
-        .unwrap_or_else(|| text.to_string());
+    let parsed = sigmacatch_core::syslog_reader::parse_line(line)?;
     Some(Record {
-        host,
-        program,
-        message,
+        host: parsed.host,
+        program: parsed.program,
+        message: parsed.message,
         raw: line.to_vec(),
     })
+}
+
+impl Record {
+    fn as_syslog_record(&self) -> sigmacatch_core::syslog_reader::SyslogRecord {
+        sigmacatch_core::syslog_reader::SyslogRecord {
+            host: self.host.clone(),
+            program: self.program.clone(),
+            message: self.message.clone(),
+        }
+    }
 }
 
 /// Build the [`Event`] for a syslog line:
@@ -188,31 +155,10 @@ pub fn record_to_event(raw: &[u8], record: &Record) -> Event {
 }
 
 fn build_event(kind: SourceKind, raw: &[u8], record: &Record) -> Event {
-    let mut flat = Map::new();
-    flat.insert("message".into(), JsonValue::String(record.message.clone()));
-    flat.insert("program".into(), JsonValue::String(record.program.clone()));
-    if let Some(host) = &record.host {
-        flat.insert("host".into(), JsonValue::String(host.clone()));
-    }
-    let service = mapped_service(&record.program)
-        .or(kind.fallback_service())
-        .map(str::to_string)
-        .unwrap_or_else(|| record.program.to_lowercase());
-    let raw_json = JsonValue::Object({
-        let mut root = Map::new();
-        root.insert("message".into(), JsonValue::String(record.message.clone()));
-        root.insert("program".into(), JsonValue::String(record.program.clone()));
-        if let Some(host) = &record.host {
-            root.insert("host".into(), JsonValue::String(host.clone()));
-        }
-        root
-    });
-    Event::new_injected(
-        raw_json,
-        JsonValue::Object(flat),
-        raw.to_vec(),
-        "linux",
-        Some(&service),
+    sigmacatch_core::syslog_reader::syslog_event(
+        raw,
+        &record.as_syslog_record(),
+        kind.fallback_service(),
     )
 }
 

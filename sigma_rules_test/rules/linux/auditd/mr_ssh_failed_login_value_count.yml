@@ -1,0 +1,41 @@
+title: Correlation - SSH Login Attempts From Several Users (Value Count)
+id: afff8e6e-c7ba-4528-94e2-3f8f52944f14
+status: experimental
+description: |
+    Fires when failed SSH PAM authentications carry two or more distinct
+    audit messages (different account names) within five minutes. Repeated
+    attempts against the same account keep the same message and do not count
+    twice.
+author: sigmacatch
+date: 2026-12-20
+correlation:
+    type: value_count
+    rules:
+        - ssh_failed_authentication_value_count
+    group-by:
+        - service
+    timespan: 5m
+    condition:
+        field: msg
+        gte: 2
+falsepositives:
+    - Typo or stale account name in an automation
+level: medium
+---
+title: SSH Failed PAM Authentication (Value Count)
+name: ssh_failed_authentication_value_count
+id: 00661866-ae9b-4052-880b-beecc2e841bc
+description: Matches a failed sshd PAM authentication record in auditd.
+logsource:
+    product: linux
+    service: auditd
+detection:
+    selection_type:
+        type: USER_AUTH
+    selection_pam:
+        msg|contains: 'op=PAM:authentication'
+    selection_ssh:
+        msg|contains: 'terminal=ssh'
+    selection_failed:
+        msg|contains: 'res=failed'
+    condition: selection_type and selection_pam and selection_ssh and selection_failed

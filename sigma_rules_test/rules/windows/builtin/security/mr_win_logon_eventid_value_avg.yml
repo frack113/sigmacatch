@@ -1,0 +1,37 @@
+title: Correlation - Windows Logon Event ID Average (Value Avg)
+id: d519e2a5-5ef1-4929-8050-f15989418e31
+status: experimental
+description: |
+    Fires when the average EventID of logon events for one account falls
+    strictly between 4624 and 4625 within five minutes. A lone event sits on a
+    bound and does not fire; a 4624 plus a 4625 averages 4624.5 and fires.
+author: sigmacatch
+date: 2026-12-20
+correlation:
+    type: value_avg
+    rules:
+        - win_logon_event_value_avg
+    group-by:
+        - Event.EventData.TargetUserName
+    timespan: 5m
+    condition:
+        field: Event.System.EventID
+        gt: 4624
+        lt: 4625
+falsepositives:
+    - Normal failed then successful logon activity
+level: low
+---
+title: Windows Logon Event (Value Avg)
+name: win_logon_event_value_avg
+id: 79c9cda6-7310-4338-ba04-fefa1520c0bc
+description: Matches Windows Security logon (4624) and failed logon (4625) events.
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID:
+            - 4624
+            - 4625
+    condition: selection

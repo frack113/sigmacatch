@@ -31,13 +31,12 @@ fn is_sysmon_record(record: &Record) -> bool {
 /// Returns `None` when the XML body cannot be parsed (truncated by the
 /// syslog daemon) — callers must skip the line.
 pub fn record_to_event(raw: &[u8], record: &Record) -> Option<Event> {
-    let (json_raw, json) =
-        sigmacatch_core::exchange::parse_winevt_xml_both(&record.message).ok()?;
-    Some(Event::new_injected(
-        json_raw,
-        json,
-        raw.to_vec(),
-        "linux",
-        None,
-    ))
+    sigmacatch_core::syslog_reader::sysmon_event(
+        raw,
+        &sigmacatch_core::syslog_reader::SyslogRecord {
+            host: record.host.clone(),
+            program: record.program.clone(),
+            message: record.message.clone(),
+        },
+    )
 }

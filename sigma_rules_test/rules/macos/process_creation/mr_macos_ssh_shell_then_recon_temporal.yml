@@ -1,0 +1,49 @@
+title: Correlation - macOS SSH Shell and Recon (Temporal)
+id: 8e38f4d5-57af-46eb-bfe5-54b62ff5bfce
+status: experimental
+description: Fires when an sshd-spawned shell and a macOS recon command occur for the same user within five minutes, in either order.
+author: sigmacatch
+date: 2026-12-20
+correlation:
+    type: temporal
+    rules:
+        - macos_ssh_shell_start_temporal
+        - macos_recon_command_temporal
+    group-by:
+        - User
+    timespan: 5m
+    condition:
+        gte: 2
+falsepositives:
+    - Legitimate interactive administration over SSH
+level: low
+---
+title: macOS SSH Shell Start (Temporal)
+name: macos_ssh_shell_start_temporal
+id: 55567c32-9bf0-4c9e-85bd-a34f9e671b5f
+description: Matches a shell spawned by sshd on macOS.
+logsource:
+    product: macos
+    category: process_creation
+detection:
+    selection:
+        Image|endswith:
+            - '/zsh'
+            - '/bash'
+        ParentImage|endswith: '/sshd'
+    condition: selection
+---
+title: macOS Recon Command (Temporal)
+name: macos_recon_command_temporal
+id: f3693dcd-9d0f-44f5-b9e3-4cc0b555cab6
+description: Matches execution of id, whoami or uname on macOS.
+logsource:
+    product: macos
+    category: process_creation
+detection:
+    selection:
+        Image|endswith:
+            - '/id'
+            - '/whoami'
+            - '/uname'
+    condition: selection

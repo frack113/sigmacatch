@@ -1,0 +1,12 @@
+id: 9f076b00-b0d2-485b-a846-b1189964b994
+description: N/A
+date: 2026-12-20
+author: sigmacatch
+rules:
+    - id: 117eaee0-ebcb-45d8-9d74-c6b65632ca11
+test_cases:
+    - name: Positive Detection Test
+      type: evtx
+      provider: Microsoft-Windows-Security-Auditing
+      match_count: 1
+      path: regression_data/rules/windows/builtin/security/mr_win_failed_logon_event_count/Security.evtx

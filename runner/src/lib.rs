@@ -19,7 +19,7 @@ use sigmacatch_core::regression::{DataFormat, RegressionSink, RegressionSinkFact
 use sigmacatch_core::repo::SigmaRepo;
 use sigmacatch_core::rule::SigmahqRules;
 use sigmacatch_core::types::{Event, EventProducer};
-use sigmacatch_detection::DetectionEngine;
+use sigmacatch_detection::{CorrelationOptions, DetectionEngine};
 use tokio::signal;
 use tokio::sync::mpsc;
 use tracing::{error, info, warn};
@@ -305,7 +305,10 @@ pub async fn run_with_cli<C: CollectorKind>(
         existing
     };
 
-    let mut rules = SigmahqRules::new_from_path(&sigma_repo_path)?;
+    let mut rules = SigmahqRules::new_from_path_with_correlations(
+        &sigma_repo_path,
+        correlation_load_config(&config),
+    )?;
 
     rules.remove_ids(&existing_rules);
 
@@ -314,7 +317,7 @@ pub async fn run_with_cli<C: CollectorKind>(
     let stats = rules.stats();
 
     info!(
-        "Loaded {} rules ({} skipped by existing regression, {} filtered by product, {} filtered by status, {} filtered by level, {} filtered by author, {} rule files failed to parse, {} rules ignore their timeframe, {} correlation rules dropped, {} filter rules dropped, {} generic network rules out of scope)",
+        "Loaded {} rules ({} skipped by existing regression, {} filtered by product, {} filtered by status, {} filtered by level, {} filtered by author, {} rule files failed to parse, {} rules ignore their timeframe, {} correlation rules dropped, {} correlations kept, {} correlation rules skipped, {} filter rules dropped, {} generic network rules out of scope)",
         stats.rules_loaded,
         existing_rules.len(),
         stats.rules_filtered_product,
@@ -324,6 +327,12 @@ pub async fn run_with_cli<C: CollectorKind>(
         stats.rules_parse_failed,
         stats.rules_timeframe_ignored,
         stats.correlation_rules_dropped,
+        stats.correlations_loaded,
+        stats.correlation_rules_skipped_deadman
+            + stats.correlation_rules_skipped_timespan
+            + stats.correlation_rules_skipped_event_count
+            + stats.correlation_rules_skipped_unsupported
+            + stats.correlation_rules_filtered,
         stats.filter_rules_dropped,
         stats.network_rules_out_of_scope,
     );
@@ -342,12 +351,14 @@ pub async fn run_with_cli<C: CollectorKind>(
     let custom_map = sigmacatch_core::config::load_custom_channel_mapping(
         PathBuf::from("custom_channels.yaml").as_path(),
     );
-    let engine = DetectionEngine::new_with_options(
+    let mut engine = DetectionEngine::new_with_correlation_options(
         &rules,
         config.hir_cache.as_ref().map(PathBuf::from),
         &config.engine,
         &config.placeholders,
+        correlation_options(&config),
     )?;
+    engine.set_live_correlation_clock(kind.live_capture());
     let cycle_channels = match kind.channels(&engine, &custom_map) {
         Some(channels) => {
             if channels.is_empty() {
@@ -679,6 +690,26 @@ pub async fn run_with_cli<C: CollectorKind>(
     Ok(())
 }
 
+/// Correlation-loading limits derived from the `regression` config section.
+fn correlation_load_config(config: &Config) -> SigmahqRulesCorrelationConfig {
+    SigmahqRulesCorrelationConfig {
+        enabled: config.regression.correlation,
+        max_timespan_secs: config.regression.correlation_max_timespan_secs(),
+        event_count_max: config.regression.event_count_max,
+    }
+}
+
+/// Correlation runtime limits derived from the `regression` config section.
+fn correlation_options(config: &Config) -> CorrelationOptions {
+    CorrelationOptions {
+        max_timespan_secs: config.regression.correlation_max_timespan_secs(),
+        event_count_max: config.regression.event_count_max,
+        ..CorrelationOptions::default()
+    }
+}
+
+type SigmahqRulesCorrelationConfig = sigmacatch_core::rule::CorrelationLoadConfig;
+
 /// -n/--dry-run: validate that the rules under the configured
 /// `sigma_repo_path` (see config validation) load and that the detection
 /// engine builds, without writing any regression data or performing any
@@ -690,7 +721,10 @@ fn run_dry(config: &Config) -> Result<()> {
         config.git.sigma_repo_path
     );
 
-    let rules = SigmahqRules::new_from_path(Path::new(&config.git.sigma_repo_path))?;
+    let rules = SigmahqRules::new_from_path_with_correlations(
+        Path::new(&config.git.sigma_repo_path),
+        correlation_load_config(config),
+    )?;
     let rules = rules.filter(config.filter.clone());
     let stats = rules.stats();
 
@@ -709,11 +743,12 @@ fn run_dry(config: &Config) -> Result<()> {
     // the cache instead of always recompiling. A cache that loads cleanly is
     // itself a validation; a rejected one is reported and recompiled.
     let hir_cache_path: Option<PathBuf> = config.hir_cache.as_ref().map(PathBuf::from);
-    let engine = DetectionEngine::new_with_options(
+    let engine = DetectionEngine::new_with_correlation_options(
         &rules,
         hir_cache_path.clone(),
         &config.engine,
         &config.placeholders,
+        correlation_options(config),
     )?;
     eprintln!(
         "Dry-run OK — {} rules loaded ({} candidates), {} filtered by product, {} by status, {} by level, {} by author",
@@ -762,9 +797,35 @@ fn run_dry(config: &Config) -> Result<()> {
     }
     if stats.correlation_rules_dropped > 0 {
         eprintln!(
-            "WARNING — {} correlation rule(s) were dropped: sigmacatch does not \
-             evaluate correlation documents yet (see the warnings above)",
+            "WARNING — {} correlation rule(s) were dropped: correlation capture is \
+             disabled (regression.correlation: false)",
             stats.correlation_rules_dropped
+        );
+    }
+    if stats.correlations_loaded > 0 {
+        eprintln!(
+            "NOTE — {} correlation rule(s) were loaded and evaluated by the correlation engine; \
+             their regression entries are written locally and excluded from automatic PRs \
+             (issue #196)",
+            stats.correlations_loaded
+        );
+    }
+    let skipped_correlations = stats.correlation_rules_skipped_deadman
+        + stats.correlation_rules_skipped_timespan
+        + stats.correlation_rules_skipped_event_count
+        + stats.correlation_rules_skipped_unsupported
+        + stats.correlation_rules_filtered;
+    if skipped_correlations > 0 {
+        eprintln!(
+            "WARNING — {} correlation rule(s) are not capturable: {} deadman, {} over \
+             correlation_max_timespan, {} over event_count_max, {} unsupported absence shape, \
+             {} filtered out with their base rule",
+            skipped_correlations,
+            stats.correlation_rules_skipped_deadman,
+            stats.correlation_rules_skipped_timespan,
+            stats.correlation_rules_skipped_event_count,
+            stats.correlation_rules_skipped_unsupported,
+            stats.correlation_rules_filtered,
         );
     }
     if stats.filter_rules_dropped > 0 {
@@ -848,14 +909,80 @@ pub fn process_and_generate(mut pipeline: Pipeline) -> (Pipeline, Vec<(Uuid, Vec
 
     let mut batches: Vec<(Uuid, Vec<String>)> = Vec::new();
     let mut retired_ids: Vec<Uuid> = Vec::new();
+    // Base rules unlocked by a captured/blocked correlation that can now be
+    // retired: their own regression entry is already written, or they are
+    // internal base rules that never had one.
+    let retire_unlocked = |engine: &DetectionEngine,
+                           regression: &dyn RegressionSink,
+                           unlocked: &[Uuid],
+                           retired_ids: &mut Vec<Uuid>| {
+        for id in unlocked {
+            if !engine.is_locked_rule(id)
+                && (regression.is_retired(id) || engine.is_internal_rule(id))
+            {
+                retired_ids.push(*id);
+            }
+        }
+    };
     for alert in alerts {
+        if alert.is_correlation() {
+            if let Some(files) = pipeline.regression.add(&alert) {
+                if files.is_empty() {
+                    info!(
+                        "Correlation {} already has complete regression data — marked captured",
+                        alert.rule_id
+                    );
+                } else {
+                    info!(
+                        "Generated correlation regression data for {} ({} files, excluded from the PR)",
+                        alert.rule_id,
+                        files.len()
+                    );
+                }
+                let locked_before = pipeline.engine.locked_rule_ids();
+                pipeline.rules.remove_correlation(&alert.rule_id);
+                pipeline.engine.mark_correlation_captured(&alert.rule_id);
+                let locked_after = pipeline.engine.locked_rule_ids();
+                let unlocked: Vec<Uuid> =
+                    locked_before.difference(&locked_after).copied().collect();
+                retire_unlocked(
+                    &pipeline.engine,
+                    pipeline.regression.as_ref(),
+                    &unlocked,
+                    &mut retired_ids,
+                );
+            }
+            continue;
+        }
         if let Some(files) = pipeline.regression.add(&alert) {
-            retired_ids.push(alert.rule_id);
             batches.push((alert.rule_id, files));
+            if pipeline.engine.is_locked_rule(&alert.rule_id) {
+                info!(
+                    "Rule {} is a base rule of an uncaptured correlation — kept in the engine",
+                    alert.rule_id
+                );
+            } else {
+                retired_ids.push(alert.rule_id);
+            }
         }
     }
 
-    retired_ids.extend(pipeline.regression.take_blocked());
+    let blocked = pipeline.regression.take_blocked();
+    for id in &blocked {
+        let locked_before = pipeline.engine.locked_rule_ids();
+        pipeline.rules.remove_correlation(id);
+        pipeline.engine.mark_correlation_captured(id);
+        let locked_after = pipeline.engine.locked_rule_ids();
+        let unlocked: Vec<Uuid> = locked_before.difference(&locked_after).copied().collect();
+        retire_unlocked(
+            &pipeline.engine,
+            pipeline.regression.as_ref(),
+            &unlocked,
+            &mut retired_ids,
+        );
+    }
+    retired_ids.extend(blocked);
+    retired_ids.retain(|id| !pipeline.engine.is_locked_rule(id));
 
     if !retired_ids.is_empty() {
         for id in &retired_ids {
@@ -1066,6 +1193,269 @@ detection:
         config.git.sigma_repo_path = sigma.display().to_string();
 
         run_dry(&config).expect("a placeholder rejection must not fail the dry-run");
+    }
+
+    /// Correlation regression files are written but must never enter the PR
+    /// batches; a captured correlation is retired and unlocks its base rules.
+    #[test]
+    fn process_and_generate_excludes_correlation_from_batches() {
+        #[derive(Default)]
+        struct CorrSink;
+        impl RegressionSink for CorrSink {
+            fn set_author(&mut self, _author: String) {}
+            fn set_max_failed_cycles(&mut self, _cycles: u32) {}
+            fn set_format(&mut self, _format: DataFormat) {}
+            fn set_add_json_output(&mut self, _enabled: bool) {}
+            fn active_rule_ids(&self) -> Vec<Uuid> {
+                Vec::new()
+            }
+            fn is_empty(&self) -> bool {
+                false
+            }
+            fn begin_cycle(&mut self) {}
+            fn add(&mut self, alert: &Alert) -> Option<Vec<String>> {
+                if alert.is_correlation() {
+                    Some(vec!["info.yml".to_string()])
+                } else {
+                    None
+                }
+            }
+            fn take_blocked(&mut self) -> Vec<Uuid> {
+                Vec::new()
+            }
+        }
+
+        let tmp = tempdir().unwrap();
+        let sigma = tmp.path().join("sigma");
+        let rules_dir = sigma.join("rules");
+        std::fs::create_dir_all(&rules_dir).unwrap();
+        std::fs::write(
+            rules_dir.join("base.yml"),
+            r#"title: Base
+id: 11111111-1111-1111-1111-111111111111
+status: stable
+level: low
+logsource:
+  product: windows
+detection:
+  selection:
+    EventID: 1
+  condition: selection
+"#,
+        )
+        .unwrap();
+        std::fs::write(
+            rules_dir.join("corr.yml"),
+            r#"title: Corr
+id: 55555555-5555-5555-5555-555555555555
+status: experimental
+correlation:
+  type: event_count
+  rules:
+    - 11111111-1111-1111-1111-111111111111
+  timespan: 5m
+  condition:
+    gte: 2
+"#,
+        )
+        .unwrap();
+        let rules = SigmahqRules::new_from_path_with_correlations(
+            &sigma,
+            sigmacatch_core::rule::CorrelationLoadConfig {
+                enabled: true,
+                max_timespan_secs: 900,
+                event_count_max: 100,
+            },
+        )
+        .unwrap();
+        let engine = DetectionEngine::new_with_correlation_options(
+            &rules,
+            None,
+            &sigmacatch_core::config::EngineConfig::default(),
+            &std::collections::BTreeMap::new(),
+            CorrelationOptions::default(),
+        )
+        .unwrap();
+        let base_id = Uuid::parse_str("11111111-1111-1111-1111-111111111111").unwrap();
+        let corr_id = Uuid::parse_str("55555555-5555-5555-5555-555555555555").unwrap();
+        assert!(engine.is_locked_rule(&base_id));
+
+        let mut pipeline = Pipeline {
+            engine,
+            rules,
+            regression: Box::new(CorrSink),
+        };
+        for sec in 1..=2 {
+            let xml = format!(
+                r#"<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+  <System>
+    <Provider Name="Microsoft-Windows-Sysmon" Guid="{{22FB2CD6-0E7B-422B-A0C7-2FAD1FD0E716}}"/>
+    <EventID>1</EventID>
+    <TimeCreated SystemTime="2026-01-01T00:00:0{sec}Z"/>
+    <Channel>Microsoft-Windows-Sysmon/Operational</Channel>
+    <Computer>localhost</Computer>
+  </System>
+  <EventData><Data Name="Image">C:\Windows\System32\cmd.exe</Data></EventData>
+</Event>"#
+            );
+            pipeline
+                .engine
+                .put_event(Event::from_xml(&xml).expect("synthetic XML parses"));
+        }
+
+        let (pipeline, batches) = process_and_generate(pipeline);
+        assert!(
+            batches.is_empty(),
+            "correlation files must be excluded from the PR batches"
+        );
+        assert!(pipeline.rules.correlations().is_empty());
+        assert!(!pipeline.engine.is_locked_rule(&base_id));
+        assert!(!pipeline.engine.is_locked_rule(&corr_id));
+    }
+
+    /// Sink writing every detection alert (and reporting it retired), and
+    /// either capturing or blocking every correlation.
+    struct RetiringSink {
+        block_correlations: bool,
+        retired: HashSet<Uuid>,
+        blocked: Vec<Uuid>,
+    }
+
+    impl RegressionSink for RetiringSink {
+        fn set_author(&mut self, _author: String) {}
+        fn set_max_failed_cycles(&mut self, _cycles: u32) {}
+        fn set_format(&mut self, _format: DataFormat) {}
+        fn set_add_json_output(&mut self, _enabled: bool) {}
+        fn active_rule_ids(&self) -> Vec<Uuid> {
+            Vec::new()
+        }
+        fn is_empty(&self) -> bool {
+            false
+        }
+        fn begin_cycle(&mut self) {}
+        fn add(&mut self, alert: &Alert) -> Option<Vec<String>> {
+            if self.retired.contains(&alert.rule_id) {
+                return None;
+            }
+            if alert.is_correlation() && self.block_correlations {
+                self.blocked.push(alert.rule_id);
+                self.retired.insert(alert.rule_id);
+                return None;
+            }
+            self.retired.insert(alert.rule_id);
+            Some(vec![format!("{}/info.yml", alert.rule_id)])
+        }
+        fn take_blocked(&mut self) -> Vec<Uuid> {
+            std::mem::take(&mut self.blocked)
+        }
+        fn is_retired(&self, id: &Uuid) -> bool {
+            self.retired.contains(id)
+        }
+    }
+
+    /// Base rule `1111…` and an event_count ≥ 3 correlation `5555…` over it.
+    fn correlation_pipeline(block_correlations: bool) -> (tempfile::TempDir, Pipeline) {
+        let tmp = tempdir().unwrap();
+        let rules_dir = tmp.path().join("sigma").join("rules");
+        std::fs::create_dir_all(&rules_dir).unwrap();
+        std::fs::write(
+            rules_dir.join("base.yml"),
+            "title: Base\nid: 11111111-1111-1111-1111-111111111111\nstatus: stable\nlevel: low\n\
+             logsource:\n  product: windows\ndetection:\n  selection:\n    EventID: 1\n  \
+             condition: selection\n",
+        )
+        .unwrap();
+        std::fs::write(
+            rules_dir.join("corr.yml"),
+            "title: Corr\nid: 55555555-5555-5555-5555-555555555555\nstatus: experimental\n\
+             correlation:\n  type: event_count\n  rules:\n    - \
+             11111111-1111-1111-1111-111111111111\n  timespan: 5m\n  condition:\n    gte: 3\n",
+        )
+        .unwrap();
+        let rules = SigmahqRules::new_from_path_with_correlations(
+            &tmp.path().join("sigma"),
+            sigmacatch_core::rule::CorrelationLoadConfig {
+                enabled: true,
+                max_timespan_secs: 900,
+                event_count_max: 100,
+            },
+        )
+        .unwrap();
+        let engine = DetectionEngine::new_with_correlation_options(
+            &rules,
+            None,
+            &sigmacatch_core::config::EngineConfig::default(),
+            &std::collections::BTreeMap::new(),
+            CorrelationOptions::default(),
+        )
+        .unwrap();
+        let pipeline = Pipeline {
+            engine,
+            rules,
+            regression: Box::new(RetiringSink {
+                block_correlations,
+                retired: HashSet::new(),
+                blocked: Vec::new(),
+            }),
+        };
+        (tmp, pipeline)
+    }
+
+    fn put_sysmon_events(pipeline: &mut Pipeline, seconds: std::ops::RangeInclusive<u32>) {
+        for sec in seconds {
+            let xml = format!(
+                r#"<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+  <System>
+    <Provider Name="Microsoft-Windows-Sysmon" Guid="{{22FB2CD6-0E7B-422B-A0C7-2FAD1FD0E716}}"/>
+    <EventID>1</EventID>
+    <TimeCreated SystemTime="2026-01-01T00:00:{sec:02}Z"/>
+    <Channel>Microsoft-Windows-Sysmon/Operational</Channel>
+    <Computer>localhost</Computer>
+  </System>
+  <EventData><Data Name="Image">C:\Windows\System32\cmd.exe</Data></EventData>
+</Event>"#
+            );
+            pipeline
+                .engine
+                .put_event(Event::from_xml(&xml).expect("synthetic XML parses"));
+        }
+    }
+
+    /// A base rule whose own entry is written stays in the engine while its
+    /// correlation is uncaptured, and is retired once the capture unlocks it.
+    #[test]
+    fn process_and_generate_retires_a_written_base_rule_after_the_capture() {
+        let base_id = Uuid::parse_str("11111111-1111-1111-1111-111111111111").unwrap();
+        let (_tmp, mut pipeline) = correlation_pipeline(false);
+
+        put_sysmon_events(&mut pipeline, 1..=2);
+        let (mut pipeline, batches) = process_and_generate(pipeline);
+        assert_eq!(batches.len(), 1, "the base rule's own entry is batched");
+        assert_eq!(batches[0].0, base_id);
+        assert!(pipeline.rules.get(&base_id).is_some(), "kept: still locked");
+        assert!(pipeline.engine.is_locked_rule(&base_id));
+
+        put_sysmon_events(&mut pipeline, 3..=3);
+        let (pipeline, batches) = process_and_generate(pipeline);
+        assert!(batches.is_empty(), "the correlation is never batched");
+        assert!(pipeline.rules.correlations().is_empty());
+        assert!(
+            pipeline.rules.get(&base_id).is_none(),
+            "unlocked and already written: retired"
+        );
+    }
+
+    /// A blocked correlation releases its base rules like a captured one.
+    #[test]
+    fn process_and_generate_blocked_correlation_releases_its_base_rule() {
+        let base_id = Uuid::parse_str("11111111-1111-1111-1111-111111111111").unwrap();
+        let (_tmp, mut pipeline) = correlation_pipeline(true);
+
+        put_sysmon_events(&mut pipeline, 1..=3);
+        let (pipeline, _) = process_and_generate(pipeline);
+        assert!(pipeline.rules.correlations().is_empty());
+        assert!(!pipeline.engine.is_locked_rule(&base_id));
+        assert!(pipeline.rules.get(&base_id).is_none());
     }
 
     #[tokio::test]

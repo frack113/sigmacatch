@@ -63,6 +63,8 @@ setup — is in [Getting started](docs/getting-started.md).
   behind the Windows coverage comparison.
 - [Archify](https://github.com/tt-a1i/archify) — the interactive diagrams.
 
+Thanks to [elhoim](https://github.com/elhoim) for his support.
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md).

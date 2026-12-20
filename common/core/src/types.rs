@@ -27,6 +27,7 @@
 //!     event_json: std::sync::Arc::new(json!({"event_id": 4624})),
 //!     event_raw: std::sync::Arc::new(b"raw".to_vec()),
 //!     event_json_raw_all: None,
+//!     contributing: None,
 //! };
 //! assert_eq!(Product::Windows.as_str(), "windows");
 //! # Ok(())

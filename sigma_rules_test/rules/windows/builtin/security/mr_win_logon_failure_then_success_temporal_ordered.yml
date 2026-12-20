@@ -1,0 +1,43 @@
+title: Correlation - Windows Logon Failure Followed by Success (Temporal Ordered)
+id: 9f19e7ce-b189-4d64-979e-fdc00d31a0a5
+status: experimental
+description: Fires when a failed logon (4625) is followed by a successful logon (4624) for the same account within five minutes.
+author: sigmacatch
+date: 2026-12-20
+correlation:
+    type: temporal_ordered
+    rules:
+        - win_failed_logon_temporal_ordered
+        - win_successful_logon_temporal_ordered
+    group-by:
+        - Event.EventData.TargetUserName
+    timespan: 5m
+    condition:
+        gte: 2
+falsepositives:
+    - User mistyping a password before a successful logon
+level: high
+---
+title: Windows Failed Logon (Temporal Ordered)
+name: win_failed_logon_temporal_ordered
+id: a83726a3-6b1f-49fc-8d54-8d9c0510a34e
+description: Matches a Windows Security failed logon event (4625).
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 4625
+    condition: selection
+---
+title: Windows Successful Logon (Temporal Ordered)
+name: win_successful_logon_temporal_ordered
+id: 0e23f98e-cfe6-418f-b050-280fe1bfd37e
+description: Matches a Windows Security successful logon event (4624).
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 4624
+    condition: selection

@@ -1,0 +1,2 @@
+Dec 20 06:10:01 sigmacatch-linux sshd-session[3101]: Failed password for invalid user mruser1 from 10.0.2.2 port 41001 ssh2
+Dec 20 06:10:05 sigmacatch-linux sshd-session[3102]: Accepted password for frack113 from 10.0.2.2 port 41002 ssh2

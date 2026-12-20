@@ -1,0 +1,43 @@
+title: Correlation - SSH Command Argument Average (Value Avg)
+id: 6ea9b971-c8ee-43e8-b670-ae844ef478a6
+status: experimental
+description: |
+    Fires when the average argc of /bin/echo calls carrying the mr_avg_probe
+    marker reaches 3 within five minutes (one argc-2 call and one argc-4 call).
+author: sigmacatch
+date: 2026-12-20
+correlation:
+    type: value_avg
+    rules:
+        - ssh_exec_echo_avg
+    group-by:
+        - service
+    timespan: 5m
+    condition:
+        field: argc
+        gte: 3
+falsepositives:
+    - Legitimate /bin/echo usage carrying the probe marker
+level: low
+---
+title: SSH Session Echo Average Probe
+name: ssh_exec_echo_avg
+id: d81dd219-ec60-4d26-ae0c-8a706482e128
+description: Matches /bin/echo executions carrying the mr_avg_probe marker.
+logsource:
+    product: linux
+    service: auditd
+detection:
+    selection_a1:
+        type: EXECVE
+        a0: '/bin/echo'
+        a1: 'mr_avg_probe'
+    selection_a2:
+        type: EXECVE
+        a0: '/bin/echo'
+        a2: 'mr_avg_probe'
+    selection_a3:
+        type: EXECVE
+        a0: '/bin/echo'
+        a3: 'mr_avg_probe'
+    condition: 1 of selection_*

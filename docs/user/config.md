@@ -37,6 +37,9 @@ filter:
 regression:
   max_failed_cycles: 3          # block a rule after N consecutive failure cycles
   add_json_output: false        # also write an auxiliary <rule_id>.json for EVTX/log data
+  correlation: false            # capture regression data for correlation rules (format not accepted upstream yet; excluded from auto PRs)
+  correlation_max_timespan: 15m # largest correlation timespan captured live (bounds the buffer and sample)
+  event_count_max: 100          # maximum contributing events in a correlation sample (larger windows are refused)
 engine:
   cross_rule_ac: false          # rsigma-eval cross-rule Aho-Corasick prefilter (off: slower on the SigmaHQ ruleset)
   bloom_prefilter: false        # rsigma-eval bloom prefilter for substring matchers (off: slower on the SigmaHQ ruleset)
@@ -105,6 +108,9 @@ All filters are optional; unset means no filtering.
 |---|---|---|
 | `max_failed_cycles` | `3` | After N consecutive failed capture cycles a rule is blocked (logged, removed from the skip set, no more re-capture). Min 1. |
 | `add_json_output` | `false` | For EVTX/log data, also write the auxiliary `<rule_id>.json` (raw event). eBPF already writes JSON/NDJSON as its primary data file. See [Data files](../regression_data/data-files.md). |
+| `correlation` | `false` | Keep Sigma correlation rules for capture instead of dropping them. Correlation entries use a format extension (`path` as a list) not accepted by SigmaHQ yet, so they are written and checked locally but never included in automatic PRs. |
+| `correlation_max_timespan` | `15m` | Largest `timespan` a correlation may have to be captured live (Sigma duration such as `5s`, `15m`, `30m`). Bounds the in-memory buffer and the sample. Deadman correlations are never captured. |
+| `event_count_max` | `100` | Maximum number of contributing events a correlation sample may hold. A correlation whose condition needs more events is skipped with a warning at load; a firing whose window holds more events is refused at capture, never written truncated. Also bounds the alerts kept per base rule. |
 
 ## engine
 

@@ -1,0 +1,14 @@
+id: 5683ca19-af3a-4022-a01c-5dc3d7fa500e
+description: N/A
+date: 2026-12-20
+author: sigmacatch
+rules:
+    - id: 70eac4db-f50d-4ba7-ad85-795011a12952
+test_cases:
+    - name: Positive Detection Test
+      type: log
+      provider: sshd
+      match_count: 1
+      path:
+          - regression_data/rules/linux/correlation/mr_ssh_login_then_exec_multisource_temporal_ordered/sshd.log
+          - regression_data/rules/linux/correlation/mr_ssh_login_then_exec_multisource_temporal_ordered/audit.log

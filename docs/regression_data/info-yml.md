@@ -38,7 +38,7 @@ was given. It is used for:
 
 - Lookup of the rule under test (no back-reference in the rule file)
 - Indexing in data structures
-- Naming the data files sigmacatch generates (`regression_data/rules/<rel>/<rule_id>.<ext>`)
+- Naming the data files sigmacatch generates (`regression_data/rules/<rel>/<rule_id>.<ext>`); since #6471 the name is arbitrary and `path` is authoritative
 
 The optional `rules[].title` is kept because upstream's migrated entries still
 carry it: it is informational, the runner binds by `id` only, and a stored title
@@ -55,7 +55,7 @@ test_cases:
       match_count: 1              # Expected number of matches; omit for "at least one"
       pipelines: []               # optional, overrides the root-level `pipelines`
       filters: []                 # optional, applied by `sigma convert`
-      path: regression_data/.../<sample>  # Repository-relative path to the data file
+      path: regression_data/.../<sample>  # Repository-relative path to the data file (or a list of them)
 ```
 
 `type` qualifies the file named by `path` — the accepted values and the
@@ -63,6 +63,14 @@ cross-check with the file extension are specified in
 [Validation](validation.md#type-must-describe-the-data-file). The file name is
 arbitrary; only `path` matters, and it must stay inside the repository: an
 absolute path or a `..` component is rejected at load.
+
+For a correlation rule, `path` may be a **list**: one data file per Path (one
+EVTX per channel on Windows, one `.log` per log file on Linux), all of the same
+`type` — formats are never mixed. The `rules` list names only the correlation
+rule; its base rules are resolved from the rule tree and are not listed here.
+A single-file entry stays a plain string, so existing documents are unchanged.
+Files are named after their Path: `Security.evtx`,
+`Microsoft-Windows-Sysmon%4Operational.evtx`, `audit.log`, `<provider>.json`.
 
 ## Examples
 
@@ -100,6 +108,21 @@ test_cases:
       provider: auditd
       match_count: 1
       path: regression_data/rules/linux/auditd/execve/lnx_auditd_susp_cmds/1543ae20-cbdf-4ec1-8d12-7664d667a825.log
+```
+
+### Linux syslog (`type: log`)
+
+A syslog line has no provider: its Sigma service is recorded instead (`sshd`,
+`cron`, `auth`, …). `regressiondata-check` reads that value back to restore
+the `auth`/`cron` service of a program that has no mapping of its own:
+
+```yaml
+test_cases:
+    - name: Positive Detection Test
+      type: log
+      provider: auth
+      match_count: 1
+      path: regression_data/rules/linux/builtin/auth/<rule_file>/<rule_id>.log
 ```
 
 ### Linux Sysmon-for-Linux (`type: log`)

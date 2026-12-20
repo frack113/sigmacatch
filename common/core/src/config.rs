@@ -227,10 +227,35 @@ pub struct RegressionConfig {
     /// Default: false.
     #[serde(default)]
     pub add_json_output: bool,
+    /// Capture regression data for Sigma correlation rules. Off by default:
+    /// correlation entries use a format extension (`path` as a list) that
+    /// SigmaHQ does not accept yet, and are never included in automatic PRs.
+    /// Default: false.
+    #[serde(default)]
+    pub correlation: bool,
+    /// Largest `timespan` a correlation may have to be captured live
+    /// (Sigma duration, e.g. `15m`, `30m`, `5s`). Bounds the correlation
+    /// buffer and the sample size. Default: 15m.
+    #[serde(default = "default_correlation_max_timespan")]
+    pub correlation_max_timespan: String,
+    /// Maximum number of contributing events a correlation sample may hold.
+    /// A correlation whose condition needs more is skipped at load; a firing
+    /// over a window that holds more is refused at capture (never written
+    /// truncated). Also bounds the alerts retained per base rule. Default: 100.
+    #[serde(default = "default_event_count_max")]
+    pub event_count_max: usize,
 }
 
 fn default_max_failed_cycles() -> u32 {
     3
+}
+
+fn default_correlation_max_timespan() -> String {
+    "15m".to_string()
+}
+
+fn default_event_count_max() -> usize {
+    100
 }
 
 fn default_stop_file() -> String {
@@ -242,7 +267,21 @@ impl Default for RegressionConfig {
         Self {
             max_failed_cycles: default_max_failed_cycles(),
             add_json_output: false,
+            correlation: false,
+            correlation_max_timespan: default_correlation_max_timespan(),
+            event_count_max: default_event_count_max(),
         }
+    }
+}
+
+impl RegressionConfig {
+    /// Parsed value of `correlation_max_timespan`, in seconds. Falls back to
+    /// the 15-minute default when the string is unparsable (a directly built
+    /// config that skipped validation).
+    pub fn correlation_max_timespan_secs(&self) -> u64 {
+        rsigma_parser::Timespan::parse(&self.correlation_max_timespan)
+            .map(|t| t.seconds)
+            .unwrap_or(15 * 60)
     }
 }
 
@@ -722,6 +761,21 @@ impl Config {
             return Err(ConfigError::Invalid(format!(
                 "config: 'regression.max_failed_cycles' must be at least 1, got {}",
                 self.regression.max_failed_cycles
+            )));
+        }
+        match rsigma_parser::Timespan::parse(&self.regression.correlation_max_timespan) {
+            Ok(t) if t.seconds > 0 => {}
+            _ => {
+                return Err(ConfigError::Invalid(format!(
+                    "config: 'regression.correlation_max_timespan' must be a positive duration such as 15m, got {:?}",
+                    self.regression.correlation_max_timespan
+                )));
+            }
+        }
+        if self.regression.event_count_max < 1 {
+            return Err(ConfigError::Invalid(format!(
+                "config: 'regression.event_count_max' must be at least 1, got {}",
+                self.regression.event_count_max
             )));
         }
         Ok(())
@@ -1608,6 +1662,47 @@ mod tests {
                 .to_string();
             assert!(
                 err.contains(expected),
+                "unexpected error for {yaml:?}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn regression_correlation_options_have_planned_defaults() {
+        let config = Config::parse_yaml("{}").unwrap();
+        assert!(!config.regression.correlation);
+        assert_eq!(config.regression.correlation_max_timespan, "15m");
+        assert_eq!(config.regression.correlation_max_timespan_secs(), 900);
+        assert_eq!(config.regression.event_count_max, 100);
+        config.validate_regression_settings().unwrap();
+    }
+
+    #[test]
+    fn regression_correlation_options_accept_other_values() {
+        let config = Config::parse_yaml(
+            "regression:\n  correlation: true\n  correlation_max_timespan: 30m\n  event_count_max: 500\n",
+        )
+        .unwrap();
+        assert!(config.regression.correlation);
+        assert_eq!(config.regression.correlation_max_timespan_secs(), 1800);
+        assert_eq!(config.regression.event_count_max, 500);
+        config.validate_regression_settings().unwrap();
+    }
+
+    #[test]
+    fn regression_correlation_options_reject_invalid_values() {
+        for yaml in [
+            "regression:\n  correlation_max_timespan: never\n",
+            "regression:\n  correlation_max_timespan: 0m\n",
+            "regression:\n  event_count_max: 0\n",
+        ] {
+            let config = Config::parse_yaml(yaml).unwrap();
+            let err = config
+                .validate_regression_settings()
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.contains("regression."),
                 "unexpected error for {yaml:?}: {err}"
             );
         }

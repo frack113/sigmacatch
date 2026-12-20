@@ -23,6 +23,7 @@ evtx = "0.17.0"
 linux-audit-parser = "0.3.0"
 phf = { version = "0.14.0", features = ["macros"] }
 rayon = "1.12.0"
+regex = "1.13.2"
 roxmltree = "0.21.3"
 rsigma-parser = "0.31.0"
 serde = { version = "1.0.230", features = ["derive"] }
@@ -32,6 +33,7 @@ sigma-regression = { path = "../sigma-regression" }
 sha1 = "0.11.0"
 sigmacatch-repo = { path = "../repo" }
 thiserror.workspace = true
+time = { version = "0.3.55", features = ["local-offset"] }
 tokio = { version = "1.54.2", features = [
   "rt",
   "rt-multi-thread",

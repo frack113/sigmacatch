@@ -54,6 +54,12 @@ not a commitment, just the current intent.
   case that declares a field-mapping pipeline or a Sigma filter is never
   replayed with them, so it cannot be replayed faithfully. See also the
   global-filter item under [Sigma specification](#sigma-specification).
+- Find why `EvtExportLog` sometimes exports no record
+  ([#208](https://github.com/frack113/sigmacatch/issues/208)). On one Windows
+  correlation capture, the `record_id_selector` query returned a valid file
+  with 0 of the 3 selected Security records on every retry; the pure-Rust
+  writer took over, so the sample is valid but not the original records'
+  binary form.
 
 ## Sigma specification
 
@@ -69,16 +75,22 @@ release (2025-09-12) and has not changed normatively since â€” only typo fixes â
 so the specification reference stays valid. The gaps below are what remains to
 be spec-complete.
 
-- Integrate the correlation engine. `rsigma-eval` 0.31.0 ships a
-  `CorrelationEngine` (event_count, value_count, temporal, temporal_ordered,
-  absence and deadman correlations, the metric operators, timespan windows,
-  bloom prefilter, late/delayed event tolerance). Wiring it into
-  the continuous runner means per-rule stateful event buffers and lifecycle
-  management; design it together with the upstream v2.2.0 correlation changes
+- Correlation engine follow-up. The `rsigma-eval` 0.31.0 `CorrelationEngine`
+  is wired in (`regression.correlation`, default off): event_count,
+  value_count, temporal, temporal_ordered, absence and the metric operators
+  are captured, with one regression file per Path and replay through
+  `regressiondata-check` (#196). Deadman correlations are not captured, and
+  chained correlations are not captured yet. Revisit the shape when the
+  upstream v2.2.0 correlation changes land
   ([#196](https://github.com/SigmaHQ/sigma-specification/pull/196),
-  [#205](https://github.com/SigmaHQ/sigma-specification/pull/205)) so
-  sigmacatch does not build against a shape that is about to move.
-  `detection.timeframe` (v1.x aggregation) stays ignored until then.
+  [#205](https://github.com/SigmaHQ/sigma-specification/pull/205)).
+  `detection.timeframe` (v1.x aggregation) stays ignored.
+- Bound the correlation alert buffer per `group-by` group
+  ([#207](https://github.com/frack113/sigmacatch/issues/207)). The buffer keeps
+  `event_count_max + 1` alerts per base rule across all groups, while rsigma
+  keeps that many per group: a noisy base rule (Security 4624/4625 by
+  `TargetUserName`) evicts a quiet group's events, and that group's firing is
+  refused with a `WARN` until a later firing is captured.
 - Apply global filter rules. `filter:` documents are dropped, counted and
   warned about (zero in the corpus today), but not applied: the rules they
   target evaluate without their filter conditions. The regression-data side is

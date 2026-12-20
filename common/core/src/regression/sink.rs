@@ -44,10 +44,18 @@ pub trait RegressionSink: Send {
     fn begin_cycle(&mut self);
 
     /// Add one alert; returns the generated paths when the rule was written.
+    /// For a correlation alert, `Some` with no path means the correlation was
+    /// already captured (complete entry on disk): nothing written, but done.
     fn add(&mut self, alert: &Alert) -> Option<Vec<String>>;
 
     /// Drain the rules blocked by repeated generation failures.
     fn take_blocked(&mut self) -> Vec<Uuid>;
+
+    /// True when the rule's own regression entry was already written (so it
+    /// can be retired once its correlation lock is released).
+    fn is_retired(&self, _id: &Uuid) -> bool {
+        false
+    }
 }
 
 /// Constructs a sink once the runner has loaded configuration and resolved the

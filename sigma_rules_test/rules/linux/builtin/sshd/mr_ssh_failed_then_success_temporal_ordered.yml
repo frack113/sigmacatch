@@ -1,0 +1,43 @@
+title: Correlation - SSH Failure Followed by Success (Temporal Ordered)
+id: d2a5f24f-4713-41e2-b0ec-241ac26e8868
+status: experimental
+description: Fires when an SSH password failure is followed by an SSH password success on the same host within five minutes.
+author: sigmacatch
+date: 2026-12-20
+correlation:
+    type: temporal_ordered
+    rules:
+        - ssh_failed_password_temporal_ordered
+        - ssh_accepted_password_temporal_ordered
+    group-by:
+        - host
+    timespan: 5m
+    condition:
+        gte: 2
+falsepositives:
+    - User mistyping a password before a successful login
+level: high
+---
+title: SSH Failed Password Attempt (Temporal Ordered)
+name: ssh_failed_password_temporal_ordered
+id: adbd0106-ae73-43e0-992f-761c5f445e87
+description: Matches an sshd Failed password line on a Linux host.
+logsource:
+    product: linux
+    service: sshd
+detection:
+    selection:
+        message|contains: 'Failed password for'
+    condition: selection
+---
+title: SSH Accepted Password (Temporal Ordered)
+name: ssh_accepted_password_temporal_ordered
+id: 33cb71d6-a0fc-421c-8136-4523a780173c
+description: Matches an sshd Accepted password line on a Linux host.
+logsource:
+    product: linux
+    service: sshd
+detection:
+    selection:
+        message|contains: 'Accepted password for'
+    condition: selection

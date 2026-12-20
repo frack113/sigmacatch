@@ -1,0 +1,47 @@
+title: Correlation - SSH Login Then Probe Execution (Temporal Ordered, Multi-Source)
+id: 70eac4db-f50d-4ba7-ad85-795011a12952
+status: experimental
+description: |
+    Fires when an sshd Accepted password line is followed by an auditd EXECVE
+    of /bin/echo mr_multi_probe within five minutes. The order is decided by
+    event time across two files: a dateless syslog line and a timed auditd
+    record.
+author: sigmacatch
+date: 2026-12-20
+correlation:
+    type: temporal_ordered
+    rules:
+        - ssh_accepted_password_multisource_temporal_ordered
+        - auditd_exec_probe_multisource_temporal_ordered
+    timespan: 5m
+    condition:
+        gte: 2
+falsepositives:
+    - Legitimate /bin/echo usage carrying the probe marker
+level: low
+---
+title: SSH Accepted Password (Multi-Source Temporal Ordered)
+name: ssh_accepted_password_multisource_temporal_ordered
+id: 14d6c444-e78f-4194-84bf-5e4a5aaa9aa0
+description: Matches an sshd Accepted password line.
+logsource:
+    product: linux
+    service: sshd
+detection:
+    selection:
+        message|contains: 'Accepted password for'
+    condition: selection
+---
+title: Auditd Probe Execution (Multi-Source Temporal Ordered)
+name: auditd_exec_probe_multisource_temporal_ordered
+id: ee8853ee-30e4-4158-bb21-496ad14d6ef6
+description: Matches the auditd EXECVE record of /bin/echo mr_multi_probe.
+logsource:
+    product: linux
+    service: auditd
+detection:
+    selection:
+        type: EXECVE
+        a0: '/bin/echo'
+        a1: 'mr_multi_probe'
+    condition: selection

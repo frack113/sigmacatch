@@ -1,0 +1,49 @@
+title: Correlation - Repeated SSH Failures Across sshd and auditd (Event Count, Multi-Source)
+id: 40a9f866-2bcd-4cf3-be50-52a5a786c287
+status: experimental
+description: |
+    Fires when sshd and auditd together report four failed SSH password
+    logins for frack113 within five minutes (two attempts, each seen by both
+    sources). The sample holds two events per file in sshd.log and audit.log.
+author: sigmacatch
+date: 2026-12-20
+correlation:
+    type: event_count
+    rules:
+        - ssh_failed_password_multisource_event_count
+        - auditd_failed_authentication_multisource_event_count
+    timespan: 5m
+    condition:
+        gte: 4
+falsepositives:
+    - User mistyping a password twice
+level: medium
+---
+title: SSH Failed Password for frack113 (Multi-Source Event Count)
+name: ssh_failed_password_multisource_event_count
+id: 900e4057-f2e7-4dd3-a60c-0bc80627a1be
+description: Matches the sshd Failed password line for the frack113 account.
+logsource:
+    product: linux
+    service: sshd
+detection:
+    selection:
+        message|contains: 'Failed password for frack113 '
+    condition: selection
+---
+title: Auditd Failed SSH Authentication for frack113 (Multi-Source Event Count)
+name: auditd_failed_authentication_multisource_event_count
+id: 74bc6779-229e-469c-b304-ca34bb2e0770
+description: Matches the auditd PAM record of a failed SSH authentication for frack113.
+logsource:
+    product: linux
+    service: auditd
+detection:
+    selection:
+        type: USER_AUTH
+        msg|contains|all:
+            - 'op=PAM:authentication'
+            - 'acct="frack113"'
+            - 'terminal=ssh'
+            - 'res=failed'
+    condition: selection

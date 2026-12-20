@@ -1,0 +1,44 @@
+title: Correlation - SSH Command Argument Sum (Value Sum)
+id: 73b7da3f-95ab-4191-b083-eb314c3ceb2e
+status: experimental
+description: |
+    Fires when the auditd EXECVE records of /bin/echo calls carrying the
+    mr_sum_probe marker accumulate an argc sum of at least 4 within five
+    minutes (two default calls of argc 2).
+author: sigmacatch
+date: 2026-12-20
+correlation:
+    type: value_sum
+    rules:
+        - ssh_exec_echo_sum
+    group-by:
+        - service
+    timespan: 5m
+    condition:
+        field: argc
+        gte: 4
+falsepositives:
+    - Legitimate /bin/echo usage carrying the probe marker
+level: low
+---
+title: SSH Session Echo Sum Probe
+name: ssh_exec_echo_sum
+id: f8149bc6-970d-4cf2-ae8c-7780ecb34b54
+description: Matches /bin/echo executions carrying the mr_sum_probe marker.
+logsource:
+    product: linux
+    service: auditd
+detection:
+    selection_a1:
+        type: EXECVE
+        a0: '/bin/echo'
+        a1: 'mr_sum_probe'
+    selection_a2:
+        type: EXECVE
+        a0: '/bin/echo'
+        a2: 'mr_sum_probe'
+    selection_a3:
+        type: EXECVE
+        a0: '/bin/echo'
+        a3: 'mr_sum_probe'
+    condition: 1 of selection_*

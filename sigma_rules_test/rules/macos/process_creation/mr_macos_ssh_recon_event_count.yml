@@ -1,0 +1,33 @@
+title: Correlation - macOS SSH Recon Command Burst (Event Count)
+id: 8aba285a-9047-4dda-8b81-cb334bfc3d67
+status: experimental
+description: Fires when a user runs three or more macOS recon commands (id, whoami, uname) within five minutes.
+author: sigmacatch
+date: 2026-12-20
+correlation:
+    type: event_count
+    rules:
+        - macos_recon_event_count
+    group-by:
+        - User
+    timespan: 5m
+    condition:
+        gte: 3
+falsepositives:
+    - Login or configuration scripts running these commands
+level: medium
+---
+title: macOS Recon Command (Event Count)
+name: macos_recon_event_count
+id: b5335d72-d211-4804-9f97-f1ad321eeed9
+description: Matches execution of id, whoami or uname on macOS.
+logsource:
+    product: macos
+    category: process_creation
+detection:
+    selection:
+        Image|endswith:
+            - '/id'
+            - '/whoami'
+            - '/uname'
+    condition: selection

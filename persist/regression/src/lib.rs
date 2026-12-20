@@ -16,11 +16,11 @@
 //! # }
 //! ```
 
-use sigma_regression::info::{InfoYml, TestConfig};
+use sigma_regression::info::{InfoYml, SamplePath, TestConfig};
 use sigma_regression::logtype::LogType;
 use sigmacatch_core::regression::{
     RegressionError, RegressionSink, RegressionSinkFactory, Result, clean_path, data_file_present,
-    load_all, parse_json_stream, resolve_entry_data_file,
+    load_all, parse_json_stream, resolve_entry_data_file, resolve_entry_data_files,
 };
 use sigmacatch_core::types::{Alert, RegressionHeader};
 use std::collections::{HashMap, HashSet};
@@ -272,11 +272,14 @@ impl SigmahqRegression {
             .iter()
             .filter_map(|(info_path, info, _)| {
                 let rule_id = info.rules.first().map(|m| m.id)?;
-                let data = resolve_entry_data_file(info_path, info)?;
-                let matches_format = data
-                    .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case(self.format.ext()));
-                (matches_format && data_file_present(&data)).then_some(rule_id)
+                let files = resolve_entry_data_files(info_path, info)?;
+                let usable = !files.is_empty()
+                    && files.iter().all(|data| {
+                        data.extension()
+                            .is_some_and(|ext| ext.eq_ignore_ascii_case(self.format.ext()))
+                            && data_file_present(data)
+                    });
+                usable.then_some(rule_id)
             })
             .collect()
     }
@@ -349,7 +352,15 @@ impl SigmahqRegression {
 
     /// Record a match: write/refresh the rule's regression data. Returns the
     /// written relative paths, or `None` when retired/blocked/no output dir.
+    ///
+    /// A correlation alert (`alert.is_correlation()`) takes the separate
+    /// correlation path: one data file per Path, `path` as a list in
+    /// `info.yml`, and `match_count: 1`. It returns `Some` with no path when
+    /// the correlation's entry is already complete on disk.
     pub fn add(&mut self, alert: &Alert) -> Option<Vec<String>> {
+        if alert.is_correlation() {
+            return self.add_correlation(alert);
+        }
         let output_path = self.output_path.as_ref()?;
         let rule_id = &alert.rule_id;
         if self.retired.contains(rule_id) {
@@ -432,6 +443,419 @@ impl SigmahqRegression {
 
         Some(files)
     }
+
+    /// Record a correlation firing: write one data file per Path (channel,
+    /// log source or provider) plus an `info.yml` that names only the
+    /// correlation rule with `path` as a list and `match_count: 1`.
+    fn add_correlation(&mut self, alert: &Alert) -> Option<Vec<String>> {
+        let output_path = self.output_path.as_ref()?.clone();
+        let rule_id = &alert.rule_id;
+        if self.retired.contains(rule_id) {
+            return None;
+        }
+        if rule_id.is_nil() {
+            warn!(
+                "Skipping correlation regression for rule without a valid id: {:?}",
+                alert.rule_title
+            );
+            return None;
+        }
+        let contributing = match alert.contributing.as_deref() {
+            Some(events) if !events.is_empty() => events,
+            _ => {
+                warn!(
+                    "Correlation {:?} has no contributing events — refusing to write an empty sample",
+                    alert.rule_title
+                );
+                self.note_generation_failure(rule_id);
+                return None;
+            }
+        };
+
+        let sigma_repo_path = output_path.parent().unwrap_or_else(|| Path::new("sigma"));
+        let rule_rel_path = alert.rule_path.as_ref().and_then(|p| {
+            clean_path(p)
+                .strip_prefix(clean_path(sigma_repo_path))
+                .ok()
+                .map(|rel| rel.with_extension(""))
+        });
+        let rule_dir = match &rule_rel_path {
+            Some(rel_path) => output_path.join(rel_path),
+            None => output_path.join("rules").join(rule_id.to_string()),
+        };
+        let rule_dir = sigma_regression::long_path(&rule_dir);
+
+        // Existing entry guard: never overwrite another rule's info.yml, and
+        // never replace a complete entry this rule already owns.
+        let existing_info = rule_dir.join("info.yml");
+        if existing_info.exists() {
+            match InfoYml::load(&existing_info) {
+                Err(_) => {
+                    if self.unreadable_entries.insert(*rule_id) {
+                        warn!(
+                            "Correlation {rule_id}: the committed entry cannot be read by this build — left untouched"
+                        );
+                    }
+                    // Counted as a failure so the correlation is eventually
+                    // blocked and its base rules released.
+                    self.note_generation_failure(rule_id);
+                    return None;
+                }
+                Ok(existing) => {
+                    let ours = existing.rules.iter().any(|r| r.id == *rule_id);
+                    if ours
+                        && resolve_entry_data_files(&existing_info, &existing).is_some_and(
+                            |samples| {
+                                !samples.is_empty()
+                                    && samples.iter().all(|sample| data_file_present(sample))
+                            },
+                        )
+                    {
+                        // Already captured: nothing to write, but the caller
+                        // must still mark it captured and release its base
+                        // rules.
+                        self.retired.insert(*rule_id);
+                        return Some(Vec::new());
+                    }
+                    if !ours && !existing.rules.is_empty() {
+                        error!(
+                            "{} already describes rule(s) {} — refusing to overwrite another rule's entry",
+                            existing_info.display(),
+                            existing
+                                .rules
+                                .iter()
+                                .map(|r| r.id.to_string())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        );
+                        self.note_generation_failure(rule_id);
+                        return None;
+                    }
+                }
+            }
+        }
+
+        let first = &contributing[0];
+        let fmt = self.format.for_alert(first);
+        if contributing.iter().any(|a| self.format.for_alert(a) != fmt) {
+            error!(
+                "Correlation {:?} spans several formats ({:?} and others) — formats are never mixed; capture refused",
+                alert.rule_title, fmt
+            );
+            self.note_generation_failure(rule_id);
+            return None;
+        }
+        // A dateless syslog line is replayed in UTC. Mixed with timed events,
+        // its replay only reproduces the capture if the capture host was on
+        // UTC too: refuse a sample whose replay would depend on time zones.
+        if replay_depends_on_time_zone(
+            contributing,
+            sigmacatch_core::event_time::local_offset().is_utc(),
+        ) {
+            error!(
+                "Correlation {:?} mixes dateless syslog lines with timed events on a host whose \
+                 UTC offset is {} — the sample would not replay the same in UTC; capture refused",
+                alert.rule_title,
+                sigmacatch_core::event_time::local_offset()
+            );
+            self.note_generation_failure(rule_id);
+            return None;
+        }
+        let provider = match fmt.resolve_provider(first) {
+            Ok(provider) => provider,
+            Err(e) => {
+                error!(
+                    "Failed to generate correlation regression for {}: {e}",
+                    rule_id
+                );
+                self.note_generation_failure(rule_id);
+                return None;
+            }
+        };
+        for event in contributing {
+            if matches!(fmt, DataFormat::Evtx | DataFormat::Log)
+                && event.event_raw.len() > fmt.max_blob_size()
+            {
+                error!(
+                    "Correlation {:?} event exceeds {} MiB — refusing to write",
+                    alert.rule_title,
+                    fmt.max_blob_size() / 1024 / 1024
+                );
+                self.note_generation_failure(rule_id);
+                return None;
+            }
+        }
+
+        let groups = match group_contributing(fmt, contributing) {
+            Ok(groups) => groups,
+            Err(reason) => {
+                error!("Correlation {:?}: {reason}", alert.rule_title);
+                self.note_generation_failure(rule_id);
+                return None;
+            }
+        };
+
+        // Each Path file is bounded like a single-event blob: the checker
+        // rejects a larger sample.
+        if matches!(fmt, DataFormat::Evtx | DataFormat::Log)
+            && let Some((file_name, _)) = groups.iter().find(|(_, group_alerts)| {
+                group_alerts
+                    .iter()
+                    .map(|alert| alert.event_raw.len())
+                    .sum::<usize>()
+                    > fmt.max_blob_size()
+            })
+        {
+            error!(
+                "Correlation {:?}: {file_name} would exceed {} MiB — refusing to write",
+                alert.rule_title,
+                fmt.max_blob_size() / 1024 / 1024
+            );
+            self.note_generation_failure(rule_id);
+            return None;
+        }
+
+        let _gen_span = info_span!("generate", rule_id = %rule_id).entered();
+        let dir_existed = rule_dir.exists();
+        if let Err(e) = std::fs::create_dir_all(&rule_dir) {
+            error!("Failed to create rule directory {:?}: {e}", rule_dir);
+            self.note_generation_failure(rule_id);
+            return None;
+        }
+
+        let json_ndjson = fmt == DataFormat::Json
+            && groups.iter().any(|group| {
+                group
+                    .1
+                    .iter()
+                    .map(|alert| match &alert.event_json_raw_all {
+                        Some(all) => all.len(),
+                        None => 1,
+                    })
+                    .sum::<usize>()
+                    > 1
+            });
+
+        let mut written: Vec<PathBuf> = Vec::new();
+        let result: Result<()> = (|| {
+            for (file_name, group_alerts) in &groups {
+                let path = sigma_regression::long_path(&rule_dir.join(file_name));
+                match fmt {
+                    DataFormat::Evtx => {
+                        let events: Vec<sigmacatch_output_evtx::EvtxEvent<'_>> = group_alerts
+                            .iter()
+                            .map(|alert| sigmacatch_output_evtx::EvtxEvent {
+                                xml: alert.raw_xml(),
+                                channel: alert.channel(),
+                                record_id: alert.record_id(),
+                            })
+                            .collect();
+                        sigmacatch_output_evtx::write_evtx_events(&events, &path)?;
+                    }
+                    DataFormat::Log => {
+                        let mut file = std::fs::File::create(&path)?;
+                        for alert in group_alerts {
+                            file.write_all(&alert.event_raw)?;
+                        }
+                    }
+                    DataFormat::Json => {
+                        let records: Vec<&serde_json::Value> = group_alerts
+                            .iter()
+                            .flat_map(|alert| match &alert.event_json_raw_all {
+                                Some(all) => all.iter().collect::<Vec<_>>(),
+                                None => vec![alert.event_json_raw.as_ref()],
+                            })
+                            .collect();
+                        let mut file = std::fs::File::create(&path)?;
+                        if json_ndjson {
+                            for rec in records {
+                                writeln!(file, "{}", serde_json::to_string(rec)?)?;
+                            }
+                        } else {
+                            let doc = serde_json::to_string_pretty(
+                                records.first().copied().unwrap_or(&serde_json::Value::Null),
+                            )?;
+                            writeln!(file, "{doc}")?;
+                        }
+                    }
+                }
+                written.push(path);
+            }
+            Ok(())
+        })();
+        if let Err(e) = result {
+            cleanup_correlation_files(&written, &rule_dir, dir_existed);
+            error!(
+                "Failed to generate correlation regression for {}: {e}",
+                rule_id
+            );
+            self.note_generation_failure(rule_id);
+            return None;
+        }
+
+        let rel_dir = rule_rel_path
+            .as_ref()
+            .map(|rel_path| {
+                format!(
+                    "regression_data/{}",
+                    rel_path.display().to_string().replace('\\', "/")
+                )
+            })
+            .unwrap_or_else(|| format!("regression_data/rules/{rule_id}"));
+        let sigma_paths: Vec<String> = groups
+            .iter()
+            .map(|(file_name, _)| format!("{rel_dir}/{file_name}"))
+            .collect();
+        let author = if self.author.is_empty() {
+            "Sigma Regression Generator"
+        } else {
+            self.author.as_str()
+        };
+        let description = alert.description.as_deref().unwrap_or("N/A");
+        let ext = fmt.ext();
+        let test_type = if fmt == DataFormat::Json && json_ndjson {
+            "ndjson"
+        } else {
+            ext
+        };
+        let mut info = InfoYml::new(
+            rule_id,
+            1,
+            &sigma_paths[0],
+            author,
+            description,
+            &TestConfig {
+                test_type: test_type.to_string(),
+                provider,
+            },
+        );
+        if sigma_paths.len() > 1 {
+            info.test_cases[0].path = SamplePath::from(sigma_paths.clone());
+        }
+        let info_path = sigma_regression::long_path(&rule_dir.join("info.yml"));
+        if let Err(e) = info.save(&info_path) {
+            cleanup_correlation_files(&written, &rule_dir, dir_existed);
+            error!(
+                "Failed to generate correlation regression info.yml for {}: {e}",
+                rule_id
+            );
+            self.note_generation_failure(rule_id);
+            return None;
+        }
+
+        self.retired.insert(*rule_id);
+        info!("Correlation {rule_id} retired from the correlation engine");
+        tracing::info!(
+            "Generated regression data ({ext}) for correlation {:?} ({} events, {} files)",
+            rule_id,
+            contributing.len(),
+            groups.len()
+        );
+
+        let mut files: Vec<String> = sigma_paths;
+        files.push(format!("{rel_dir}/info.yml"));
+        Some(files)
+    }
+}
+
+/// True when a sample mixes dateless lines with timed events and the capture
+/// host is not on UTC: the replay reads dateless lines in UTC, so it would not
+/// reproduce the capture.
+fn replay_depends_on_time_zone(contributing: &[Alert], host_is_utc: bool) -> bool {
+    let dateless = contributing
+        .iter()
+        .filter(|a| a.event_time().is_none())
+        .count();
+    !host_is_utc && dateless > 0 && dateless < contributing.len()
+}
+
+/// Remove partially written correlation files, and the rule directory when
+/// this capture created it and it is left empty. A directory that existed
+/// before (committed data, other files) is never removed.
+fn cleanup_correlation_files(written: &[PathBuf], rule_dir: &Path, dir_existed: bool) {
+    for path in written {
+        let _ = std::fs::remove_file(path);
+    }
+    if !dir_existed {
+        let _ = std::fs::remove_dir(rule_dir);
+    }
+}
+
+/// Group a correlation's contributing alerts by Path, returning
+/// `(file name, alerts)` in first-seen order. Refuses format/Path errors.
+fn group_contributing(
+    fmt: DataFormat,
+    alerts: &[Alert],
+) -> std::result::Result<Vec<(String, Vec<&Alert>)>, String> {
+    let mut groups: Vec<(String, Vec<&Alert>)> = Vec::new();
+    let mut index: HashMap<String, usize> = HashMap::new();
+    for alert in alerts {
+        let key = match fmt {
+            DataFormat::Evtx => {
+                let channel = alert.channel();
+                if channel.is_empty() {
+                    return Err(
+                        "contributing event has no channel — cannot name its EVTX file".to_string(),
+                    );
+                }
+                channel.to_string()
+            }
+            DataFormat::Log => {
+                let provider = alert.provider();
+                let service = alert
+                    .event_json
+                    .get("service")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                if provider.eq_ignore_ascii_case("auditd") || service.eq_ignore_ascii_case("auditd")
+                {
+                    "audit.log".to_string()
+                } else if !provider.is_empty() {
+                    format!("{}.log", sanitize_path_component(provider))
+                } else if !service.is_empty() {
+                    format!("{}.log", sanitize_path_component(service))
+                } else {
+                    "events.log".to_string()
+                }
+            }
+            DataFormat::Json => {
+                let provider = alert.provider();
+                if provider.is_empty() {
+                    "events.json".to_string()
+                } else {
+                    format!("{}.json", sanitize_path_component(provider))
+                }
+            }
+        };
+        let file_name = match fmt {
+            DataFormat::Evtx => format!("{}.evtx", sanitize_path_component(&key)),
+            DataFormat::Log | DataFormat::Json => key.clone(),
+        };
+        if let Some(&i) = index.get(&key) {
+            groups[i].1.push(alert);
+        } else {
+            index.insert(key, groups.len());
+            groups.push((file_name, vec![alert]));
+        }
+    }
+    if groups.is_empty() {
+        return Err("no contributing events to group".to_string());
+    }
+    Ok(groups)
+}
+
+/// Make a channel/provider name safe as a file name, encoding path separators
+/// the way SigmaHQ regression paths spell them (`%4` for `/`, `%5C` for `\`).
+fn sanitize_path_component(name: &str) -> String {
+    name.replace('/', "%4")
+        .replace('\\', "%5C")
+        .replace(':', "%3A")
+        .replace('*', "%2A")
+        .replace('?', "%3F")
+        .replace('"', "%22")
+        .replace('<', "%3C")
+        .replace('>', "%3E")
+        .replace('|', "%7C")
 }
 
 /// What the rule directory already holds for the rule being captured.
@@ -547,8 +971,9 @@ impl RegressionData {
             return Occupancy::Unreadable;
         };
         let owns = info.rules.iter().any(|r| r.id == self.header.rule_id)
-            && resolve_entry_data_file(&info_path, &info)
-                .is_some_and(|sample| data_file_present(&sample));
+            && resolve_entry_data_files(&info_path, &info).is_some_and(|samples| {
+                !samples.is_empty() && samples.iter().all(|sample| data_file_present(sample))
+            });
         if owns {
             Occupancy::Owned
         } else {
@@ -804,6 +1229,10 @@ impl RegressionSink for SigmahqRegression {
     fn take_blocked(&mut self) -> Vec<Uuid> {
         SigmahqRegression::take_blocked(self)
     }
+
+    fn is_retired(&self, id: &Uuid) -> bool {
+        self.retired.contains(id)
+    }
 }
 
 /// Builds the SigmaHQ regression sink once the runner has resolved the
@@ -858,6 +1287,7 @@ mod tests {
             event_json: event.event_json.clone(),
             event_raw: event.event_raw,
             event_json_raw_all: None,
+            contributing: None,
         }
     }
 
@@ -887,7 +1317,410 @@ mod tests {
             })),
             event_raw: Arc::new(raw_line.to_vec()),
             event_json_raw_all: None,
+            contributing: None,
         }
+    }
+
+    /// Build an EVTX-style alert on `channel` with a valid Winevt XML body.
+    fn synthetic_channel_alert(rule_id: Uuid, channel: &str, event_id: u32, time: &str) -> Alert {
+        let xml = format!(
+            r#"<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+  <System>
+    <Provider Name="Microsoft-Windows-Sysmon" Guid="{{22FB2CD6-0E7B-422B-A0C7-2FAD1FD0E716}}"/>
+    <EventID>{event_id}</EventID>
+    <Version>5</Version>
+    <Level>4</Level>
+    <TimeCreated SystemTime="{time}"/>
+    <Channel>{channel}</Channel>
+    <Computer>localhost</Computer>
+  </System>
+  <EventData>
+    <Data Name="Image">C:\Windows\System32\cmd.exe</Data>
+    <Data Name="CommandLine">cmd.exe /c whoami</Data>
+  </EventData>
+</Event>"#
+        );
+        let event = Event::from_xml(&xml).expect("synthetic XML must parse");
+        Alert {
+            rule_id,
+            rule_title: "Base Rule".to_string(),
+            description: Some("base".to_string()),
+            rule_path: None,
+            severity: "low".to_string(),
+            event_json_raw: event.event_json_raw.clone(),
+            event_json: event.event_json.clone(),
+            event_raw: event.event_raw,
+            event_json_raw_all: None,
+            contributing: None,
+        }
+    }
+
+    /// Build a macOS ES style JSON alert (provider flat, product macos): a
+    /// JSON-format sample.
+    fn synthetic_json_alert(rule_id: Uuid, pid: u32) -> Alert {
+        let value = serde_json::json!({
+            "Provider": "eslogger",
+            "product": "macos",
+            "EventID": 1,
+            "pid": pid,
+        });
+        Alert {
+            rule_id,
+            rule_title: "Base Rule".to_string(),
+            description: None,
+            rule_path: None,
+            severity: "low".to_string(),
+            event_json_raw: Arc::new(value.clone()),
+            event_json: Arc::new(value),
+            event_raw: Arc::new(Vec::new()),
+            event_json_raw_all: None,
+            contributing: None,
+        }
+    }
+
+    fn synthetic_correlation_alert(rule_id: Uuid, contributing: Vec<Alert>) -> Alert {
+        let first = &contributing[0];
+        Alert {
+            rule_id,
+            rule_title: "Correlation Rule".to_string(),
+            description: None,
+            rule_path: None,
+            severity: "medium".to_string(),
+            event_json_raw: first.event_json_raw.clone(),
+            event_json: first.event_json.clone(),
+            event_raw: first.event_raw.clone(),
+            event_json_raw_all: None,
+            contributing: Some(contributing),
+        }
+    }
+
+    /// A correlation over two channels writes one EVTX per channel, named
+    /// after its Path, and `info.yml` with `path` as a list and match_count 1.
+    #[test]
+    fn test_correlation_two_channels_writes_one_evtx_per_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().join("regression_data");
+        let mut reg = SigmahqRegression::new_from_path(&base).unwrap();
+        let base_rule = Uuid::new_v4();
+        let corr_id = Uuid::new_v4();
+
+        let contributing = vec![
+            synthetic_channel_alert(base_rule, "Security", 4624, "2026-01-15T10:30:45.0000000Z"),
+            synthetic_channel_alert(
+                base_rule,
+                "Microsoft-Windows-Sysmon/Operational",
+                1,
+                "2026-01-15T10:30:46.0000000Z",
+            ),
+            synthetic_channel_alert(base_rule, "Security", 4625, "2026-01-15T10:30:47.0000000Z"),
+        ];
+        let corr = synthetic_correlation_alert(corr_id, contributing);
+        let files = reg.add(&corr).expect("correlation data generated");
+        assert!(files.iter().any(|f| f.ends_with("Security.evtx")));
+        assert!(
+            files
+                .iter()
+                .any(|f| f.ends_with("Microsoft-Windows-Sysmon%4Operational.evtx"))
+        );
+        assert!(files.iter().any(|f| f.ends_with("info.yml")));
+
+        let dir = base.join("rules").join(corr_id.to_string());
+        let security = sigmacatch_core::evtx_reader::parse_evtx_file(&dir.join("Security.evtx"))
+            .expect("Security.evtx parses");
+        assert_eq!(security.len(), 2);
+        let sysmon = sigmacatch_core::evtx_reader::parse_evtx_file(
+            &dir.join("Microsoft-Windows-Sysmon%4Operational.evtx"),
+        )
+        .expect("Sysmon evtx parses");
+        assert_eq!(sysmon.len(), 1);
+
+        let info = InfoYml::load(&dir.join("info.yml")).unwrap();
+        assert_eq!(info.rules.len(), 1);
+        assert_eq!(
+            info.rules[0].id, corr_id,
+            "rules lists the correlation only"
+        );
+        assert_eq!(info.test_cases[0].match_count, Some(1));
+        assert_eq!(info.test_cases[0].test_type, "evtx");
+        let paths = info.test_cases[0].path.paths();
+        assert_eq!(paths.len(), 2);
+        assert!(paths.iter().any(|p| p.ends_with("/Security.evtx")));
+        assert!(
+            paths
+                .iter()
+                .any(|p| p.ends_with("/Microsoft-Windows-Sysmon%4Operational.evtx"))
+        );
+    }
+
+    #[test]
+    fn test_correlation_auditd_writes_one_log_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().join("regression_data");
+        let mut reg = SigmahqRegression::new_from_path(&base).unwrap();
+        reg.set_format(DataFormat::Log);
+        let base_rule = Uuid::new_v4();
+        let corr_id = Uuid::new_v4();
+
+        let first = synthetic_log_alert(base_rule);
+        let mut second = synthetic_log_alert(base_rule);
+        let second_line =
+            b"type=EXECVE msg=audit(1717056139.000:90413): argc=1 a0=\"id\"\n".to_vec();
+        second.event_raw = Arc::new(second_line.clone());
+        let corr = synthetic_correlation_alert(corr_id, vec![first, second]);
+        let files = reg.add(&corr).expect("correlation log data generated");
+        assert!(files.iter().any(|f| f.ends_with("/audit.log")));
+
+        let dir = base.join("rules").join(corr_id.to_string());
+        let written = std::fs::read(dir.join("audit.log")).unwrap();
+        let mut expected = synthetic_log_alert(base_rule).event_raw.as_ref().clone();
+        expected.extend_from_slice(&second_line);
+        assert_eq!(written, expected);
+
+        let info = InfoYml::load(&dir.join("info.yml")).unwrap();
+        assert_eq!(info.test_cases[0].test_type, "log");
+        assert_eq!(info.test_cases[0].match_count, Some(1));
+        assert_eq!(
+            info.test_cases[0].path.first(),
+            Some(format!("regression_data/rules/{corr_id}/audit.log").as_str())
+        );
+    }
+
+    /// A correlation whose entry is already complete on disk is reported as
+    /// done (`Some` with no path) so the caller releases its base rules.
+    #[test]
+    fn test_correlation_complete_entry_is_reported_captured() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().join("regression_data");
+        let corr_id = Uuid::new_v4();
+        let corr = synthetic_correlation_alert(corr_id, vec![synthetic_log_alert(Uuid::new_v4())]);
+
+        let mut reg = SigmahqRegression::new_from_path(&base).unwrap();
+        reg.set_format(DataFormat::Log);
+        assert!(!reg.add(&corr).unwrap().is_empty());
+
+        let mut again = SigmahqRegression::new_from_path(&base).unwrap();
+        again.set_format(DataFormat::Log);
+        assert_eq!(again.add(&corr), Some(Vec::new()));
+        assert!(again.is_retired(&corr_id));
+    }
+
+    /// Never overwrite another rule's `info.yml` sharing the directory.
+    #[test]
+    fn test_correlation_refuses_another_rules_entry() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().join("regression_data");
+        let corr_id = Uuid::new_v4();
+        let dir = base.join("rules").join(corr_id.to_string());
+        std::fs::create_dir_all(&dir).unwrap();
+        let foreign = InfoYml::new(
+            &Uuid::new_v4(),
+            1,
+            "regression_data/rules/x/x.log",
+            "someone",
+            "N/A",
+            &TestConfig {
+                test_type: "log".to_string(),
+                provider: "auditd".to_string(),
+            },
+        );
+        foreign.save(&dir.join("info.yml")).unwrap();
+        let before = std::fs::read(dir.join("info.yml")).unwrap();
+
+        let mut reg = SigmahqRegression::new_from_path(&base).unwrap();
+        reg.set_format(DataFormat::Log);
+        reg.set_max_failed_cycles(1);
+        reg.begin_cycle();
+        let corr = synthetic_correlation_alert(corr_id, vec![synthetic_log_alert(Uuid::new_v4())]);
+        assert!(reg.add(&corr).is_none());
+        assert_eq!(std::fs::read(dir.join("info.yml")).unwrap(), before);
+        assert_eq!(reg.take_blocked(), vec![corr_id]);
+    }
+
+    /// A correlation sharing its YAML file with a standalone rule carries the
+    /// virtual `<file stem>/<id>.yml` path: its entry lands in its own
+    /// subdirectory, next to the sibling rule's entry instead of over it.
+    #[test]
+    fn test_correlation_virtual_path_gets_its_own_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let sigma = tmp.path().join("sigma");
+        let base = sigma.join("regression_data");
+        let corr_id = Uuid::new_v4();
+        let sibling_dir = base.join("rules").join("shared");
+        std::fs::create_dir_all(&sibling_dir).unwrap();
+        let sibling = InfoYml::new(
+            &Uuid::new_v4(),
+            1,
+            "regression_data/rules/shared/x.log",
+            "someone",
+            "N/A",
+            &TestConfig {
+                test_type: "log".to_string(),
+                provider: "auditd".to_string(),
+            },
+        );
+        sibling.save(&sibling_dir.join("info.yml")).unwrap();
+
+        let mut reg = SigmahqRegression::new_from_path(&base).unwrap();
+        reg.set_format(DataFormat::Log);
+        let mut corr =
+            synthetic_correlation_alert(corr_id, vec![synthetic_log_alert(Uuid::new_v4())]);
+        corr.rule_path = Some(
+            sigma
+                .join("rules")
+                .join("shared")
+                .join(format!("{corr_id}.yml")),
+        );
+        let files = reg.add(&corr).expect("written in its own directory");
+        assert!(
+            files
+                .iter()
+                .any(|f| f == &format!("regression_data/rules/shared/{corr_id}/info.yml"))
+        );
+        assert!(
+            sibling_dir
+                .join(corr_id.to_string())
+                .join("audit.log")
+                .exists()
+        );
+    }
+
+    /// An unreadable existing entry counts as a failure, so the correlation is
+    /// eventually blocked instead of locking its base rules forever.
+    #[test]
+    fn test_correlation_unreadable_entry_counts_as_failure() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().join("regression_data");
+        let corr_id = Uuid::new_v4();
+        let dir = base.join("rules").join(corr_id.to_string());
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("info.yml"), "not: [valid").unwrap();
+
+        let mut reg = SigmahqRegression::new_from_path(&base).unwrap();
+        reg.set_format(DataFormat::Log);
+        reg.set_max_failed_cycles(1);
+        reg.begin_cycle();
+        let corr = synthetic_correlation_alert(corr_id, vec![synthetic_log_alert(Uuid::new_v4())]);
+        assert!(reg.add(&corr).is_none());
+        assert_eq!(reg.take_blocked(), vec![corr_id]);
+    }
+
+    /// A failed write removes only what this capture wrote: a directory that
+    /// existed before keeps its other files.
+    #[test]
+    fn test_correlation_failed_write_keeps_a_preexisting_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().join("regression_data");
+        let corr_id = Uuid::new_v4();
+        let dir = base.join("rules").join(corr_id.to_string());
+        std::fs::create_dir_all(dir.join("audit.log")).unwrap();
+        std::fs::write(dir.join("keep.txt"), "user file").unwrap();
+
+        let mut reg = SigmahqRegression::new_from_path(&base).unwrap();
+        reg.set_format(DataFormat::Log);
+        let corr = synthetic_correlation_alert(corr_id, vec![synthetic_log_alert(Uuid::new_v4())]);
+        assert!(
+            reg.add(&corr).is_none(),
+            "audit.log is a directory: the write fails"
+        );
+        assert!(dir.join("keep.txt").exists());
+    }
+
+    /// Dateless syslog lines mixed with timed auditd lines replay the same
+    /// only when the capture host was on UTC.
+    #[test]
+    fn test_mixed_dateless_sample_depends_on_the_capture_time_zone() {
+        let mut syslog = synthetic_log_alert(Uuid::new_v4());
+        syslog.event_json_raw = Arc::new(serde_json::json!({ "program": "sshd" }));
+        syslog.event_json = Arc::new(serde_json::json!({ "program": "sshd", "service": "sshd" }));
+        syslog.event_raw = Arc::new(b"Jan  1 00:00:01 host sshd[1]: hello\n".to_vec());
+        let mut audit = synthetic_log_alert(Uuid::new_v4());
+        audit.event_json = Arc::new(serde_json::json!({ "stamp": { "timestamp": 1.0 } }));
+        assert!(audit.event_time().is_some() && syslog.event_time().is_none());
+
+        let mixed = vec![syslog.clone(), audit.clone()];
+        assert!(replay_depends_on_time_zone(&mixed, false));
+        assert!(!replay_depends_on_time_zone(&mixed, true));
+        assert!(!replay_depends_on_time_zone(
+            &[syslog.clone(), syslog],
+            false
+        ));
+        assert!(!replay_depends_on_time_zone(&[audit], false));
+    }
+
+    /// The size bound applies to each Path file, not only to each event.
+    #[test]
+    fn test_correlation_refuses_an_oversized_path_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().join("regression_data");
+        let corr_id = Uuid::new_v4();
+        let mut reg = SigmahqRegression::new_from_path(&base).unwrap();
+        reg.set_format(DataFormat::Log);
+        let half = DataFormat::Log.max_blob_size() / 2 + 1;
+        let mut first = synthetic_log_alert(Uuid::new_v4());
+        first.event_raw = Arc::new(vec![b'a'; half]);
+        let mut second = synthetic_log_alert(Uuid::new_v4());
+        second.event_raw = Arc::new(vec![b'b'; half]);
+        let corr = synthetic_correlation_alert(corr_id, vec![first, second]);
+        assert!(reg.add(&corr).is_none());
+        assert!(!base.join("rules").join(corr_id.to_string()).exists());
+    }
+
+    #[test]
+    fn test_correlation_json_writes_ndjson_for_several_events() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().join("regression_data");
+        let mut reg = SigmahqRegression::new_from_path(&base).unwrap();
+        reg.set_format(DataFormat::Json);
+        let base_rule = Uuid::new_v4();
+        let corr_id = Uuid::new_v4();
+
+        let corr = synthetic_correlation_alert(
+            corr_id,
+            vec![
+                synthetic_json_alert(base_rule, 10),
+                synthetic_json_alert(base_rule, 11),
+            ],
+        );
+        let files = reg.add(&corr).expect("correlation json data generated");
+        assert!(files.iter().any(|f| f.ends_with("/eslogger.json")));
+
+        let dir = base.join("rules").join(corr_id.to_string());
+        let text = std::fs::read_to_string(dir.join("eslogger.json")).unwrap();
+        assert_eq!(text.lines().count(), 2, "one compact object per event");
+        for line in text.lines() {
+            assert!(serde_json::from_str::<serde_json::Value>(line).is_ok());
+        }
+        let info = InfoYml::load(&dir.join("info.yml")).unwrap();
+        assert_eq!(info.test_cases[0].test_type, "ndjson");
+        assert_eq!(info.test_cases[0].match_count, Some(1));
+    }
+
+    #[test]
+    fn test_correlation_refuses_mixed_formats() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().join("regression_data");
+        let mut reg = SigmahqRegression::new_from_path(&base).unwrap();
+        reg.set_format(DataFormat::Json);
+        let base_rule = Uuid::new_v4();
+        let corr_id = Uuid::new_v4();
+
+        // macOS JSON event + auditd log event under the Json collector format:
+        // for_alert classifies them as Json and Log respectively.
+        let mut audit = synthetic_log_alert(base_rule);
+        audit.event_json_raw = Arc::new(serde_json::json!({ "type": "EXECVE" }));
+        audit.event_json = Arc::new(serde_json::json!({
+            "type": "EXECVE",
+            "product": "linux",
+            "service": "auditd",
+            "provider": "auditd"
+        }));
+        let corr =
+            synthetic_correlation_alert(corr_id, vec![synthetic_json_alert(base_rule, 10), audit]);
+        assert!(reg.add(&corr).is_none(), "mixed formats must be refused");
+        assert!(
+            !base.join("rules").join(corr_id.to_string()).exists(),
+            "nothing is written when formats are mixed"
+        );
     }
 
     #[test]
@@ -1082,7 +1915,7 @@ mod tests {
             "Microsoft-Windows-Kernel-Process"
         );
         assert_eq!(
-            info.test_cases[0].path,
+            info.test_cases[0].path.display(),
             format!("regression_data/rules/{rule_id}/{rule_id}.evtx")
         );
 
@@ -1156,7 +1989,10 @@ mod tests {
                 "add_json_output={add_json}: type must match the .evtx data file"
             );
             assert!(
-                info.test_cases[0].path.ends_with(".evtx"),
+                info.test_cases[0]
+                    .path
+                    .first()
+                    .is_some_and(|path| path.ends_with(".evtx")),
                 "add_json_output={add_json}: path must point at the .evtx data file"
             );
         }
@@ -1437,7 +2273,7 @@ mod tests {
         assert_eq!(info.test_cases[0].test_type, "log");
         assert_eq!(info.test_cases[0].provider, "auditd");
         assert_eq!(
-            info.test_cases[0].path,
+            info.test_cases[0].path.display(),
             format!("regression_data/rules/{rule_id}/{rule_id}.log")
         );
 

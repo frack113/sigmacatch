@@ -1,0 +1,12 @@
+id: 47795539-85f3-413d-9005-cb8dce28b5bc
+description: N/A
+date: 2026-12-20
+author: sigmacatch
+rules:
+    - id: 73b7da3f-95ab-4191-b083-eb314c3ceb2e
+test_cases:
+    - name: Positive Detection Test
+      type: log
+      provider: auditd
+      match_count: 1
+      path: regression_data/rules/linux/auditd/execve/mr_ssh_exec_argc_value_sum/audit.log

@@ -45,7 +45,8 @@ use rayon::prelude::*;
 use rsigma_eval::event::JsonEvent;
 use rsigma_eval::pipeline::{Pipeline, PipelineState, parse_pipeline};
 use rsigma_eval::{
-    CompiledRule, Engine, EvalError, LogSourceExtractor, apply_pipelines, compile_rule,
+    CompiledRule, Engine, EvalError, EvaluationResult, LogSourceExtractor, apply_pipelines,
+    compile_rule,
 };
 use rsigma_parser::SigmaRule;
 use sha1::{Digest, Sha1};
@@ -58,6 +59,26 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use thiserror::Error;
 use uuid::Uuid;
+
+mod correlation;
+pub use correlation::CorrelationOptions;
+
+/// Lag behind the wall clock when advancing the live correlation clock, so an
+/// event still in transit through a collector can cancel an absence deadline.
+const LIVE_CORRELATION_CLOCK_LAG_SECS: i64 = 60;
+/// Largest accepted lead of an event time over the wall clock.
+const LIVE_CORRELATION_CLOCK_SKEW_SECS: i64 = 60;
+
+/// Live correlation time of `event`: its own time, or `now` when it has none.
+/// A skewed clock or a misread year must not move the correlation clock into
+/// the future: that would evict every buffered alert and fire absence
+/// deadlines early.
+fn correlation_time(event: &Event, now: i64) -> i64 {
+    event
+        .event_time_or_fallback(now)
+        .min(now.saturating_add(LIVE_CORRELATION_CLOCK_SKEW_SECS))
+}
+use correlation::{CorrelationState, CorrelationTemplate};
 
 mod indexed_event;
 use indexed_event::IndexedEvent;
@@ -252,6 +273,15 @@ pub struct DetectionEngine {
     hir_cache_path: Option<PathBuf>,
     /// Engine toggles, re-applied each time the engine is rebuilt.
     engine_config: EngineConfig,
+    /// Correlation state, present when the rule set carries correlations.
+    correlation: Option<CorrelationState>,
+    /// Rebuild blueprint for stateless correlation replay (regressiondata-check).
+    correlation_template: Option<CorrelationTemplate>,
+    /// Advance the correlation clock to the wall clock after each batch.
+    live_correlation_clock: bool,
+    /// Internal base rules of multi-document correlation files: they feed
+    /// their correlation but never emit a regression alert of their own.
+    internal_rule_ids: HashSet<Uuid>,
 }
 
 /// Errors produced by the detection engine while building or persisting it.
@@ -430,6 +460,24 @@ impl DetectionEngine {
         engine_config: &EngineConfig,
         placeholders: &BTreeMap<String, Vec<String>>,
     ) -> Result<Self, DetectionError> {
+        Self::new_with_correlation_options(
+            rules,
+            hir_cache_path,
+            engine_config,
+            placeholders,
+            CorrelationOptions::default(),
+        )
+    }
+
+    /// Like [`Self::new_with_options`], with explicit correlation limits
+    /// (`regression.event_count_max` and `regression.correlation_max_timespan`).
+    pub fn new_with_correlation_options(
+        rules: &dyn RuleProvider,
+        hir_cache_path: Option<PathBuf>,
+        engine_config: &EngineConfig,
+        placeholders: &BTreeMap<String, Vec<String>>,
+        correlation_options: CorrelationOptions,
+    ) -> Result<Self, DetectionError> {
         let pipelines = Pipelines::parse(placeholders)?;
         let mut engine = Self::create_engine(&pipelines, engine_config);
 
@@ -510,6 +558,16 @@ impl DetectionEngine {
 
         let rule_paths = Arc::new(rules.rule_paths().clone());
         let rule_id_map = Self::build_rule_id_map(&rule_paths);
+        let internal_rule_ids = rules
+            .rules()
+            .iter()
+            .filter_map(|r| Uuid::parse_str(r.id.as_deref()?).ok())
+            .filter(|id| rules.is_internal_rule(id))
+            .collect();
+        let correlation_template = CorrelationTemplate::from_rules(rules);
+        let correlation = correlation_template
+            .as_ref()
+            .and_then(|t| CorrelationState::build(t, &pipelines, correlation_options));
 
         Ok(Self {
             engine,
@@ -522,6 +580,10 @@ impl DetectionEngine {
             rule_id_map,
             hir_cache_path,
             engine_config: engine_config.clone(),
+            correlation,
+            correlation_template,
+            live_correlation_clock: false,
+            internal_rule_ids,
         })
     }
 
@@ -557,7 +619,14 @@ impl DetectionEngine {
 
         let rule_paths = Arc::new(rules.rule_paths().clone());
         let rule_id_map = Self::build_rule_id_map(&rule_paths);
+        let internal_rule_ids = rules
+            .rules()
+            .iter()
+            .filter_map(|r| Uuid::parse_str(r.id.as_deref()?).ok())
+            .filter(|id| rules.is_internal_rule(id))
+            .collect();
 
+        let correlation_template = CorrelationTemplate::from_rules(rules);
         Ok((
             Self {
                 engine,
@@ -570,6 +639,10 @@ impl DetectionEngine {
                 rule_id_map,
                 hir_cache_path: None,
                 engine_config,
+                correlation: None,
+                correlation_template,
+                live_correlation_clock: false,
+                internal_rule_ids,
             },
             failed,
         ))
@@ -607,6 +680,13 @@ impl DetectionEngine {
         let rule_paths = rules.rule_paths().clone();
         self.rule_id_map = Self::build_rule_id_map(&rule_paths);
         self.rule_paths = Arc::new(rule_paths);
+        self.internal_rule_ids = rules
+            .rules()
+            .iter()
+            .filter_map(|r| Uuid::parse_str(r.id.as_deref()?).ok())
+            .filter(|id| rules.is_internal_rule(id))
+            .collect();
+        self.correlation_template = CorrelationTemplate::from_rules(rules);
 
         // Persist HIR cache after re-compilation, keyed by the fresh rule set.
         if let Some(ref cache_path) = self.hir_cache_path
@@ -635,6 +715,17 @@ impl DetectionEngine {
         retired: &HashSet<Uuid>,
         rules: &dyn RuleProvider,
     ) -> Result<(), DetectionError> {
+        // A base rule of an uncaptured correlation stays in the engine even if
+        // its own regression entry was written; its caller may still remove it
+        // from the rule provider, so filtering here keeps the compiled rule.
+        let retired: HashSet<Uuid> = retired
+            .iter()
+            .copied()
+            .filter(|id| !self.is_locked_rule(id))
+            .collect();
+        if retired.is_empty() {
+            return Ok(());
+        }
         if self.hir_cache_path.is_some() {
             return self.reload_rules(rules);
         }
@@ -828,14 +919,72 @@ impl DetectionEngine {
     /// prefilter (`daachorse-index` feature) short-circuits rules whose substring
     /// patterns cannot match.
     pub fn process_events(&mut self) {
-        let events = std::mem::take(&mut self.events);
-        if events.is_empty() {
+        let mut events = std::mem::take(&mut self.events);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        if !events.is_empty() {
+            tracing::info!(events = events.len(), "processing events");
+            self.stats.events_processed += events.len() as u64;
+            // The collectors of one batch (Windows channels, auditd and syslog
+            // tails) each deliver their own events in order, one after the
+            // other. Correlation windows follow event time, so the batch is
+            // merged by event time first, as the replay does: otherwise an
+            // initial drain feeds one channel's recent events before another
+            // channel's older ones and evicts the window early.
+            if self.correlation.is_some() {
+                events.sort_by_cached_key(|event| correlation_time(event, now));
+            }
+            self.process_batch(&events, now);
+        }
+        // Live capture only: a pending absence deadline fires when the clock
+        // passes it, even if no later event arrives. A one-shot EVTX replay
+        // reads past events and must not jump to the wall clock.
+        if self.live_correlation_clock
+            && let Some(state) = self.correlation.as_mut()
+        {
+            let emitted = state.advance_clock(now.saturating_sub(LIVE_CORRELATION_CLOCK_LAG_SECS));
+            self.alerts.extend(emitted);
+        }
+    }
+
+    fn process_batch(&mut self, events: &[Event], now: i64) {
+        if self.correlation.is_none() {
+            let alerts = self.evaluate(events);
+            self.alerts.extend(
+                alerts
+                    .into_iter()
+                    .filter(|alert| !self.internal_rule_ids.contains(&alert.rule_id)),
+            );
             return;
         }
-        tracing::info!(events = events.len(), "processing events");
-        self.stats.events_processed += events.len() as u64;
-        let alerts = self.evaluate(&events);
-        self.alerts.extend(alerts);
+
+        let all_matches = self.evaluate_matches(events);
+        let mut emitted: Vec<Alert> = Vec::new();
+        for (event, detections) in events.iter().zip(all_matches) {
+            let alerts = self.alerts_for_event(event, &detections);
+            let timestamp_secs = correlation_time(event, now);
+            let corr_alerts = match self.correlation.as_mut() {
+                Some(state) => state.process_event(event, detections, timestamp_secs, &alerts),
+                None => Vec::new(),
+            };
+            for alert in alerts {
+                if !self.internal_rule_ids.contains(&alert.rule_id) {
+                    emitted.push(alert);
+                }
+            }
+            emitted.extend(corr_alerts);
+        }
+        self.alerts.extend(emitted);
+    }
+
+    /// Let [`Self::process_events`] advance the correlation clock to the wall
+    /// clock (minus a collector-latency lag) after each batch, so pending
+    /// absence deadlines fire during quiet periods. Enable it for live
+    /// capture only.
+    pub fn set_live_correlation_clock(&mut self, enabled: bool) {
+        self.live_correlation_clock = enabled;
     }
 
     /// Evaluate `events` against the loaded rules and return one [`Alert`] per
@@ -844,11 +993,20 @@ impl DetectionEngine {
     /// Takes `&self`, so callers that own several independent batches (such as
     /// `regressiondata-check`) can evaluate them concurrently.
     pub fn evaluate(&self, events: &[Event]) -> Vec<Alert> {
+        let all_matches = self.evaluate_matches(events);
         let mut alerts = Vec::new();
-        if events.is_empty() {
-            return alerts;
+        for (event, matches) in events.iter().zip(all_matches.iter()) {
+            alerts.extend(self.alerts_for_event(event, matches));
         }
+        alerts
+    }
 
+    /// Batch-evaluate `events` and return the raw rsigma results per event,
+    /// index-aligned with `events`.
+    fn evaluate_matches(&self, events: &[Event]) -> Vec<Vec<EvaluationResult>> {
+        if events.is_empty() {
+            return Vec::new();
+        }
         // Evaluate in bounded chunks. Each event gets a dotted-path index
         // (borrowing its JSON), so rsigma's field probes are one hash lookup
         // instead of a path parse; the indexes are dropped after each chunk
@@ -868,40 +1026,45 @@ impl DetectionEngine {
             // non-matching rules efficiently.
             all_matches.extend(self.engine.evaluate_batch(&refs));
         }
+        all_matches
+    }
 
-        for (event, matches) in events.iter().zip(all_matches.iter()) {
-            if !matches.is_empty() {
-                tracing::debug!(
-                    product = ?event.event_json.get("product"),
-                    matches = matches.len(),
-                    "event matched"
-                );
-            }
-            for result in matches {
-                let rule_id = result
+    /// Build the detection alerts of one event from its raw results.
+    fn alerts_for_event(&self, event: &Event, matches: &[EvaluationResult]) -> Vec<Alert> {
+        if matches.is_empty() {
+            return Vec::new();
+        }
+        tracing::debug!(
+            product = ?event.event_json.get("product"),
+            matches = matches.len(),
+            "event matched"
+        );
+        let mut alerts = Vec::with_capacity(matches.len());
+        for result in matches {
+            let rule_id = result
+                .header
+                .rule_id
+                .as_deref()
+                .and_then(|id| self.rule_id_map.get(id).copied())
+                .unwrap_or(Uuid::nil());
+            let rule_path = self.rule_paths.get(&rule_id).cloned();
+            alerts.push(Alert {
+                rule_id,
+                rule_title: result.header.rule_title.clone(),
+                description: None,
+                rule_path,
+                severity: result
                     .header
-                    .rule_id
-                    .as_deref()
-                    .and_then(|id| self.rule_id_map.get(id).copied())
-                    .unwrap_or(Uuid::nil());
-                let rule_path = self.rule_paths.get(&rule_id).cloned();
-                alerts.push(Alert {
-                    rule_id,
-                    rule_title: result.header.rule_title.clone(),
-                    description: None,
-                    rule_path,
-                    severity: result
-                        .header
-                        .level
-                        .as_ref()
-                        .map(|l| format!("{:?}", l))
-                        .unwrap_or_else(|| "unknown".to_string()),
-                    event_json_raw: event.event_json_raw.clone(),
-                    event_json: event.event_json.clone(),
-                    event_raw: event.event_raw.clone(),
-                    event_json_raw_all: event.event_json_raw_all.clone(),
-                });
-            }
+                    .level
+                    .as_ref()
+                    .map(|l| format!("{:?}", l))
+                    .unwrap_or_else(|| "unknown".to_string()),
+                event_json_raw: event.event_json_raw.clone(),
+                event_json: event.event_json.clone(),
+                event_raw: event.event_raw.clone(),
+                event_json_raw_all: event.event_json_raw_all.clone(),
+                contributing: None,
+            });
         }
         alerts
     }
@@ -910,6 +1073,105 @@ impl DetectionEngine {
     pub fn get_alerts(&mut self) -> Vec<Alert> {
         let alerts = std::mem::take(&mut self.alerts);
         self.stats.alerts_generated += alerts.len() as u64;
+        alerts
+    }
+
+    /// True when the rule set carries a loaded correlation.
+    pub fn has_correlations(&self) -> bool {
+        self.correlation.is_some()
+    }
+
+    /// True when `id` is an internal base rule of a multi-document correlation
+    /// file (no regression entry of its own).
+    pub fn is_internal_rule(&self, id: &Uuid) -> bool {
+        self.internal_rule_ids.contains(id)
+    }
+
+    /// True when `id` is a base rule of an uncaptured correlation: it must not
+    /// be retired from the engine until the correlation is captured.
+    pub fn is_locked_rule(&self, id: &Uuid) -> bool {
+        self.correlation
+            .as_ref()
+            .is_some_and(|state| state.is_locked_rule(id))
+    }
+
+    /// Base rules currently locked by uncaptured correlations.
+    pub fn locked_rule_ids(&self) -> HashSet<Uuid> {
+        self.correlation
+            .as_ref()
+            .map(|state| state.locked_rule_ids())
+            .unwrap_or_default()
+    }
+
+    /// Mark a correlation as captured as regression data: its later firings
+    /// are ignored and its base rules are unlocked.
+    pub fn mark_correlation_captured(&mut self, id: &Uuid) {
+        if let Some(state) = self.correlation.as_mut() {
+            state.mark_captured(id);
+        }
+    }
+
+    /// Advance the correlation event-time clock to `to_secs`, firing pending
+    /// absence deadlines. Returns the correlation alerts emitted; they are not
+    /// appended to the FIFO drained by [`Self::get_alerts`].
+    pub fn advance_correlation_clock(&mut self, to_secs: i64) -> Vec<Alert> {
+        self.correlation
+            .as_mut()
+            .map(|state| state.advance_clock(to_secs))
+            .unwrap_or_default()
+    }
+
+    /// Stateless replay of `events` for `regressiondata-check`: detection
+    /// alerts plus correlation alerts from a fresh correlation state, with
+    /// the event time taken from the events (dateless lines read in UTC from
+    /// the reference `reference_secs`, the `info.yml` date; see
+    /// `Event::replay_event_time`) and the clock advanced past pending absence
+    /// deadlines at the end. Does not touch the live FIFO or counters.
+    ///
+    /// Only the correlations in `correlation_ids` (the entry's `rules`) are
+    /// compiled; the rest of the tree's correlations play no part.
+    pub fn evaluate_with_correlations(
+        &self,
+        events: &[Event],
+        reference_secs: i64,
+        correlation_ids: &HashSet<Uuid>,
+    ) -> Vec<Alert> {
+        let Some(template) = self
+            .correlation_template
+            .as_ref()
+            .and_then(|t| t.subset(correlation_ids))
+        else {
+            return self.evaluate(events);
+        };
+        let replay_options = CorrelationOptions {
+            max_timespan_secs: i64::MAX as u64,
+            event_count_max: usize::MAX,
+            bound_by_wall_clock: false,
+        };
+        let Some(mut state) = CorrelationState::build(&template, &self.pipelines, replay_options)
+        else {
+            return self.evaluate(events);
+        };
+
+        let all_matches = self.evaluate_matches(events);
+        let mut alerts = Vec::new();
+        let mut last_ts = reference_secs;
+        for (event, detections) in events.iter().zip(all_matches) {
+            let detection_alerts = self.alerts_for_event(event, &detections);
+            let timestamp_secs = event.replay_event_time(reference_secs);
+            last_ts = last_ts.max(timestamp_secs);
+            alerts.extend(detection_alerts.iter().cloned());
+            alerts.extend(state.process_event(
+                event,
+                detections,
+                timestamp_secs,
+                &detection_alerts,
+            ));
+        }
+        let advance_to = last_ts
+            .saturating_add(i64::try_from(template.horizon_secs()).unwrap_or(i64::MAX))
+            .saturating_add(1);
+        alerts.extend(state.advance_clock(advance_to));
         alerts
     }
 }
@@ -1509,6 +1771,57 @@ detection:
         engine.put_events(vec![ps_event(4103)]);
         engine.process_events();
         assert_eq!(engine.get_alerts().len(), 1);
+    }
+
+    /// Classic PowerShell rules match `Data|contains` (mapped to
+    /// `Event.EventData.Data`) against the unnamed <Data> elements of the
+    /// "Windows PowerShell" channel, for each of the three classic categories.
+    #[test]
+    fn test_ps_classic_data_contains_matches_unnamed_data() {
+        for (event_id, category) in [
+            (400, "ps_classic_start"),
+            (600, "ps_classic_provider_start"),
+            (800, "ps_classic_script"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let sigma_dir = dir.path().join("sigma");
+            let rules_dir = sigma_dir.join("rules");
+            fs::create_dir_all(&rules_dir).unwrap();
+            fs::write(
+                rules_dir.join("ps_classic.yml"),
+                format!(
+                    "title: Classic\nid: 11111111-1111-1111-1111-111111111111\nstatus: test\n\
+                     logsource:\n  product: windows\n  category: {category}\ndetection:\n  \
+                     selection:\n    Data|contains: 'HostApplication=powershell -NoProfile'\n  \
+                     condition: selection\nlevel: low\n"
+                ),
+            )
+            .unwrap();
+            let rules = SigmahqRules::new_from_path(&sigma_dir).unwrap();
+            let mut engine = DetectionEngine::new(&rules).unwrap();
+
+            let xml = format!(
+                r#"<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+  <System>
+    <Provider Name="PowerShell"/>
+    <EventID Qualifiers="0">{event_id}</EventID>
+    <TimeCreated SystemTime="2026-12-20T09:31:27.9550256Z"/>
+    <Channel>Windows PowerShell</Channel>
+    <Computer>host</Computer>
+  </System>
+  <EventData>
+    <Data>Available</Data>
+    <Data>None</Data>
+    <Data>	NewEngineState=Available
+	HostApplication=powershell -NoProfile -Command Write-Output probe
+	EngineVersion=5.1</Data>
+  </EventData>
+</Event>"#
+            );
+            engine.put_event(Event::from_xml_injected(&xml, "windows", None).unwrap());
+            engine.process_events();
+            assert_eq!(engine.get_alerts().len(), 1, "{category}");
+        }
     }
 
     /// Regression: WMI rule `win_wmi_persistence` with `filter_scmevent` must
@@ -2123,6 +2436,826 @@ detection:
         cold.process_events();
         warm.process_events();
         assert_eq!(cold.get_alerts().len(), warm.get_alerts().len());
+    }
+
+    // ─── Correlation engine tests ────────────────────────────────────────
+
+    use sigmacatch_core::rule::CorrelationLoadConfig;
+
+    const RULE_A_YAML: &str = r#"title: Rule A
+name: rule_a
+id: 11111111-1111-1111-1111-111111111111
+status: stable
+level: low
+author: Test Author
+logsource:
+  product: windows
+detection:
+  selection:
+    event_id: 1
+  condition: selection
+"#;
+
+    const RULE_B_YAML: &str = r#"title: Rule B
+name: rule_b
+id: 22222222-2222-2222-2222-222222222222
+status: stable
+level: high
+author: Test Author
+logsource:
+  product: windows
+detection:
+  selection:
+    event_id: 2
+  condition: selection
+"#;
+
+    fn rules_with_correlations(
+        entries: &[(&str, &str)],
+        max_timespan_secs: u64,
+        event_count_max: usize,
+    ) -> SigmahqRules {
+        let dir = tempfile::tempdir().unwrap();
+        let rules_dir = dir.path().join("sigma").join("rules");
+        fs::create_dir_all(&rules_dir).unwrap();
+        for (name, body) in entries {
+            fs::write(rules_dir.join(name), body).unwrap();
+        }
+        SigmahqRules::new_from_path_with_correlations(
+            &dir.path().join("sigma"),
+            CorrelationLoadConfig {
+                enabled: true,
+                max_timespan_secs,
+                event_count_max,
+            },
+        )
+        .unwrap()
+    }
+
+    fn timed_event(kind: u64, sec: u32, extra: serde_json::Value) -> Event {
+        let mut json = serde_json::json!({
+            "event_id": kind,
+            "Event": {
+                "System": {
+                    "TimeCreated": {
+                        "#attributes": {
+                            "SystemTime": format!("2026-01-01T00:00:{sec:02}Z")
+                        }
+                    }
+                }
+            }
+        });
+        if let (Some(target), Some(extra)) = (json.as_object_mut(), extra.as_object()) {
+            for (key, value) in extra {
+                target.insert(key.clone(), value.clone());
+            }
+        }
+        Event::new(json.clone(), json, b"raw".to_vec())
+    }
+
+    const EVENT_COUNT_CORRELATION: &str = r#"title: Burst
+id: 55555555-5555-5555-5555-555555555555
+status: experimental
+level: medium
+correlation:
+  type: event_count
+  rules:
+    - 11111111-1111-1111-1111-111111111111
+  timespan: 5m
+  condition:
+    gte: 3
+"#;
+
+    fn correlation_engine(
+        rules: &SigmahqRules,
+        max_timespan_secs: u64,
+        event_count_max: usize,
+    ) -> DetectionEngine {
+        DetectionEngine::new_with_correlation_options(
+            rules,
+            None,
+            &EngineConfig::default(),
+            &BTreeMap::new(),
+            CorrelationOptions {
+                max_timespan_secs,
+                event_count_max,
+                ..CorrelationOptions::default()
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn correlation_event_count_emits_contributing_alerts_and_locks_base_rule() {
+        let rules = rules_with_correlations(
+            &[
+                ("a.yml", RULE_A_YAML),
+                ("corr.yml", EVENT_COUNT_CORRELATION),
+            ],
+            900,
+            100,
+        );
+        let mut engine = correlation_engine(&rules, 900, 100);
+        assert!(engine.has_correlations());
+        let base_id = Uuid::parse_str("11111111-1111-1111-1111-111111111111").unwrap();
+        let corr_id = Uuid::parse_str("55555555-5555-5555-5555-555555555555").unwrap();
+        assert!(engine.is_locked_rule(&base_id));
+
+        // Two events below the threshold: three detection alerts, no firing.
+        engine.put_events(vec![
+            timed_event(1, 1, serde_json::json!({})),
+            timed_event(1, 2, serde_json::json!({})),
+        ]);
+        engine.process_events();
+        let alerts = engine.get_alerts();
+        assert_eq!(alerts.iter().filter(|a| !a.is_correlation()).count(), 2);
+        assert_eq!(alerts.iter().filter(|a| a.is_correlation()).count(), 0);
+
+        // Third event fires the correlation with 3 contributing events.
+        engine.put_event(timed_event(1, 3, serde_json::json!({})));
+        engine.process_events();
+        let alerts = engine.get_alerts();
+        let corr: Vec<_> = alerts.iter().filter(|a| a.is_correlation()).collect();
+        assert_eq!(corr.len(), 1);
+        assert_eq!(corr[0].rule_id, corr_id);
+        let contributing = corr[0].contributing.as_ref().unwrap();
+        assert_eq!(contributing.len(), 3);
+        assert!(
+            contributing.iter().all(|a| a.rule_id == base_id),
+            "contributing alerts are the raw base-rule alerts"
+        );
+        assert!(corr[0].rule_path.is_some());
+
+        // Captured: later firings are ignored and the base rule is unlocked.
+        engine.mark_correlation_captured(&corr_id);
+        assert!(!engine.is_locked_rule(&base_id));
+        engine.put_event(timed_event(1, 4, serde_json::json!({})));
+        engine.process_events();
+        let alerts = engine.get_alerts();
+        assert!(
+            alerts.iter().all(|a| !a.is_correlation()),
+            "a captured correlation must not fire again"
+        );
+    }
+
+    #[test]
+    fn correlation_value_count_requires_distinct_values() {
+        let corr = r#"title: Many Users
+id: 66666666-6666-6666-6666-666666666666
+status: experimental
+correlation:
+  type: value_count
+  rules:
+    - 11111111-1111-1111-1111-111111111111
+  timespan: 5m
+  condition:
+    field: User
+    gte: 2
+"#;
+        let rules =
+            rules_with_correlations(&[("a.yml", RULE_A_YAML), ("corr.yml", corr)], 900, 100);
+        let mut engine = correlation_engine(&rules, 900, 100);
+
+        engine.put_events(vec![
+            timed_event(1, 1, serde_json::json!({ "User": "alice" })),
+            timed_event(1, 2, serde_json::json!({ "User": "alice" })),
+        ]);
+        engine.process_events();
+        let alerts = engine.get_alerts();
+        assert_eq!(alerts.iter().filter(|a| a.is_correlation()).count(), 0);
+
+        engine.put_event(timed_event(1, 3, serde_json::json!({ "User": "bob" })));
+        engine.process_events();
+        let alerts = engine.get_alerts();
+        let corr: Vec<_> = alerts.iter().filter(|a| a.is_correlation()).collect();
+        assert_eq!(corr.len(), 1);
+        assert_eq!(corr[0].contributing.as_ref().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn correlation_temporal_ordered_requires_a_then_b() {
+        let corr = r#"title: A then B
+id: 77777777-7777-4777-8777-777777777777
+status: experimental
+correlation:
+  type: temporal_ordered
+  rules:
+    - 11111111-1111-1111-1111-111111111111
+    - 22222222-2222-2222-2222-222222222222
+  timespan: 5m
+  condition:
+    gte: 2
+"#;
+        let rules = rules_with_correlations(
+            &[
+                ("a.yml", RULE_A_YAML),
+                ("b.yml", RULE_B_YAML),
+                ("corr.yml", corr),
+            ],
+            900,
+            100,
+        );
+
+        // B then A: wrong order, no firing.
+        let mut engine = correlation_engine(&rules, 900, 100);
+        engine.put_events(vec![
+            timed_event(2, 1, serde_json::json!({})),
+            timed_event(1, 2, serde_json::json!({})),
+        ]);
+        engine.process_events();
+        let alerts = engine.get_alerts();
+        assert_eq!(alerts.iter().filter(|a| a.is_correlation()).count(), 0);
+
+        // A then B, in a fresh window: fires with both events.
+        let mut engine = correlation_engine(&rules, 900, 100);
+        engine.put_events(vec![
+            timed_event(1, 3, serde_json::json!({})),
+            timed_event(2, 4, serde_json::json!({})),
+        ]);
+        engine.process_events();
+        let alerts = engine.get_alerts();
+        let corr: Vec<_> = alerts.iter().filter(|a| a.is_correlation()).collect();
+        assert_eq!(corr.len(), 1);
+        assert_eq!(corr[0].contributing.as_ref().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn correlation_absence_fires_on_advance_clock() {
+        let corr = r#"title: Missing B
+id: 88888888-8888-4888-8888-888888888888
+status: experimental
+correlation:
+  type: temporal
+  rules:
+    - rule_a
+    - rule_b
+  timespan: 5m
+  condition: rule_a and not rule_b
+"#;
+        let rules = rules_with_correlations(
+            &[
+                ("a.yml", RULE_A_YAML),
+                ("b.yml", RULE_B_YAML),
+                ("corr.yml", corr),
+            ],
+            900,
+            100,
+        );
+        let mut engine = correlation_engine(&rules, 900, 100);
+
+        let event = timed_event(1, 1, serde_json::json!({}));
+        let ts = event.event_time().unwrap();
+        engine.put_event(event);
+        engine.process_events();
+        let alerts = engine.get_alerts();
+        assert_eq!(alerts.iter().filter(|a| a.is_correlation()).count(), 0);
+
+        let emitted = engine.advance_correlation_clock(ts + 300 + 1);
+        assert_eq!(emitted.len(), 1);
+        assert!(emitted[0].is_correlation());
+        let contributing = emitted[0].contributing.as_ref().unwrap();
+        assert_eq!(contributing.len(), 1);
+        assert_eq!(
+            contributing[0].rule_id,
+            Uuid::parse_str("11111111-1111-1111-1111-111111111111").unwrap()
+        );
+    }
+
+    #[test]
+    fn correlation_capture_refused_when_buffer_evicted_the_event() {
+        let corr = r#"title: Burst Two
+id: 99999999-9999-4999-8999-999999999999
+status: experimental
+correlation:
+  type: event_count
+  rules:
+    - 11111111-1111-1111-1111-111111111111
+  timespan: 5m
+  condition:
+    gte: 2
+"#;
+        let rules =
+            rules_with_correlations(&[("a.yml", RULE_A_YAML), ("corr.yml", corr)], 900, 100);
+        // 1-second retention over a 5-minute correlation window: the first
+        // event is evicted from the raw-alert buffer while rsigma still
+        // references it.
+        let mut engine = correlation_engine(&rules, 1, 100);
+
+        engine.put_event(timed_event(1, 1, serde_json::json!({})));
+        engine.process_events();
+        assert_eq!(
+            engine
+                .get_alerts()
+                .iter()
+                .filter(|a| a.is_correlation())
+                .count(),
+            0
+        );
+
+        // An unrelated event at t+5 evicts the t+1 alert from the raw-alert
+        // buffer, while rsigma's 5-minute window still references it.
+        engine.put_event(timed_event(99, 5, serde_json::json!({})));
+        engine.process_events();
+        let _ = engine.get_alerts();
+
+        // The second A at t+10 fires with refs [t+1, t+10]: the capture must
+        // be refused, not truncated.
+        engine.put_event(timed_event(1, 10, serde_json::json!({})));
+        engine.process_events();
+        let alerts = engine.get_alerts();
+        assert_eq!(
+            alerts.iter().filter(|a| a.is_correlation()).count(),
+            0,
+            "a firing with an evicted contributing ref must be refused"
+        );
+    }
+
+    /// A firing resets its window: a captured sample fires exactly once on
+    /// replay, and a refused firing is followed by a fresh window rather than
+    /// re-firing on every later event.
+    #[test]
+    fn correlation_window_resets_after_a_firing() {
+        let corr = EVENT_COUNT_CORRELATION.replace("gte: 3", "gte: 2");
+        let rules =
+            rules_with_correlations(&[("a.yml", RULE_A_YAML), ("corr.yml", &corr)], 900, 100);
+        let mut engine = correlation_engine(&rules, 900, 100);
+        engine.put_events(
+            (1..=4)
+                .map(|s| timed_event(1, s, serde_json::json!({})))
+                .collect(),
+        );
+        engine.process_events();
+        let corr: Vec<_> = engine
+            .get_alerts()
+            .into_iter()
+            .filter(|a| a.is_correlation())
+            .collect();
+        assert_eq!(
+            corr.len(),
+            2,
+            "fires at the 2nd and 4th event, not at the 3rd"
+        );
+        assert!(
+            corr.iter()
+                .all(|c| c.contributing.as_ref().unwrap().len() == 2)
+        );
+    }
+
+    /// A window holding more events than `event_count_max` is refused instead
+    /// of being captured with only the newest refs.
+    #[test]
+    fn correlation_window_over_event_count_max_is_refused() {
+        let corr = r#"title: Two Users
+id: 66666666-6666-6666-6666-666666666666
+status: experimental
+correlation:
+  type: value_count
+  rules:
+    - 11111111-1111-1111-1111-111111111111
+  timespan: 5m
+  condition:
+    field: User
+    gte: 2
+"#;
+        let rules = rules_with_correlations(&[("a.yml", RULE_A_YAML), ("corr.yml", corr)], 900, 2);
+        let mut engine = correlation_engine(&rules, 900, 2);
+        engine.put_events(vec![
+            timed_event(1, 1, serde_json::json!({ "User": "alice" })),
+            timed_event(1, 2, serde_json::json!({ "User": "alice" })),
+            timed_event(1, 3, serde_json::json!({ "User": "bob" })),
+        ]);
+        engine.process_events();
+        assert_eq!(
+            engine
+                .get_alerts()
+                .iter()
+                .filter(|a| a.is_correlation())
+                .count(),
+            0,
+            "3 events in the window, event_count_max 2: the sample would be truncated"
+        );
+
+        // The same window under event_count_max 3 is captured whole.
+        let rules = rules_with_correlations(&[("a.yml", RULE_A_YAML), ("corr.yml", corr)], 900, 3);
+        let mut engine = correlation_engine(&rules, 900, 3);
+        engine.put_events(vec![
+            timed_event(1, 1, serde_json::json!({ "User": "alice" })),
+            timed_event(1, 2, serde_json::json!({ "User": "alice" })),
+            timed_event(1, 3, serde_json::json!({ "User": "bob" })),
+        ]);
+        engine.process_events();
+        let corr: Vec<_> = engine
+            .get_alerts()
+            .into_iter()
+            .filter(|a| a.is_correlation())
+            .collect();
+        assert_eq!(corr.len(), 1);
+        assert_eq!(corr[0].contributing.as_ref().unwrap().len(), 3);
+    }
+
+    /// A noisy base rule of one correlation must not evict the buffered
+    /// events of another correlation's base rule.
+    #[test]
+    fn correlation_noisy_base_rule_does_not_evict_another_rule() {
+        let noisy = r#"title: Per Host
+id: 66666666-6666-6666-6666-666666666666
+status: experimental
+correlation:
+  type: event_count
+  rules:
+    - 22222222-2222-2222-2222-222222222222
+  group-by:
+    - Host
+  timespan: 5m
+  condition:
+    gte: 2
+"#;
+        let corr = EVENT_COUNT_CORRELATION.replace("gte: 3", "gte: 2");
+        let rules = rules_with_correlations(
+            &[
+                ("a.yml", RULE_A_YAML),
+                ("b.yml", RULE_B_YAML),
+                ("corr.yml", &corr),
+                ("noisy.yml", noisy),
+            ],
+            900,
+            2,
+        );
+        let mut engine = correlation_engine(&rules, 900, 2);
+        let mut events = vec![timed_event(1, 1, serde_json::json!({}))];
+        // Five B events, one host each: the per-host correlation never fires.
+        events.extend(
+            (2..=6).map(|s| timed_event(2, s, serde_json::json!({ "Host": format!("h{s}") }))),
+        );
+        events.push(timed_event(1, 7, serde_json::json!({})));
+        engine.put_events(events);
+        engine.process_events();
+        let corr: Vec<_> = engine
+            .get_alerts()
+            .into_iter()
+            .filter(|a| a.is_correlation())
+            .collect();
+        assert_eq!(corr.len(), 1, "the first A survived the burst of B");
+        assert_eq!(corr[0].contributing.as_ref().unwrap().len(), 2);
+    }
+
+    /// One event matching the base rules of two correlations contributes to
+    /// each with that correlation's own base-rule alert.
+    #[test]
+    fn correlation_contributing_alert_is_the_correlations_own_base_rule() {
+        let rule_a2 = RULE_A_YAML
+            .replace("title: Rule A", "title: Rule A2")
+            .replace("name: rule_a", "name: rule_a2")
+            .replace(
+                "11111111-1111-1111-1111-111111111111",
+                "33333333-3333-3333-3333-333333333333",
+            );
+        let corr_a = EVENT_COUNT_CORRELATION.replace("gte: 3", "gte: 1");
+        let corr_a2 = EVENT_COUNT_CORRELATION
+            .replace("gte: 3", "gte: 1")
+            .replace(
+                "55555555-5555-5555-5555-555555555555",
+                "66666666-6666-6666-6666-666666666666",
+            )
+            .replace(
+                "11111111-1111-1111-1111-111111111111",
+                "33333333-3333-3333-3333-333333333333",
+            );
+        let rules = rules_with_correlations(
+            &[
+                ("a.yml", RULE_A_YAML),
+                ("a2.yml", &rule_a2),
+                ("corr_a.yml", &corr_a),
+                ("corr_a2.yml", &corr_a2),
+            ],
+            900,
+            100,
+        );
+        let mut engine = correlation_engine(&rules, 900, 100);
+        engine.put_event(timed_event(1, 1, serde_json::json!({})));
+        engine.process_events();
+        let corr: Vec<_> = engine
+            .get_alerts()
+            .into_iter()
+            .filter(|a| a.is_correlation())
+            .collect();
+        assert_eq!(corr.len(), 2);
+        let a = Uuid::parse_str("11111111-1111-1111-1111-111111111111").unwrap();
+        let a2 = Uuid::parse_str("33333333-3333-3333-3333-333333333333").unwrap();
+        for c in &corr {
+            let expected =
+                if c.rule_id == Uuid::parse_str("55555555-5555-5555-5555-555555555555").unwrap() {
+                    a
+                } else {
+                    a2
+                };
+            assert_eq!(c.contributing.as_ref().unwrap()[0].rule_id, expected);
+        }
+    }
+
+    /// Two correlations share a base rule: capturing one keeps it locked for
+    /// the other.
+    #[test]
+    fn correlation_shared_base_rule_stays_locked_until_both_are_captured() {
+        let other = EVENT_COUNT_CORRELATION.replace(
+            "55555555-5555-5555-5555-555555555555",
+            "66666666-6666-6666-6666-666666666666",
+        );
+        let rules = rules_with_correlations(
+            &[
+                ("a.yml", RULE_A_YAML),
+                ("corr.yml", EVENT_COUNT_CORRELATION),
+                ("other.yml", &other),
+            ],
+            900,
+            100,
+        );
+        let mut engine = correlation_engine(&rules, 900, 100);
+        let base = Uuid::parse_str("11111111-1111-1111-1111-111111111111").unwrap();
+        engine.mark_correlation_captured(
+            &Uuid::parse_str("55555555-5555-5555-5555-555555555555").unwrap(),
+        );
+        assert!(engine.is_locked_rule(&base));
+        engine.mark_correlation_captured(
+            &Uuid::parse_str("66666666-6666-6666-6666-666666666666").unwrap(),
+        );
+        assert!(!engine.is_locked_rule(&base));
+    }
+
+    /// `correlation_max_timespan` larger than `i64::MAX` must not wrap into a
+    /// negative retention that evicts every buffered alert.
+    #[test]
+    fn correlation_huge_max_timespan_keeps_the_buffer() {
+        let corr = EVENT_COUNT_CORRELATION.replace("gte: 3", "gte: 2");
+        let rules =
+            rules_with_correlations(&[("a.yml", RULE_A_YAML), ("corr.yml", &corr)], 900, 100);
+        let mut engine = correlation_engine(&rules, u64::MAX, 100);
+        engine.put_events(vec![
+            timed_event(1, 1, serde_json::json!({})),
+            timed_event(1, 2, serde_json::json!({})),
+        ]);
+        engine.process_events();
+        assert_eq!(
+            engine
+                .get_alerts()
+                .iter()
+                .filter(|a| a.is_correlation())
+                .count(),
+            1
+        );
+    }
+
+    /// Event stamped at `secs` (the auditd shape `event_time` reads: integer
+    /// epoch milliseconds).
+    fn wall_event(kind: u64, secs: i64) -> Event {
+        let json = serde_json::json!({ "event_id": kind, "stamp": { "timestamp": secs * 1000 } });
+        Event::new(json.clone(), json, b"raw".to_vec())
+    }
+
+    fn wall_now() -> i64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64
+    }
+
+    /// Live capture: a pending absence fires once the wall clock passes its
+    /// deadline, without waiting for a later event. A one-shot replay never
+    /// jumps to the wall clock.
+    #[test]
+    fn correlation_live_clock_fires_a_pending_absence() {
+        let corr = r#"title: Missing B
+id: 88888888-8888-4888-8888-888888888888
+status: experimental
+correlation:
+  type: temporal
+  rules:
+    - rule_a
+    - rule_b
+  timespan: 5m
+  condition: rule_a and not rule_b
+"#;
+        let rules = rules_with_correlations(
+            &[
+                ("a.yml", RULE_A_YAML),
+                ("b.yml", RULE_B_YAML),
+                ("corr.yml", corr),
+            ],
+            900,
+            100,
+        );
+        let a_ten_minutes_ago = wall_event(1, wall_now() - 600);
+
+        let mut one_shot = correlation_engine(&rules, 900, 100);
+        one_shot.put_event(a_ten_minutes_ago.clone());
+        one_shot.process_events();
+        assert!(one_shot.get_alerts().iter().all(|a| !a.is_correlation()));
+
+        let mut live = correlation_engine(&rules, 900, 100);
+        live.set_live_correlation_clock(true);
+        live.put_event(a_ten_minutes_ago);
+        live.process_events();
+        let corr: Vec<_> = live
+            .get_alerts()
+            .into_iter()
+            .filter(|a| a.is_correlation())
+            .collect();
+        assert_eq!(corr.len(), 1);
+        assert_eq!(corr[0].contributing.as_ref().unwrap().len(), 1);
+    }
+
+    /// An event stamped far in the future does not drag the correlation
+    /// clock forward and evict the buffered alerts.
+    #[test]
+    fn correlation_future_event_time_is_clamped() {
+        let corr = EVENT_COUNT_CORRELATION.replace("gte: 3", "gte: 2");
+        let rules =
+            rules_with_correlations(&[("a.yml", RULE_A_YAML), ("corr.yml", &corr)], 900, 100);
+        let mut engine = correlation_engine(&rules, 900, 100);
+        let now = wall_now();
+        engine.put_events(vec![
+            wall_event(1, now - 30),
+            wall_event(99, now + 86_400),
+            wall_event(1, now),
+        ]);
+        engine.process_events();
+        assert_eq!(
+            engine
+                .get_alerts()
+                .iter()
+                .filter(|a| a.is_correlation())
+                .count(),
+            1,
+            "the first A is still buffered"
+        );
+    }
+
+    /// The replay clock advances past the absence grace too, and only the
+    /// correlations the entry names are evaluated.
+    #[test]
+    fn replay_honours_absence_grace_and_compiles_only_the_named_correlation() {
+        let absence = r#"title: Missing B
+id: 88888888-8888-4888-8888-888888888888
+status: experimental
+correlation:
+  type: temporal
+  rules:
+    - rule_a
+    - rule_b
+  timespan: 5m
+  condition: rule_a and not rule_b
+rsigma.absence_grace: 10m
+"#;
+        let burst = EVENT_COUNT_CORRELATION.replace("gte: 3", "gte: 1");
+        let rules = rules_with_correlations(
+            &[
+                ("a.yml", RULE_A_YAML),
+                ("b.yml", RULE_B_YAML),
+                ("absence.yml", absence),
+                ("burst.yml", &burst),
+            ],
+            3600,
+            100,
+        );
+        let (engine, failed) = DetectionEngine::new_lenient(&rules).unwrap();
+        assert!(failed.is_empty());
+        let absence_id = Uuid::parse_str("88888888-8888-4888-8888-888888888888").unwrap();
+        let events = vec![timed_event(1, 1, serde_json::json!({}))];
+
+        let only_absence: HashSet<Uuid> = std::iter::once(absence_id).collect();
+        let corr: Vec<_> = engine
+            .evaluate_with_correlations(&events, 0, &only_absence)
+            .into_iter()
+            .filter(|a| a.is_correlation())
+            .collect();
+        assert_eq!(
+            corr.len(),
+            1,
+            "fires past timespan + grace; burst not compiled"
+        );
+        assert_eq!(corr[0].rule_id, absence_id);
+    }
+
+    /// One batch delivers each source in turn (an initial drain reads a whole
+    /// channel, then the next one). The correlation sees the batch in event
+    /// time: B's recent hit must not evict its older hit before A's older
+    /// event arrives, or the firing pairs events farther apart than the
+    /// timespan.
+    #[test]
+    fn correlation_batch_is_merged_by_event_time() {
+        let corr = r#"title: A then B
+id: 99999999-9999-4999-8999-999999999999
+status: experimental
+correlation:
+  type: temporal_ordered
+  rules:
+    - rule_a
+    - rule_b
+  timespan: 5m
+  condition:
+    gte: 2
+"#;
+        let rules = rules_with_correlations(
+            &[
+                ("a.yml", RULE_A_YAML),
+                ("b.yml", RULE_B_YAML),
+                ("corr.yml", corr),
+            ],
+            900,
+            100,
+        );
+        let mut engine = correlation_engine(&rules, 900, 100);
+        let t = wall_now() - 3600;
+        // Channel B drained first, then channel A.
+        engine.put_events(vec![
+            wall_event(2, t + 2),
+            wall_event(2, t + 402),
+            wall_event(1, t),
+            wall_event(1, t + 400),
+        ]);
+        engine.process_events();
+        let corr: Vec<_> = engine
+            .get_alerts()
+            .into_iter()
+            .filter(|a| a.is_correlation())
+            .collect();
+        assert!(!corr.is_empty());
+        let times: Vec<i64> = corr[0]
+            .contributing
+            .as_ref()
+            .unwrap()
+            .iter()
+            .filter_map(|a| a.event_time())
+            .collect();
+        assert_eq!(times, vec![t, t + 2], "the first A and the first B");
+    }
+
+    /// A replay is not bound by the wall clock: a fresh sample captured east
+    /// of UTC, whose dateless lines read in UTC land up to hours ahead of now,
+    /// still replays.
+    #[test]
+    fn replay_accepts_events_ahead_of_the_wall_clock() {
+        let rules = rules_with_correlations(
+            &[
+                ("a.yml", RULE_A_YAML),
+                ("corr.yml", EVENT_COUNT_CORRELATION),
+            ],
+            900,
+            100,
+        );
+        let (engine, failed) = DetectionEngine::new_lenient(&rules).unwrap();
+        assert!(failed.is_empty());
+        let corr_id = Uuid::parse_str("55555555-5555-5555-5555-555555555555").unwrap();
+        let hour_ahead = wall_now() + 3600;
+        let events: Vec<Event> = (0..3).map(|i| wall_event(1, hour_ahead + i)).collect();
+        let ids: HashSet<Uuid> = std::iter::once(corr_id).collect();
+        let corr: Vec<_> = engine
+            .evaluate_with_correlations(&events, hour_ahead, &ids)
+            .into_iter()
+            .filter(|a| a.is_correlation())
+            .collect();
+        assert_eq!(corr.len(), 1);
+        assert_eq!(corr[0].contributing.as_ref().unwrap().len(), 3);
+    }
+
+    /// Without a compiled correlation (lenient constructor), an internal base
+    /// rule still emits no alert of its own.
+    #[test]
+    fn internal_base_rule_is_silent_without_correlation_state() {
+        let multi = format!("{RULE_A_YAML}---\n{EVENT_COUNT_CORRELATION}");
+        let rules = rules_with_correlations(&[("combo.yml", &multi)], 900, 100);
+        let (mut engine, failed) = DetectionEngine::new_lenient(&rules).unwrap();
+        assert!(failed.is_empty());
+        engine.put_event(timed_event(1, 1, serde_json::json!({})));
+        engine.process_events();
+        assert!(engine.get_alerts().is_empty());
+    }
+
+    #[test]
+    fn correlation_internal_base_rule_emits_no_detection_alert() {
+        let multi = format!("{RULE_A_YAML}---\n{EVENT_COUNT_CORRELATION}");
+        let rules = rules_with_correlations(&[("combo.yml", &multi)], 900, 100);
+        let mut engine = correlation_engine(&rules, 900, 100);
+        let base_id = Uuid::parse_str("11111111-1111-1111-1111-111111111111").unwrap();
+        assert!(engine.is_locked_rule(&base_id));
+
+        engine.put_event(timed_event(1, 1, serde_json::json!({})));
+        engine.process_events();
+        let alerts = engine.get_alerts();
+        assert!(
+            alerts.is_empty(),
+            "internal base rule alerts are not emitted: {alerts:?}"
+        );
+
+        engine.put_events(vec![
+            timed_event(1, 2, serde_json::json!({})),
+            timed_event(1, 3, serde_json::json!({})),
+        ]);
+        engine.process_events();
+        let alerts = engine.get_alerts();
+        let corr: Vec<_> = alerts.iter().filter(|a| a.is_correlation()).collect();
+        assert_eq!(corr.len(), 1);
+        assert_eq!(corr[0].contributing.as_ref().unwrap().len(), 3);
     }
 
     #[test]

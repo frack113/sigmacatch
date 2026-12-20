@@ -1,0 +1,38 @@
+title: Correlation - Windows Logon Event ID Percentile (Value Percentile)
+id: 502deb0e-01a3-4c7f-a91d-e70cde4bd58e
+status: experimental
+description: |
+    Fires when the 50th percentile of the EventID of logon events for one
+    account falls strictly between 4624 and 4625 within five minutes. A lone
+    event sits on a bound and does not fire; a 4624 plus a 4625 gives 4624.5.
+author: sigmacatch
+date: 2026-12-20
+correlation:
+    type: value_percentile
+    rules:
+        - win_logon_event_value_percentile
+    group-by:
+        - Event.EventData.TargetUserName
+    timespan: 5m
+    condition:
+        field: Event.System.EventID
+        percentile: 50
+        gt: 4624
+        lt: 4625
+falsepositives:
+    - Normal failed then successful logon activity
+level: low
+---
+title: Windows Logon Event (Value Percentile)
+name: win_logon_event_value_percentile
+id: 05c561cc-9fe9-4e23-ad92-3cdbdcd1e00d
+description: Matches Windows Security logon (4624) and failed logon (4625) events.
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID:
+            - 4624
+            - 4625
+    condition: selection

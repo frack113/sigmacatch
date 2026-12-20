@@ -83,13 +83,17 @@ pub fn committed_rule_ids(dir: &Path, format: DataFormat) -> Vec<Uuid> {
             let Some(info) = InfoYml::load(&path).ok() else {
                 return Vec::new();
             };
-            let Some(sample) = resolve_entry_data_file(&path, &info) else {
+            let Some(samples) = resolve_entry_data_files(&path, &info) else {
                 return Vec::new();
             };
-            let matches_format = sample
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case(format.ext()));
-            if !matches_format || !data_file_present(&sample) {
+            let usable = !samples.is_empty()
+                && samples.iter().all(|sample| {
+                    sample
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case(format.ext()))
+                        && data_file_present(sample)
+                });
+            if !usable {
                 return Vec::new();
             }
             info.rules.iter().map(|rule| rule.id).collect()
@@ -148,19 +152,31 @@ pub fn resolve_declared_path(base: &Path, declared: &str) -> Option<PathBuf> {
     None
 }
 
-/// Data file of one `info.yml`: the path declared by its first resolving test
-/// case, else `<rule_id>.<ext>` next to `info.yml` for a pre-6471 entry that
-/// names its data file only by rule id.
-pub fn resolve_entry_data_file(info_path: &Path, info: &InfoYml) -> Option<PathBuf> {
+/// Every data file of one `info.yml`: the paths declared by its first test case
+/// that resolves all of them, else `<rule_id>.<ext>` next to `info.yml` for a
+/// pre-6471 entry that names its data file only by rule id.
+///
+/// A test case with a `path` list yields one entry per declared path; the entry
+/// only counts as present when every file of the list is there.
+pub fn resolve_entry_data_files(info_path: &Path, info: &InfoYml) -> Option<Vec<PathBuf>> {
     let dir = info_path.parent()?;
-    if let Some(declared) = info
-        .test_cases
-        .iter()
-        .find_map(|case| resolve_declared_path(dir, &case.path))
-    {
+    if let Some(declared) = info.test_cases.iter().find_map(|case| {
+        case.path
+            .paths()
+            .iter()
+            .map(|declared| resolve_declared_path(dir, declared))
+            .collect::<Option<Vec<PathBuf>>>()
+    }) {
         return Some(declared);
     }
-    resolve_data_file(dir, &info.rules.first()?.id)
+    resolve_data_file(dir, &info.rules.first()?.id).map(|path| vec![path])
+}
+
+/// First data file of one `info.yml` (see [`resolve_entry_data_files`]).
+pub fn resolve_entry_data_file(info_path: &Path, info: &InfoYml) -> Option<PathBuf> {
+    resolve_entry_data_files(info_path, info)?
+        .into_iter()
+        .next()
 }
 
 /// Recursively list every parsable `info.yml` under `dir`, sorted.
@@ -293,6 +309,47 @@ mod tests {
     /// Coverage follows the declared sample: an entry whose `path` names a file
     /// other than `<rule_id>.<ext>` still counts, and so does every rule it
     /// lists. Only a sample of the asked-for format counts.
+    #[test]
+    fn committed_ids_need_every_file_of_a_path_list() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().join("regression_data");
+        let dir = base.join("rules").join("corr");
+        std::fs::create_dir_all(&dir).unwrap();
+        let id = Uuid::new_v4();
+        let mut info = InfoYml::new(
+            &id,
+            1,
+            "regression_data/rules/corr/Security.evtx",
+            "tester",
+            "N/A",
+            &sigma_regression::info::TestConfig {
+                test_type: "evtx".to_string(),
+                provider: "Microsoft-Windows-Security-Auditing".to_string(),
+            },
+        );
+        info.test_cases[0].path = sigma_regression::info::SamplePath::from(vec![
+            "regression_data/rules/corr/Security.evtx".to_string(),
+            "regression_data/rules/corr/System.evtx".to_string(),
+        ]);
+        info.save(&dir.join("info.yml")).unwrap();
+        std::fs::write(dir.join("Security.evtx"), b"ElfFile\0rest").unwrap();
+
+        assert!(
+            committed_rule_ids(&base, DataFormat::Evtx).is_empty(),
+            "a half-written correlation entry is not covered"
+        );
+        let info_path = dir.join("info.yml");
+        let loaded = InfoYml::load(&info_path).unwrap();
+        assert!(resolve_entry_data_files(&info_path, &loaded).is_none());
+
+        std::fs::write(dir.join("System.evtx"), b"ElfFile\0rest").unwrap();
+        assert_eq!(committed_rule_ids(&base, DataFormat::Evtx), vec![id]);
+        assert_eq!(
+            resolve_entry_data_files(&info_path, &loaded).map(|f| f.len()),
+            Some(2)
+        );
+    }
+
     #[test]
     fn committed_ids_resolve_the_declared_sample() {
         let tmp = tempfile::tempdir().unwrap();

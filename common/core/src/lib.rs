@@ -24,6 +24,12 @@ pub mod config;
 /// EVTX file parsing (cross-platform).
 pub mod evtx_reader;
 
+/// Event-time extraction shared by the live runner and `regressiondata-check`.
+pub mod event_time;
+
+/// RFC3164 syslog line reader (platform-neutral, shared with the validator).
+pub mod syslog_reader;
+
 /// Logging bootstrap shared by the collector and `regressiondata-check`.
 pub mod logging;
 

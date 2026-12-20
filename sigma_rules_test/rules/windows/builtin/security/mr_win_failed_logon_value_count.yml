@@ -1,0 +1,31 @@
+title: Correlation - Windows Failed Logons Across Accounts (Value Count)
+id: 33aaceaf-46a0-4a56-b17e-553cb73aedb7
+status: experimental
+description: Fires when Windows failed logon events (4625) target two or more distinct accounts on the same computer within five minutes.
+author: sigmacatch
+date: 2026-12-20
+correlation:
+    type: value_count
+    rules:
+        - win_failed_logon_value_count
+    group-by:
+        - Event.System.Computer
+    timespan: 5m
+    condition:
+        field: Event.EventData.TargetUserName
+        gte: 2
+falsepositives:
+    - Typo or stale account name in an automation
+level: medium
+---
+title: Windows Failed Logon (Value Count)
+name: win_failed_logon_value_count
+id: 7d9e07f0-bebd-418b-803d-94752c80927c
+description: Matches a Windows Security failed logon event (4625).
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 4625
+    condition: selection

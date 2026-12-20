@@ -29,6 +29,7 @@
 //!     event_json: std::sync::Arc::new(json!({"event_id": 4624})),
 //!     event_raw: std::sync::Arc::new(b"raw".to_vec()),
 //!     event_json_raw_all: None,
+//!     contributing: None,
 //! };
 //! assert_eq!(Product::Windows.as_str(), "windows");
 //! # Ok(())
@@ -268,13 +269,18 @@ fn resolve_logsource_fields(json: &Value, service: Option<&str>) -> LogsourceFie
         // `service: sysmon` + `product: windows` pruning still applies.
         .filter(|c| !is_registry_subcategory(c));
 
-    // Classic PowerShell categories (ps_classic_start / ps_classic_script) are
-    // detected by Sigma rules via the generic `Data` field, but rsigma has no
-    // dedicated powershell_classic field mapping and would resolve `Data` to a
-    // literal (missing) JSON path. Surface the EventData content under `Data`
-    // so `Data|contains` matching works.
+    // Classic PowerShell rules match the generic `Data` field, which the
+    // Windows field pipeline maps to `Event.EventData.Data`. The classic
+    // events carry unnamed <Data> elements (`Data0`, `Data1`, …) instead, so
+    // their joined text is surfaced under that path for `Data|contains`.
     let ps_data = match &category {
-        Some(c) if c == "ps_classic_start" || c == "ps_classic_script" => eventdata_to_string(json),
+        Some(c)
+            if c == "ps_classic_start"
+                || c == "ps_classic_provider_start"
+                || c == "ps_classic_script" =>
+        {
+            eventdata_to_string(json)
+        }
         _ => None,
     };
 
@@ -297,8 +303,17 @@ fn with_injected_logsource(mut json: Value, product: &str, service: Option<&str>
         if let Some(c) = fields.category {
             map.insert("category".into(), Value::String(c));
         }
-        if let Some(d) = fields.ps_data {
-            map.insert("Data".into(), Value::String(d));
+        if let Some(d) = fields.ps_data
+            && let Some(Value::Object(event)) = map.get_mut("Event")
+        {
+            let eventdata = event
+                .entry("EventData")
+                .or_insert_with(|| Value::Object(Map::new()));
+            if let Value::Object(eventdata) = eventdata
+                && !eventdata.contains_key("Data")
+            {
+                eventdata.insert("Data".into(), Value::String(d));
+            }
         }
     }
     json
@@ -1211,9 +1226,18 @@ pub struct Alert {
     /// For Winevt: single entry (the original event).
     /// Populated by collectors that group multiple records (e.g., auditd).
     pub event_json_raw_all: Option<Arc<Vec<Value>>>,
+    /// Base-rule alerts whose events triggered this correlation firing, when
+    /// this alert is a correlation result; `None` for a plain detection alert.
+    pub contributing: Option<Vec<Alert>>,
 }
 
 impl Alert {
+    /// True when this alert was produced by a correlation rule rather than a
+    /// detection rule.
+    pub fn is_correlation(&self) -> bool {
+        self.contributing.is_some()
+    }
+
     /// Channel extracted from the event System section (empty when absent).
     pub fn channel(&self) -> &str {
         self.event_json
@@ -2096,6 +2120,7 @@ mod tests {
             event_json: event.event_json.clone(),
             event_raw: event.event_raw,
             event_json_raw_all: None,
+            contributing: None,
         };
 
         assert!(

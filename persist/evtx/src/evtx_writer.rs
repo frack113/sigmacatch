@@ -115,6 +115,201 @@ fn write_evtx_from_xml_with_time_inner(
         .map_err(|e| WriterError::Invalid(format!("Failed to write EVTX {}: {e}", path.display())))
 }
 
+/// Write a multi-record EVTX file from several event XMLs (pure-Rust writer).
+///
+/// Records are packed sequentially into 64 KiB chunks (as many chunks as
+/// needed), with their own record id and the timestamp embedded in their XML.
+/// A single record produces the same bytes as [`write_evtx_from_xml`].
+pub(crate) fn write_evtx_records_from_xml(records: &[(&str, u64)], path: &Path) -> Result<()> {
+    if records.is_empty() {
+        return Err(WriterError::Invalid(
+            "no records to write to EVTX".to_string(),
+        ));
+    }
+    for (_, record_id) in records {
+        if *record_id == 0 || *record_id == u64::MAX {
+            return Err(WriterError::Invalid(format!(
+                "record_id must be in 1..=u64::MAX-1, got {record_id}"
+            )));
+        }
+    }
+
+    let mut encoded = Vec::with_capacity(records.len());
+    for (xml, record_id) in records {
+        let doc = Document::parse(xml)
+            .map_err(|e| WriterError::Invalid(format!("Failed to parse Winevt XML: {e}")))?;
+        let filetime = filetime_from_doc(&doc)?;
+        encoded.push(EncodedRecord::from_doc(*record_id, filetime, &doc)?);
+    }
+
+    // Pack records into as many 64 KiB chunks as needed. A record that does
+    // not fit the current chunk starts a new one; one too large for an empty
+    // chunk is an error.
+    let mut chunks: Vec<[u8; CHUNK_SIZE]> = Vec::new();
+    let mut current: Vec<&EncodedRecord> = Vec::new();
+    for record in &encoded {
+        current.push(record);
+        if build_multi_chunk(&current).is_err() {
+            current.pop();
+            if current.is_empty() {
+                // Rebuild alone so the error names the oversized record.
+                build_multi_chunk(&[record])?;
+                return Err(WriterError::Invalid(
+                    "EVTX record could not be packed into a chunk".to_string(),
+                ));
+            }
+            chunks.push(build_multi_chunk(&current)?);
+            current.clear();
+            current.push(record);
+            build_multi_chunk(&current)?;
+        }
+    }
+    if !current.is_empty() {
+        chunks.push(build_multi_chunk(&current)?);
+    }
+    if chunks.is_empty() {
+        return Err(WriterError::Invalid(
+            "no chunks produced for EVTX".to_string(),
+        ));
+    }
+
+    let last_record_id = encoded.iter().map(|r| r.record_id).max().unwrap_or(1);
+    let mut out = Vec::with_capacity(FILE_HEADER_SIZE + chunks.len() * CHUNK_SIZE);
+    out.extend_from_slice(&build_file_header_with_chunks(
+        last_record_id,
+        chunks.len() as u16,
+    ));
+    for chunk in &chunks {
+        out.extend_from_slice(chunk);
+    }
+    std::fs::write(path, out)
+        .map_err(|e| WriterError::Invalid(format!("Failed to write EVTX {}: {e}", path.display())))
+}
+
+/// One encoded record, ready to be placed in a chunk.
+struct EncodedRecord {
+    record_id: u64,
+    filetime: u64,
+    binxml: Vec<u8>,
+    refs: Vec<(usize, String)>,
+    names: Vec<String>,
+}
+
+impl EncodedRecord {
+    fn from_doc(record_id: u64, filetime: u64, doc: &Document) -> Result<Self> {
+        let root = doc.root_element();
+        if root.tag_name().name() != "Event" {
+            return Err(WriterError::Invalid(format!(
+                "expected <Event> root element, got <{}>",
+                root.tag_name().name()
+            )));
+        }
+        let mut encoder = Encoder::default();
+        encoder.encode_element(root)?;
+
+        let def_body_len = 4 + encoder.out.len() + 1;
+        let mut binxml = Vec::with_capacity(14 + 4 + 16 + 4 + def_body_len + 4 + 1);
+        binxml.extend_from_slice(&[0x0f, 0x01, 0x01, 0x00]);
+        binxml.extend_from_slice(&[0x0c, 0x01]);
+        binxml.extend_from_slice(&TEMPLATE_ID.to_le_bytes());
+        binxml.extend_from_slice(&0u32.to_le_bytes()); // patched at placement
+        binxml.extend_from_slice(&0u32.to_le_bytes()); // next template offset
+        binxml.extend_from_slice(&TEMPLATE_GUID);
+        binxml.extend_from_slice(&(def_body_len as u32).to_le_bytes());
+        binxml.extend_from_slice(&[0x0f, 0x01, 0x01, 0x00]);
+        binxml.extend_from_slice(&encoder.out);
+        binxml.push(0x00);
+        binxml.extend_from_slice(&0u32.to_le_bytes());
+
+        Ok(Self {
+            record_id,
+            filetime,
+            binxml,
+            refs: encoder.refs,
+            names: encoder.names,
+        })
+    }
+}
+
+/// Build one chunk holding `records` in order. Errors when the records or
+/// their string table do not fit in a 64 KiB chunk.
+fn build_multi_chunk(records: &[&EncodedRecord]) -> Result<[u8; CHUNK_SIZE]> {
+    // Lay out records first so each template definition offset is known.
+    let mut layout: Vec<(usize, usize, usize)> = Vec::with_capacity(records.len());
+    let mut cursor = RECORD_START;
+    let mut all_names: Vec<String> = Vec::new();
+    let mut seen_names: HashSet<String> = HashSet::new();
+    for rec in records {
+        let record_size = align8(RECORD_HEADER_SIZE + 4 + rec.binxml.len());
+        let free = cursor + record_size;
+        if free > CHUNK_SIZE {
+            return Err(WriterError::Invalid(format!(
+                "EVTX record too large ({} bytes) for a {CHUNK_SIZE}-byte chunk",
+                record_size
+            )));
+        }
+        layout.push((cursor, record_size, cursor + RECORD_HEADER_SIZE));
+        cursor = free;
+        for name in &rec.names {
+            if seen_names.insert(name.clone()) {
+                all_names.push(name.clone());
+            }
+        }
+    }
+    let free_space_offset = cursor;
+    let string_table_offset = free_space_offset;
+
+    let mut chunk = [0u8; CHUNK_SIZE];
+    let first_id = records.iter().map(|r| r.record_id).min().unwrap_or(1);
+    let last_id = records.iter().map(|r| r.record_id).max().unwrap_or(1);
+    // Same convention as the single-record writer (record start + header),
+    // applied to the last record of the chunk.
+    let last_record_offset = layout
+        .last()
+        .map_or(RECORD_START + RECORD_HEADER_SIZE, |(_, _, data)| *data);
+    chunk[..8].copy_from_slice(b"ElfChnk\x00");
+    put_u64(&mut chunk, 8, first_id);
+    put_u64(&mut chunk, 16, last_id);
+    put_u64(&mut chunk, 24, first_id);
+    put_u64(&mut chunk, 32, last_id);
+    put_u32(&mut chunk, 40, CHUNK_HEADER_FIELD_SIZE);
+    put_u32(&mut chunk, 44, last_record_offset as u32);
+    put_u32(&mut chunk, 48, free_space_offset as u32);
+    put_u32(&mut chunk, 52, 0);
+
+    let mut binxml_offsets: Vec<(usize, usize)> = Vec::with_capacity(records.len());
+    for (rec, (start, record_size, binxml_offset)) in records.iter().zip(layout.iter()) {
+        let mut binxml = rec.binxml.clone();
+        put_u32(&mut binxml, 10, *binxml_offset as u32 + TEMPLATE_DEF_DELTA);
+        let record = &mut chunk[*start..*start + *record_size];
+        record[..4].copy_from_slice(b"\x2a\x2a\x00\x00");
+        put_u32(record, 4, *record_size as u32);
+        put_u64(record, 8, rec.record_id);
+        put_u64(record, 16, rec.filetime);
+        record[RECORD_HEADER_SIZE..RECORD_HEADER_SIZE + binxml.len()].copy_from_slice(&binxml);
+        binxml_offsets.push((*binxml_offset, rec.refs.len()));
+    }
+
+    let names = build_string_table(&mut chunk, string_table_offset, &all_names)?;
+    for (rec, (binxml_offset, _)) in records.iter().zip(binxml_offsets.iter()) {
+        for (pos, name) in &rec.refs {
+            let offset = names.get(name).ok_or_else(|| {
+                WriterError::Invalid(format!("missing string table entry {name}"))
+            })?;
+            let abs = *binxml_offset + TEMPLATE_INSTANCE_PREFIX + pos;
+            put_u32(&mut chunk[..], abs, (string_table_offset + *offset) as u32);
+        }
+    }
+
+    let events_checksum = crc32fast::hash(&chunk[CHUNK_HEADER_SIZE..free_space_offset]);
+    put_u32(&mut chunk, 56, events_checksum);
+    let mut header_crc = crc32fast::Hasher::new();
+    header_crc.update(&chunk[..120]);
+    header_crc.update(&chunk[128..CHUNK_HEADER_SIZE]);
+    put_u32(&mut chunk, 124, header_crc.finalize());
+    Ok(chunk)
+}
+
 /// Extract a FILETIME (100ns ticks since 1601) from the event's
 /// `TimeCreated SystemTime`; falls back to the current time when absent or
 /// malformed so the record header always carries a parseable timestamp.
@@ -278,14 +473,20 @@ fn parse_timezone(bytes: &[u8], read_u16: &impl Fn(usize) -> Result<u16>) -> Res
 }
 
 fn build_file_header(record_id: u64) -> [u8; FILE_HEADER_SIZE] {
+    build_file_header_with_chunks(record_id, 1)
+}
+
+fn build_file_header_with_chunks(record_id: u64, chunk_count: u16) -> [u8; FILE_HEADER_SIZE] {
     let mut header = [0u8; FILE_HEADER_SIZE];
     header[..8].copy_from_slice(b"ElfFile\x00");
+    // Offset 8 is the first chunk number (0); offset 16 the last one.
+    put_u64(&mut header, 16, u64::from(chunk_count.saturating_sub(1)));
     put_u64(&mut header, 24, record_id + 1);
     put_u32(&mut header, 32, 128);
     put_u16(&mut header, 36, 1);
     put_u16(&mut header, 38, 3);
     put_u16(&mut header, 40, 4096);
-    put_u16(&mut header, 42, 1);
+    put_u16(&mut header, 42, chunk_count);
     let checksum = crc32fast::hash(&header[..120]);
     put_u32(&mut header, 124, checksum);
     header
@@ -589,6 +790,77 @@ mod tests {
             hash = hash.wrapping_mul(65599).wrapping_add(u32::from(*unit));
         }
         assert_eq!(hash16(&utf16), (hash & 0xFFFF) as u16);
+    }
+
+    /// A sample larger than one 64 KiB chunk spans several chunks: every
+    /// record comes back in order, and the file header names the last chunk.
+    #[test]
+    fn multi_chunk_roundtrip_preserves_all_records() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.evtx");
+        let padding = "x".repeat(1024);
+        let xmls: Vec<String> = (0..150)
+            .map(|i| {
+                SAMPLE_XML.replace(
+                    "<EventID>106</EventID>",
+                    &format!("<EventID>{i}</EventID><Keywords>{padding}</Keywords>"),
+                )
+            })
+            .collect();
+        let records: Vec<(&str, u64)> = xmls
+            .iter()
+            .enumerate()
+            .map(|(i, xml)| (xml.as_str(), i as u64 + 1))
+            .collect();
+        write_evtx_records_from_xml(&records, &path).unwrap();
+
+        let bytes = std::fs::read(&path).unwrap();
+        let chunk_count = u16::from_le_bytes([bytes[42], bytes[43]]);
+        assert!(chunk_count > 1, "150 KiB of records needs several chunks");
+        let last_chunk = u64::from_le_bytes(bytes[16..24].try_into().unwrap());
+        assert_eq!(last_chunk, u64::from(chunk_count - 1));
+        assert_eq!(
+            bytes.len(),
+            FILE_HEADER_SIZE + usize::from(chunk_count) * CHUNK_SIZE
+        );
+
+        let mut parser = evtx::EvtxParser::from_path(&path).unwrap();
+        let parsed: Vec<_> = parser
+            .records()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        assert_eq!(parsed.len(), 150);
+        for (i, record) in parsed.iter().enumerate() {
+            assert_eq!(record.event_record_id, i as u64 + 1);
+            assert!(record.data.contains(&format!("<EventID>{i}</EventID>")));
+        }
+    }
+
+    #[test]
+    fn multi_record_roundtrip_preserves_all_records() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.evtx");
+        let xml2 = SAMPLE_XML.replace("<EventID>106</EventID>", "<EventID>107</EventID>");
+        write_evtx_records_from_xml(&[(SAMPLE_XML, 1), (&xml2, 2)], &path).unwrap();
+
+        let mut parser = evtx::EvtxParser::from_path(&path).unwrap();
+        let records: Vec<_> = parser
+            .records()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0].event_record_id, 1);
+        assert_eq!(records[1].event_record_id, 2);
+        assert!(
+            std::str::from_utf8(records[0].data.as_bytes())
+                .unwrap()
+                .contains("<EventID>106</EventID>")
+        );
+        assert!(
+            std::str::from_utf8(records[1].data.as_bytes())
+                .unwrap()
+                .contains("<EventID>107</EventID>")
+        );
     }
 
     #[test]
