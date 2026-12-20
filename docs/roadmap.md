@@ -34,6 +34,12 @@ not a commitment, just the current intent.
   case that declares a field-mapping pipeline or a Sigma filter is never
   replayed with them, so it cannot be replayed faithfully. See also the
   global-filter item under [Sigma specification](#sigma-specification).
+- Close the parity gaps between `regressiondata-check` and the SigmaHQ
+  runner ([#210](https://github.com/frack113/sigmacatch/issues/210)): legacy
+  `info.yml` schema until #6471 lands, an entry with no `test_cases`,
+  per-test-case counts in the JSON, the rule directories loaded, and the
+  `Mimikatz Use` double count of evtx-sigma-checker. Measured parity is in
+  [regressiondata-check](user/regressiondata-check.md#parity-with-the-sigmahq-runner).
 - Find why `EvtExportLog` sometimes exports no record
   ([#208](https://github.com/frack113/sigmacatch/issues/208)). On one Windows
   correlation capture, the `record_id_selector` query returned a valid file
@@ -109,6 +115,17 @@ be spec-complete.
   through serde_yaml with no change; the taxonomy split
   ([#226](https://github.com/SigmaHQ/sigma-specification/pull/226)) is
   documentation-only.
+
+## Distribution
+
+- Let a first-time user clone SigmaHQ without an SSH key: an anonymous,
+  read-only `https://` `sigma_repo_url`
+  ([#211](https://github.com/frack113/sigmacatch/issues/211)). Today the
+  Discover path in [Getting started](getting-started.md) clones it with `git`
+  and runs offline.
+- Authenticode-sign the Windows release executables, so SmartScreen does not
+  block a first run ([#212](https://github.com/frack113/sigmacatch/issues/212)).
+  The kernel driver stays unsigned and lab-only.
 
 ## Codebase organization
 
