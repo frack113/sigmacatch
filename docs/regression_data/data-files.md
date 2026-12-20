@@ -37,20 +37,20 @@ entry may name its sample anything, as long as `test_cases[].path` points at it.
 RecordID from the live log, short-backoff retries) or, for record-id-less
 events, by the pure-Rust writer in `sigmacatch-output-evtx` (used through
 `sigmacatch-output-regression`, deterministic, no retry). The exported file is
-**validated** (re-parse ≥ 1 record); an empty/corrupt export (event rotated
-out between collection and export) is an error: the pipeline skips the rule
-for that cycle (no commit) and re-captures it later.
+**validated** (re-parse ≥ 1 record); an empty/corrupt export of a record
+still in the channel is an error: the pipeline skips the rule for that cycle
+(no commit) and re-captures it later.
 
 A channel that reached its maximum size without retention (`wevtutil gl
 <channel>`: `retention: false`) is circular: new events overwrite the oldest
 records, so an event read during the initial drain of a full log — the
 Security log of a busy host — can be gone before its sample is written. The
 writer compares the record ids with the channel's oldest record
-(`EvtLogOldestRecordNumber`) before exporting and between retries. A
-single-event sample whose record is gone is skipped for the cycle, without the
-retries. A correlation sample, whose events are not captured again, is written
-from the captured XML by the pure-Rust writer, with an `info` line naming the
-overwritten records.
+(`EvtLogOldestRecordNumber`) before exporting, and again after an export that
+misses records. When a record is gone the sample — single event or
+correlation — is written from the captured XML by the pure-Rust writer, with
+an `info` line naming the overwritten records, and no export is retried: the
+record never comes back, and the activity may never happen again.
 
 The ETW and kernel-driver events (Sysmon-schema, provider `sigmacatch`) always
 take the pure-Rust writer: they are produced in-process under the

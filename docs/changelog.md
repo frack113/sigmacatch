@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Windows EVTX samples: records overwritten in a full circular channel (`retention: false`, the Security log of a busy host) between the read and the export made `EvtExportLog` succeed with 0 records, then retry for 17 s. The writer now checks the channel's oldest record first and between retries: a correlation sample goes straight to the pure-Rust writer from the captured XML, a single-event sample is skipped for the cycle; a mismatching export logs its XPath query. (#208)
+- Windows EVTX samples: records overwritten in a full circular channel (`retention: false`, the Security log of a busy host) between the read and the export made `EvtExportLog` succeed with 0 records, then retry for 17 s. The writer now checks the channel's oldest record before exporting and after an export that misses records: when a record is gone, the sample (single event or correlation) is written from the captured XML by the pure-Rust writer, without retries; a mismatching export logs its XPath query. (#208)
 
 ### Removed
 
