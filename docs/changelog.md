@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-20
+
 ### Added
 
 - Release: the unsigned kernel driver image ships as `sigmacatch_driver.sys`. The release calls the `Driver` workflow (`workflow_call`, `release: true`), which builds it with the pinned WDK and LLVM and no Actions cache. The project does not sign the driver: users test-sign it, as documented in the driver page's Distribution section. (#190)
