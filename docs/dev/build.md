@@ -69,7 +69,8 @@ The Linux release binaries follow the `ubuntu-latest` runner image, so their
 glibc requirement moves with that image (Ubuntu 26.04 currently means glibc
 2.42). Build locally on an older LTS if you need broader compatibility. The
 release ships `sigmacatch-linux-sysmon` (standard), `sigmacatch-linux-ebpf`
-and `regressiondata-check`.
+and `regressiondata-check`. The last one is a static musl build with no glibc
+requirement: it runs in other projects' CI, on any runner image.
 
 Every release file is a bare binary with a `<file>.sha256` (`sha256sum -c`
 format) and a Sigstore `<file>.bundle` next to it:

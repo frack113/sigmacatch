@@ -53,8 +53,10 @@ The release binaries, their `.sha256` and the Sigstore bundles are described in
     [Windows without Sysmon](dev/windows/index.md)). The kernel driver is the
     Kernel lab path, never a requirement.
   - **Linux** — an auditd log at `/var/log/audit/audit.log` and/or the
-    standard syslog files. No root needed. See
-    [Linux telemetry](dev/linux/index.md).
+    standard syslog files, readable by the user running sigmacatch: root, or
+    a group that may read them (see
+    [Permission denied](user/troubleshooting/linux.md#permission-denied-on-the-log-files)).
+    See [Linux telemetry](dev/linux/index.md).
   - **macOS** — a macOS host (the executable cannot be linked from Linux).
     The Endpoint Security collector runs as root and uses Apple's `eslogger`
     on a stock machine — no entitlement needed. See

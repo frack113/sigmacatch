@@ -5,14 +5,25 @@ regression data. It loads the Sigma rules and every regression entry, replays
 each stored event through the detection engine, and verifies that the expected
 rule still matches.
 
-It shares `config.yaml` with `sigmacatch` (no `--config` flag); see
-[Configuration](config.md).
+It reads no configuration file: `--path` and the flags below are its whole
+input, so it runs as is in any CI.
 
-## Build
+## Get it
+
+Each release attaches a static Linux x86-64 build, `regressiondata-check`
+(musl, no glibc requirement, so any runner image runs it), with its `.sha256`,
+a Sigstore `.bundle` and a GitHub build provenance attestation. In a GitHub
+workflow, use the [action](#running-it-in-a-ci) rather than downloading it by
+hand.
+
+To build it:
 
 ```bash
 # Linux
 cargo build --release -p sigmacatch --bin regressiondata-check
+# Linux, static (needs musl-gcc, package musl-tools)
+cargo build --release --target x86_64-unknown-linux-musl -p sigmacatch \
+  --no-default-features --bin regressiondata-check
 # Windows
 cargo xwin build --release --target x86_64-pc-windows-msvc -p sigmacatch --bin regressiondata-check
 ```
@@ -20,13 +31,19 @@ cargo xwin build --release --target x86_64-pc-windows-msvc -p sigmacatch --bin r
 ## Usage
 
 ```text
-regressiondata-check [--json] [--ignore] [--path <DIR>]
+regressiondata-check [--json | --github] [--ignore] [--path <DIR>]
 ```
 
 - `--json` — output one JSON payload instead of the console stream.
+- `--github` — keep the console stream and add, for GitHub Actions, one
+  `::error` annotation per failure, pointed at its `info.yml`, plus a summary
+  table appended to `$GITHUB_STEP_SUMMARY` (the first 200 failures). GitHub
+  shows at most 10 error annotations per step; the log and the summary keep
+  the rest. Exclusive with `--json` (exit 2).
 - `--ignore` — skip invalid entries (missing entry/raw data, empty events)
   without counting them as failures.
 - `--path <DIR>` — root of the sigma repository (default: `./sigma`).
+- `--version`, `-V` — print `regressiondata-check <version>` and exit.
 - `--help`, `-h` — print usage and exit.
 - An unknown or removed flag (`--fix`, `--lint`, `--ci`, `--ci-jsonl`,
   `--ignore-validation`) exits 2 with the usage text: the tool is read-only,
@@ -118,6 +135,7 @@ regressiondata-check --path .
 
 ```json
 {
+  "version": "0.10.0",
   "total": 202,
   "passed": 200,
   "skipped": 0,
@@ -128,11 +146,13 @@ regressiondata-check --path .
   "failed": [
     {
       "rule_name": "registry_event_add_local_hidden_user",
-      "error": "test[0] Positive Detection Test: RULE NOT MATCHED — expected '460479f3-...', 0 alert(s) produced"
+      "error": "test[0] Positive Detection Test: RULE NOT MATCHED — expected '460479f3-...', 0 alert(s) produced",
+      "file": "regression_data/rules/windows/registry/registry_event/registry_event_add_local_hidden_user/info.yml"
     },
     {
       "rule_name": "cisco_cli_dot1x_disabled",
-      "error": "test[0] Positive Detection Test: EMPTY — no events produced from regression_data/..."
+      "error": "test[0] Positive Detection Test: EMPTY — no events produced from regression_data/...",
+      "file": "regression_data/rules/network/cisco/aaa/cisco_cli_dot1x_disabled/info.yml"
     }
   ],
   "warning_count": 1,
@@ -143,7 +163,12 @@ regressiondata-check --path .
 ```
 
 `warnings` collects non-v4 rule ids and rules that failed to compile
-(lenient mode); they never trigger exit 1.
+(lenient mode); they never trigger exit 1. `file` is the `info.yml` behind the
+failure, as reached from `--path`.
+
+A corpus with no entry at all (a wrong `--path`, or a `regression_data/` the
+tool cannot read) exits 1 in every mode; `--json` then prints
+`{"version", "error", "total": 0, "passed": 0, "failed_count": 0}`.
 
 `total` counts every check: one per (test case, rule) pair actually replayed,
 plus one per dangling reference (`missing_rule`). The payload therefore
@@ -152,43 +177,95 @@ dangling and unreplayable is counted once, not twice. `pass_rate` is the share
 of the evaluated checks that passed — `passed / (total - skipped)` — so a
 skipped check is never scored against as if it had failed.
 
-## Running it from SigmaHQ's regression workflow
+## Running it in a CI
 
-Upstream's `regression-tests.yml` pins the Python toolchain (`evtx-sigma-checker`,
-`json_checker`, `sigma convert`). A sigmacatch-based step replaces all three
-with one pinned binary download — updating is a one-line `env:` bump:
+The `regression-check` action downloads the binary of a sigmacatch release,
+verifies it, and runs it with `--github` on a Sigma repository checkout:
 
 ```yaml
 name: Regression tests (sigmacatch)
 on: [pull_request]
 
+permissions:
+  contents: read
+
 jobs:
   regression:
     runs-on: ubuntu-latest
-    env:
-      # One line to update: the pinned release tag of the validator binary.
-      # Replace the placeholder with the first release carrying this workflow.
-      SIGMACATCH_VERSION: vX.Y.Z
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@<sha>  # pin by commit
         with:
-          path: sigma
-      - name: Download regressiondata-check
-        run: |
-          base="https://github.com/frack113/sigmacatch/releases/download/${SIGMACATCH_VERSION}"
-          mkdir -p dist
-          cd dist
-          curl -sSfLO "$base/regressiondata-check"
-          curl -sSfLO "$base/regressiondata-check.sha256"
-          sha256sum -c regressiondata-check.sha256
-          chmod +x regressiondata-check
-      - name: Replay regression data
-        working-directory: sigma
-        run: ../dist/regressiondata-check --path .
+          persist-credentials: false
+      - uses: frack113/sigmacatch/regression-check@<sha>  # vX.Y.Z
+        with:
+          path: .
+          # The `regressiondata-check.sha256` of that release.
+          sha256: <64 hex characters>
 ```
 
-The exit code carries the verdict (1 on any detection or dangling-reference
-failure), so the step fails the job without parsing the output; the `[i/n]`
-stream in the log is there for post-hoc analysis and per-entry triage. For a
-machine-readable payload in the same run, add `--json` — but note it replaces
-the console stream rather than extending it.
+Pin the action by the commit of a release tag: its default `version` is the
+release that commit belongs to. Inputs:
+
+| Input | Default | Meaning |
+|---|---|---|
+| `path` | `.` | Root of the Sigma repository (`rules*/` and `regression_data/`) |
+| `version` | the action's release | sigmacatch release tag to download |
+| `sha256` | empty | Expected digest of the binary. Set: the binary is checked against it, and nothing but the download is contacted. Empty: the GitHub build provenance is verified instead |
+| `ignore` | `false` | Pass `--ignore` |
+
+There is no unverified mode: a binary that fails its check is deleted and the
+step fails.
+
+- **With `sha256`** — the digest is pinned in your workflow, so a release asset
+  replaced after the fact is refused, and the run depends on no other service
+  than the download from `github.com`, which the checkout needs anyway. This is
+  the mode for a CI that must not depend on Sigstore or the GitHub API.
+- **Without `sha256`** — `gh attestation verify` checks that the binary was
+  built by sigmacatch's `release.yml` from the tag
+  (`--signer-workflow`, `--source-ref`, no self-hosted runner). Grant
+  `attestations: read` to the job. The check needs the GitHub API and
+  Sigstore; when either is unreachable, the step fails.
+
+Both modes also refuse a binary whose `--version` is not the requested
+release, and a 404 on the download names the cause (an unpublished tag). The
+binary is cached under its digest (or the tag) and verified again on every
+restore. The action runs on Linux x64 runners only.
+
+Without GitHub Actions, the same verification is two commands:
+
+```bash
+base="https://github.com/frack113/sigmacatch/releases/download/vX.Y.Z"
+curl -sSfLO "$base/regressiondata-check"
+echo "<64 hex characters>  regressiondata-check" | sha256sum -c
+chmod +x regressiondata-check
+./regressiondata-check --path .
+```
+
+Release tags carry the `v` prefix (`v0.10.0`). Take the digest from the
+release's `regressiondata-check.sha256` once, when you pin the version.
+
+## Parity with the SigmaHQ runner
+
+Measured on 2026-12-20 against the upstream workflow (`regression-tests.yml`:
+evtx-sigma-checker v0.8.5, json_matcher v0.0.2, sigma-cli 3.1.0), on SigmaHQ
+master `5ba74f2` and on the head of
+[SigmaHQ/sigma#6471](https://github.com/SigmaHQ/sigma/pull/6471) (`e1471b4`):
+
+- **Detection agrees.** On 476 of the 477 test cases, both tools count the
+  same hits. The exception is `Mimikatz Use` (`06d71506`): evtx-sigma-checker
+  reports its single Sysmon EID 1 event twice (once per matching `thor.yml`
+  logsource), sigmacatch once; #6471 set `match_count: 2` to absorb the
+  duplicate, so sigmacatch fails that entry.
+- **Schema.** sigmacatch reads only the #6471 `info.yml` schema (`rules:`,
+  `test_cases:`): on master, which still uses `rule_metadata:` and
+  `regression_tests_info:`, it loads no entry and exits 1.
+- **By design, stricter.** An `info.yml` with no `test_cases`
+  (`cisco_cli_dot1x_disabled`) fails instead of being skipped; `match_count`
+  is exact; `info.yml` sequences must use the 4-space style; the auxiliary
+  `.json` must be valid.
+- **Not covered.** The `pipelines`/`filters` of JSON test cases are checked to
+  exist but never applied: sigmacatch resolves the fields natively, so the
+  `sigma convert` path the upstream JSON tests exercise is not tested.
+
+The corpus is Windows only (474 EVTX and 3 JSON cases), so this says nothing
+yet about `.log`, NDJSON or correlation entries.
