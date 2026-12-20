@@ -15,7 +15,6 @@
 //! where `pefile` resolves them to a name — that difference is documented and
 //! only affects binaries importing those two by ordinal.
 
-
 /// `IMAGE_DIRECTORY_ENTRY_IMPORT`.
 const IMPORT_DIRECTORY: usize = 1;
 /// Size of one `IMAGE_IMPORT_DESCRIPTOR`.

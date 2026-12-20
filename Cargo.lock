@@ -2654,6 +2654,7 @@ version = "0.10.2"
 dependencies = [
  "anyhow",
  "async-trait",
+ "serde_json",
  "sigmacatch-core",
  "sigmacatch-detection",
  "tempfile",

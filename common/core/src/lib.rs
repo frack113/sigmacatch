@@ -45,4 +45,3 @@ pub mod rule;
 
 /// Shared domain types (Event, Alert, EventProducer…).
 pub mod types;
-

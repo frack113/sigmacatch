@@ -39,12 +39,12 @@ mod attack;
 // Note: init_from_sigma_path was removed; use SigmahqRules::new() for production,
 // SigmahqRules::new_from_path() for tests with custom directories.
 
-use sigmacatch_sysmon_format::to_hex;
 use rsigma_parser::{
     AbsenceKind, ConditionOperator, CorrelationCondition, CorrelationRule, CorrelationType,
     analyze_absence,
 };
 use sha1::{Digest, Sha1};
+use sigmacatch_sysmon_format::to_hex;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
