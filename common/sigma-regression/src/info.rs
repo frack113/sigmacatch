@@ -392,12 +392,7 @@ impl InfoYml {
         // the resolver's walk-up would happily follow it.
         for (i, case) in info.test_cases.iter().enumerate() {
             for declared in case.path.paths() {
-                let path = Path::new(declared);
-                let escapes = path.is_absolute()
-                    || path
-                        .components()
-                        .any(|c| c == std::path::Component::ParentDir);
-                if escapes {
+                if escapes_repository(declared) {
                     return Err(crate::Error::Invalid(format!(
                         "info.yml: test_cases[{i}].path must be repository-relative, got {:?}",
                         declared
@@ -407,6 +402,25 @@ impl InfoYml {
         }
         Ok(info)
     }
+}
+
+/// Whether a declared sample path leaves the repository: absolute or rooted,
+/// drive-qualified, or climbing with `..`. The rule is the same on every host,
+/// so `/etc/passwd` and `..\\x.evtx` are refused on Windows and Linux alike.
+fn escapes_repository(declared: &str) -> bool {
+    use std::path::Component;
+    let host_escape = Path::new(declared).components().any(|c| {
+        matches!(
+            c,
+            Component::ParentDir | Component::RootDir | Component::Prefix(_)
+        )
+    });
+    let drive =
+        declared.as_bytes().get(1) == Some(&b':') && declared.as_bytes()[0].is_ascii_alphabetic();
+    host_escape
+        || drive
+        || declared.starts_with(['/', '\\'])
+        || declared.split(['/', '\\']).any(|segment| segment == "..")
 }
 
 #[cfg(test)]
@@ -742,7 +756,16 @@ rules:
     /// with `..`, is refused at load rather than resolved by the walk-up.
     #[test]
     fn load_rejects_a_sample_path_outside_the_repository() {
-        for path in ["/etc/passwd", "../../secrets/x.evtx", "rules/../../x.evtx"] {
+        for path in [
+            "/etc/passwd",
+            "../../secrets/x.evtx",
+            "rules/../../x.evtx",
+            "'\\\\server\\share\\x.evtx'",
+            "'C:\\Windows\\x.evtx'",
+            "'C:x.evtx'",
+            "'..\\x.evtx'",
+            "'regression_data\\..\\..\\x.evtx'",
+        ] {
             let content = format!(
                 "id: a1b2c3d4-e5f6-7890-abcd-ef1234567890\ndescription: N/A\ndate: 2024-01-15\nauthor: sigmacatch\nrules:\n  - id: d059842b-6b9d-4ed1-b5c3-5b89143c6ede\ntest_cases:\n  - type: evtx\n    path: {path}\n"
             );
