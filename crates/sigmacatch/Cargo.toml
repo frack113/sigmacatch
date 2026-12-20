@@ -49,23 +49,13 @@ sigmacatch-input-etw-driver = { path = "../collector/etw-driver", optional = tru
 [dependencies]
 anyhow.workspace = true
 sigmacatch-core = { path = "../common/core" }
-sigmacatch-detection = { path = "../detection" }
 sigmacatch-runner = { path = "../runner" }
 sigmacatch-output-regression = { path = "../persist/regression" }
 sigmacatch-input-evtx = { path = "../collector/evtx", optional = true }
 sigmacatch-input-macos = { path = "../collector/macos", optional = true }
 sigmacatch-input-winevt = { path = "../collector/winevt", optional = true }
-tokio = { workspace = true, features = [
-  "rt",
-  "rt-multi-thread",
-  "macros",
-  "sync",
-  "time",
-  "signal",
-  "fs",
-  "io-util",
-  "process",
-] }
+# main.rs only builds the runtime; each crate declares the tokio features it uses.
+tokio = { workspace = true, features = ["rt-multi-thread"] }
 tracing.workspace = true
 
 [build-dependencies]
@@ -73,7 +63,9 @@ tracing.workspace = true
 embed-resource = "3.0.12"
 
 [dev-dependencies]
+sigmacatch-detection = { path = "../detection" }
 tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 
 [[test]]
 name = "auditd_collector"

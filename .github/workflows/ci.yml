@@ -48,6 +48,9 @@ jobs:
           filters: |
             rust:
               - '**/*.rs'
+              # Compiled into the binary with include_str!.
+              - 'crates/detection/src/pipelines/**'
+              - 'crates/collector/ebpf/ebpf_taxonomy.json'
               - 'Cargo.toml'
               - '**/Cargo.toml'
               - 'Cargo.lock'
