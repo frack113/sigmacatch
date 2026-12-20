@@ -16,7 +16,7 @@ pub use sink::{RegressionSink, RegressionSinkFactory};
 
 // The schema, its canonical layout and the log-type vocabulary belong to
 // `sigma-regression`; re-exported so existing paths keep working.
-pub use sigma_regression::{info, logtype};
+pub use sigma_regression::{info, logtype, long_path};
 
 use rayon::prelude::*;
 use sigma_regression::InfoYml;
@@ -60,8 +60,7 @@ impl From<sigma_regression::Error> for RegressionError {
 
 /// True when the rule's committed data file exists and is non-empty.
 pub fn data_file_exists(dir: &Path, rule_id: &Uuid, format: DataFormat) -> bool {
-    let candidate =
-        sigma_regression::long_path(&dir.join(format!("{rule_id}.{ext}", ext = format.ext())));
+    let candidate = long_path(&dir.join(format!("{rule_id}.{ext}", ext = format.ext())));
     data_file_present(&candidate)
 }
 

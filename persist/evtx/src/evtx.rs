@@ -250,7 +250,7 @@ fn write_evtx_winevt_many(
         )));
     };
 
-    let path = sigma_regression::long_path(path);
+    let path = sigmacatch_core::regression::long_path(path);
 
     for attempt in 0..EVTX_EXPORT_MAX_ATTEMPTS {
         // SAFETY: same contract as write_evtx_winevt: all HSTRINGs are valid
@@ -334,7 +334,7 @@ fn write_evtx_winevt_many(
 
 /// Write a multi-record EVTX with the pure-Rust writer and validate it.
 fn write_evtx_pure_rust_many(records: &[(&str, u64)], channel: &str, path: &Path) -> Result<()> {
-    let path = sigma_regression::long_path(path);
+    let path = sigmacatch_core::regression::long_path(path);
     let result = crate::evtx_writer::write_evtx_records_from_xml(records, &path)
         .map_err(|e| {
             RegressionError::Export(format!("evtx-writer failed for {}: {e}", path.display()))
@@ -384,7 +384,7 @@ fn write_evtx_winevt(xml: &str, channel: &str, rid: u64, path: &Path) -> Result<
         return write_evtx_pure_rust(xml, channel, rid, path);
     }
 
-    let path = sigma_regression::long_path(path);
+    let path = sigmacatch_core::regression::long_path(path);
     let query = format!("*[System[EventRecordID={}]]", rid);
 
     for attempt in 0..EVTX_EXPORT_MAX_ATTEMPTS {
@@ -496,7 +496,7 @@ fn write_evtx_winevt(_xml: &str, channel: &str, _rid: u64, _path: &Path) -> Resu
 /// structural check catches the failure modes that matter (truncated write,
 /// wrong format) without the cost of `EvtxParser::from_path`.
 fn write_evtx_pure_rust(xml: &str, channel: &str, rid: u64, path: &Path) -> Result<()> {
-    let path = sigma_regression::long_path(path);
+    let path = sigmacatch_core::regression::long_path(path);
 
     let result = crate::evtx_writer::write_evtx_from_xml(xml, rid, &path)
         .map_err(|e| {
@@ -534,7 +534,7 @@ fn exported_has_records(path: &Path) -> Result<bool> {
 /// Number of parseable records in an exported EVTX file.
 #[cfg(windows)]
 fn exported_record_count(path: &Path) -> Result<usize> {
-    let path = sigma_regression::long_path(path);
+    let path = sigmacatch_core::regression::long_path(path);
     let events = sigmacatch_core::evtx_reader::parse_evtx_file(&path).map_err(|e| {
         RegressionError::Invalid(format!(
             "Failed to parse exported EVTX {}: {e}",

@@ -16,7 +16,6 @@ doctest = false
 evtx.workspace = true
 crc32fast.workspace = true
 roxmltree.workspace = true
-sigma-regression = { path = "../../common/sigma-regression" }
 sigmacatch-core = { path = "../../common/core" }
 thiserror.workspace = true
 tracing.workspace = true

@@ -19,7 +19,6 @@ grit-lib = "0.5.33"
 rayon.workspace = true
 sha1.workspace = true
 sha2.workspace = true
-sigma-regression = { path = "../sigma-regression" }
 ssh-key = { version = "0.7.0", features = ["alloc", "ed25519"] }
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt", "time"] }

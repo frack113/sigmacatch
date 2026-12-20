@@ -13,6 +13,7 @@ pub(crate) mod deadline;
 pub(crate) mod fetch;
 pub(crate) mod index;
 pub(crate) mod init;
+mod long_path;
 pub(crate) mod pack;
 pub(crate) mod push;
 pub(crate) mod refs;
@@ -29,10 +30,10 @@ pub(crate) use index::{
     write_index,
 };
 pub(crate) use init::init_repo;
+pub(crate) use long_path::long_path;
 pub(crate) use pack::pack_loose_objects;
 pub(crate) use push::push_branch;
 pub(crate) use refs::{
     fast_forward_branch, list_sigmacatch_remote_refs, read_loose_or_packed_ref,
     read_remote_url_from_config, resolve_head, set_head_after_fetch, symbolic_ref_target,
 };
-pub(crate) use sigma_regression::long_path;
