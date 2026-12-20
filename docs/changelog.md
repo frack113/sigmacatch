@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Release notes are the tag's hand-written section of `docs/changelog.md`; they were a `git-cliff` list of commit subjects. A tag without a changelog section now fails the release before publishing. (#200)
 - `sigmacatch-input-etw-common` declares the `Win32_System_IO` feature of `windows`: a build of the ETW input alone (`--features etw`, without `driver`) failed to compile.
 
 ### Removed

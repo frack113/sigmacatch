@@ -127,4 +127,4 @@ be spec-complete.
 
 - Keep changelog and roadmap in `docs/`, not at the repository root. Roadmap
   lives at `docs/roadmap.md`; changelog lives at `docs/changelog.md`.
-  The release workflow now writes `docs/changelog.md` via git-cliff.
+  The release notes are the tag's section of `docs/changelog.md`.
