@@ -311,6 +311,35 @@ pub struct EngineConfig {
 #[serde(transparent)]
 pub struct PlaceholderConfig(pub BTreeMap<String, Vec<String>>);
 
+impl PlaceholderConfig {
+    /// Reject names and values the placeholder pipeline cannot use.
+    pub fn validate(&self) -> Result<()> {
+        for (name, values) in &self.0 {
+            if name.is_empty()
+                || name.contains(['%', '*', '?', '\\'])
+                || name.chars().any(char::is_whitespace)
+            {
+                return Err(ConfigError::Invalid(format!(
+                    "config: placeholder name {name:?} must be non-empty and contain none of \
+                     '%', '*', '?', '\\' or whitespace (write 'Servers', not '%Servers%')"
+                )));
+            }
+            if values.is_empty() {
+                return Err(ConfigError::Invalid(format!(
+                    "config: placeholder '{name}' lists no values; give at least one replacement"
+                )));
+            }
+            if values.iter().any(String::is_empty) {
+                return Err(ConfigError::Invalid(format!(
+                    "config: placeholder '{name}' has an empty replacement; an empty value matches \
+                     every event"
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Deref for PlaceholderConfig {
     type Target = BTreeMap<String, Vec<String>>;
 
@@ -482,6 +511,22 @@ impl Config {
         }
     }
 
+    /// Read only the `placeholders:` block of a config file, validated; every
+    /// other key is ignored. `regressiondata-check` uses it to replay rules
+    /// with `|expand` placeholders the way the collector captured them.
+    pub fn load_placeholders(path: &std::path::Path) -> Result<PlaceholderConfig> {
+        #[derive(Deserialize)]
+        struct Placeholders {
+            #[serde(default)]
+            placeholders: PlaceholderConfig,
+        }
+        let text = std::fs::read_to_string(path)?;
+        let parsed: Placeholders =
+            serde_yaml::from_str(&text).map_err(|e| ConfigError::Format(e.to_string()))?;
+        parsed.placeholders.validate()?;
+        Ok(parsed.placeholders)
+    }
+
     /// Load, normalize and validate a config file.
     pub fn load(path: &PathBuf) -> Result<Self> {
         let mut config = Self::load_unvalidated(path)?;
@@ -545,7 +590,7 @@ impl Config {
         }
         config.normalize_git();
         config.filter.normalize();
-        config.validate_placeholders()?;
+        config.placeholders.validate()?;
         Ok(config)
     }
 
@@ -586,34 +631,8 @@ impl Config {
         self.validate_regression_settings()?;
         self.validate_sigma_repo_path()?;
         self.validate_git_timeouts()?;
-        self.validate_placeholders()?;
+        self.placeholders.validate()?;
         self.warn_restrictive_filters();
-        Ok(())
-    }
-
-    fn validate_placeholders(&self) -> Result<()> {
-        for (name, values) in &self.placeholders.0 {
-            if name.is_empty()
-                || name.contains(['%', '*', '?', '\\'])
-                || name.chars().any(char::is_whitespace)
-            {
-                return Err(ConfigError::Invalid(format!(
-                    "config: placeholder name {name:?} must be non-empty and contain none of \
-                     '%', '*', '?', '\\' or whitespace (write 'Servers', not '%Servers%')"
-                )));
-            }
-            if values.is_empty() {
-                return Err(ConfigError::Invalid(format!(
-                    "config: placeholder '{name}' lists no values; give at least one replacement"
-                )));
-            }
-            if values.iter().any(String::is_empty) {
-                return Err(ConfigError::Invalid(format!(
-                    "config: placeholder '{name}' has an empty replacement; an empty value matches \
-                     every event"
-                )));
-            }
-        }
         Ok(())
     }
 
@@ -1657,7 +1676,8 @@ mod tests {
         ] {
             let config = Config::parse_yaml(yaml).unwrap();
             let err = config
-                .validate_placeholders()
+                .placeholders
+                .validate()
                 .expect_err("malformed placeholder config must be rejected")
                 .to_string();
             assert!(
@@ -1665,6 +1685,32 @@ mod tests {
                 "unexpected error for {yaml:?}: {err}"
             );
         }
+    }
+
+    /// `regressiondata-check` reads only the `placeholders:` block of a
+    /// self-contained root's config: the rest (a placeholder `git.author`, an
+    /// unknown key) must not matter, the block itself is still validated.
+    #[test]
+    fn load_placeholders_reads_only_that_block() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.yaml");
+        std::fs::write(
+            &path,
+            "git:\n  author: sigmacatch\nnot_a_key: 1\nplaceholders:\n  Servers: 'srv-01, srv-02'\n",
+        )
+        .unwrap();
+        let placeholders = Config::load_placeholders(&path).unwrap();
+        assert_eq!(
+            placeholders.get("Servers"),
+            Some(&vec!["srv-01".to_string(), "srv-02".to_string()])
+        );
+
+        std::fs::write(&path, "log:\n  level_file: info\n").unwrap();
+        assert!(Config::load_placeholders(&path).unwrap().is_empty());
+
+        std::fs::write(&path, "placeholders:\n  '%Servers%': srv\n").unwrap();
+        let err = Config::load_placeholders(&path).unwrap_err().to_string();
+        assert!(err.contains("placeholder name"), "{err}");
     }
 
     #[test]
