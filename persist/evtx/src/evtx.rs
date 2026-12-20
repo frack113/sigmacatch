@@ -87,30 +87,16 @@ pub fn write_evtx_events(events: &[EvtxEvent<'_>], path: &Path) -> Result<()> {
     {
         let ids: Option<Vec<u64>> = events.iter().map(|event| event.record_id).collect();
         if let Some(ids) = ids {
-            if let Some(rotated) = rolled_out(channel, &ids) {
-                // Expected on a full circular log: the captured XML is the
-                // only copy left, so no export attempt can succeed.
-                tracing::info!(
-                    "{rotated} — writing {} with the pure-Rust writer",
+            match write_evtx_winevt_many(channel, &ids, path) {
+                Ok(()) => return Ok(()),
+                Err(LiveExport::NotExportable(why)) => tracing::info!(
+                    "{why} — writing {} with the pure-Rust writer",
                     path.display()
-                );
-            } else {
-                match record_id_selector(&ids) {
-                    Some((selector, unique)) => {
-                        match write_evtx_winevt_many(channel, &ids, &selector, unique, path) {
-                            Ok(()) => return Ok(()),
-                            Err(e) => tracing::warn!(
-                                "{e} — falling back to the pure-Rust writer for {}",
-                                path.display()
-                            ),
-                        }
-                    }
-                    None => tracing::info!(
-                        "{} record ids of {channel} exceed the EvtExportLog query budget — using \
-                         the pure-Rust writer",
-                        ids.len()
-                    ),
-                }
+                ),
+                Err(LiveExport::Failed(e)) => tracing::warn!(
+                    "{e} — falling back to the pure-Rust writer for {}",
+                    path.display()
+                ),
             }
         }
     }
@@ -231,21 +217,40 @@ fn oldest_record_id(channel: &str) -> Option<u64> {
     Some(unsafe { value.Anonymous.UInt64Val })
 }
 
-/// Re-export several live-log events of one channel in a single
-/// `EvtExportLog` query, with retry and re-parse validation. The export must
-/// hold exactly `expected` records.
+/// Why a multi-record sample was not re-exported from its live channel.
+#[cfg(windows)]
+enum LiveExport {
+    /// Expected, nothing to retry: records overwritten in a circular channel,
+    /// or a selector past the XPath budget. The captured XML is written
+    /// instead.
+    NotExportable(String),
+    /// The export was attempted and kept failing.
+    Failed(RegressionError),
+}
+
+/// Re-export the live-log events `ids` of one channel in a single
+/// `EvtExportLog` query (see [`record_id_selector`]), with retry and re-parse
+/// validation. The export must hold every distinct id.
 #[cfg(windows)]
 fn write_evtx_winevt_many(
     channel: &str,
     ids: &[u64],
-    query: &str,
-    expected: usize,
     path: &Path,
-) -> Result<()> {
+) -> std::result::Result<(), LiveExport> {
     use windows::Win32::System::EventLog::{
         EvtExportLog, EvtExportLogChannelPath, EvtExportLogOverwrite,
     };
     use windows::core::HSTRING;
+
+    if let Some(rotated) = rolled_out(channel, ids) {
+        return Err(LiveExport::NotExportable(rotated));
+    }
+    let Some((query, expected)) = record_id_selector(ids) else {
+        return Err(LiveExport::NotExportable(format!(
+            "{} record ids of {channel} exceed the EvtExportLog query budget",
+            ids.len()
+        )));
+    };
 
     let path = sigma_regression::long_path(path);
 
@@ -256,7 +261,7 @@ fn write_evtx_winevt_many(
             EvtExportLog(
                 None,
                 &HSTRING::from(channel),
-                &HSTRING::from(query),
+                &HSTRING::from(&query),
                 &HSTRING::from(path.as_os_str()),
                 EvtExportLogChannelPath.0 | EvtExportLogOverwrite.0,
             )
@@ -287,7 +292,7 @@ fn write_evtx_winevt_many(
                         if path.exists() {
                             let _ = std::fs::remove_file(&path);
                         }
-                        return Err(RegressionError::Export(rotated));
+                        return Err(LiveExport::NotExportable(rotated));
                     }
                 }
                 Err(e) => {
@@ -321,12 +326,12 @@ fn write_evtx_winevt_many(
     if path.exists() {
         let _ = std::fs::remove_file(&path);
     }
-    Err(RegressionError::Export(format!(
+    Err(LiveExport::Failed(RegressionError::Export(format!(
         "EvtExportLog did not export the {expected} expected records for {} (channel={}) after {} attempts",
         path.display(),
         channel,
         EVTX_EXPORT_MAX_ATTEMPTS
-    )))
+    ))))
 }
 
 /// Write a multi-record EVTX with the pure-Rust writer and validate it.
@@ -359,7 +364,7 @@ fn write_evtx_pure_rust_many(records: &[(&str, u64)], channel: &str, path: &Path
 /// Re-export a live-log event by record id + channel (`EvtExportLog`) with
 /// retry + re-parse validation.
 #[cfg(windows)]
-fn write_evtx_winevt(_xml: &str, channel: &str, rid: u64, path: &Path) -> Result<()> {
+fn write_evtx_winevt(xml: &str, channel: &str, rid: u64, path: &Path) -> Result<()> {
     use windows::Win32::System::EventLog::{
         EvtExportLog, EvtExportLogChannelPath, EvtExportLogOverwrite,
     };
@@ -371,10 +376,14 @@ fn write_evtx_winevt(_xml: &str, channel: &str, rid: u64, path: &Path) -> Result
         ));
     }
 
+    // Overwritten in a circular channel: the record never comes back, and the
+    // activity may never happen again, so the captured XML is the sample.
     if let Some(rotated) = rolled_out(channel, &[rid]) {
-        return Err(RegressionError::Export(format!(
-            "{rotated}; the rule will be re-captured on a later cycle"
-        )));
+        tracing::info!(
+            "{rotated} — writing {} with the pure-Rust writer",
+            path.display()
+        );
+        return write_evtx_pure_rust(xml, channel, rid, path);
     }
 
     let path = sigma_regression::long_path(path);
@@ -416,6 +425,14 @@ fn write_evtx_winevt(_xml: &str, channel: &str, rid: u64, path: &Path) -> Result
                         rid,
                         attempt + 1
                     );
+                    // Overwritten since the check above: stop retrying.
+                    if let Some(rotated) = rolled_out(channel, &[rid]) {
+                        tracing::info!(
+                            "{rotated} — writing {} with the pure-Rust writer",
+                            path.display()
+                        );
+                        return write_evtx_pure_rust(xml, channel, rid, &path);
+                    }
                 }
                 Err(e) => {
                     tracing::warn!(
@@ -453,8 +470,8 @@ fn write_evtx_winevt(_xml: &str, channel: &str, rid: u64, path: &Path) -> Result
     }
 
     Err(RegressionError::Export(format!(
-        "EvtExportLog produced no records for {} (channel={}, rid={}) after {} attempts — \
-         the event likely rotated out of log retention; the rule will be re-captured on a later cycle",
+        "EvtExportLog produced no records for {} (channel={}, rid={}) after {} attempts, though \
+         the record is still in the channel; the rule will be re-captured on a later cycle",
         path.display(),
         channel,
         rid,
@@ -764,16 +781,17 @@ mod tests {
     fn rolled_out_compares_with_the_oldest_record_of_the_channel() {
         let oldest = oldest_record_id("Application").expect("Application channel readable");
         assert!(oldest >= 1);
-        let report = rolled_out("Application", &[0, oldest]).expect("record 0 never exists");
+        // Ids far from `oldest`, so the log moving under the test changes nothing.
+        let report = rolled_out("Application", &[0, u64::MAX]).expect("record 0 never exists");
         assert!(report.contains("1 of 2 record(s)"), "{report}");
-        assert!(rolled_out("Application", &[oldest, u64::MAX]).is_none());
+        assert!(rolled_out("Application", &[u64::MAX]).is_none());
         assert!(oldest_record_id("sigmacatch-no-such-channel").is_none());
     }
 
     /// The real overwritten-record path (#208), against a live circular
     /// Security log whose oldest record is past 100 (a long-running host;
     /// needs read access to Security): a correlation sample is written from
-    /// its XML without any export retry, a single record is refused at once.
+    /// its XML, and so is a single record — neither waits for an export retry.
     /// Run on the Windows test VM with `--ignored`.
     #[cfg(windows)]
     #[test]
@@ -797,14 +815,8 @@ mod tests {
         assert_eq!(exported_record_count(&path).unwrap(), 2);
 
         let single = tmp.path().join("single.evtx");
-        let err = write_evtx(SAMPLE_XML, "Security", Some(100), &single)
-            .unwrap_err()
-            .to_string();
-        assert!(
-            err.contains("overwritten in the circular Security log"),
-            "{err}"
-        );
-        assert!(!single.exists());
+        write_evtx(SAMPLE_XML, "Security", Some(100), &single).unwrap();
+        assert_eq!(exported_record_count(&single).unwrap(), 1);
         // No EvtExportLog retry backoff (2 + 5 + 10 s) on either path.
         assert!(started.elapsed() < std::time::Duration::from_secs(2));
     }
