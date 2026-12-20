@@ -329,8 +329,15 @@ fn github_mode_annotates_the_info_yml_and_writes_the_summary() {
         .join("rules")
         .join("fixture")
         .join("info.yml");
+    // Annotation properties escape `:` and `,` (a Windows drive is `C%3A`).
+    let file = info
+        .display()
+        .to_string()
+        .replace('%', "%25")
+        .replace(':', "%3A")
+        .replace(',', "%2C");
     assert!(
-        stdout.contains(&format!("::error file={},title=", info.display())),
+        stdout.contains(&format!("::error file={file},title=")),
         "got:\n{stdout}"
     );
     let md = fs::read_to_string(&summary).expect("the summary must be written");
