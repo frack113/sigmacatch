@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: 2026 sigmacatch contributors
 
+use super::winevt_xml::MAX_XML_SIZE;
 use super::*;
 use std::collections::HashMap;
 
