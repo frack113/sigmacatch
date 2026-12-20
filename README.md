@@ -65,6 +65,34 @@ setup — is in [Getting started](docs/getting-started.md).
 
 Thanks to [elhoim](https://github.com/elhoim) for his support.
 
+## Code signing policy
+
+The Windows executables (`sigmacatch-windows-sysmon.exe`,
+`sigmacatch-windows-etw.exe`) are to be signed with free code signing provided
+by [SignPath.io](https://about.signpath.io), certificate by
+[SignPath Foundation](https://signpath.org). The application is pending
+([#212](https://github.com/frack113/sigmacatch/issues/212)): until it is
+accepted, they ship unsigned, with a `.sha256`, a Sigstore bundle and build
+provenance like every release file ([Build](docs/dev/build.md#code-signing)).
+
+They are built from this repository by the
+[release workflow](.github/workflows/release.yml) on GitHub-hosted runners and
+signed only after a maintainer approves the signing request. The kernel driver
+image is never signed by SignPath Foundation: it is lab-only
+([Distribution](docs/dev/windows/driver.md#distribution)).
+
+Team roles — committer, reviewer and approver:
+[frack113](https://github.com/frack113). Pull requests from other contributors
+are reviewed by a committer. Every team member uses multi-factor
+authentication on GitHub and SignPath.
+
+Privacy: this program will not transfer any information to other networked
+systems unless specifically requested by the user or the person installing or
+operating it. The git features (clone, fetch and push over SSH, as configured
+in `config.yaml`; off with `offline: true`) talk to the configured remotes,
+GitHub by default — see the
+[GitHub privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement).
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md).

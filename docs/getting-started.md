@@ -21,7 +21,10 @@ capture, and check what was produced.
     - Windows: `sigmacatch-windows-sysmon.exe` reads the Event Log channels
       (and Sysmon's, when installed); `sigmacatch-windows-etw.exe` adds native
       ETW, so Sysmon is not needed. Check with
-      `Get-FileHash sigmacatch-windows-etw.exe` against the `.sha256`;
+      `Get-FileHash sigmacatch-windows-etw.exe` against the `.sha256`. The
+      executables are not Authenticode-signed yet
+      ([code signing](dev/build.md#code-signing)), so SmartScreen may warn on
+      a first run;
     - macOS: `sigmacatch-macos-arm` (Apple silicon) or `sigmacatch-macos-x86`.
 2. Get the rules, read-only:
    `git clone --depth 1 https://github.com/SigmaHQ/sigma.git`, in the folder

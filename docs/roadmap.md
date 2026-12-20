@@ -118,14 +118,12 @@ be spec-complete.
 
 ## Distribution
 
-- Let a first-time user clone SigmaHQ without an SSH key: an anonymous,
-  read-only `https://` `sigma_repo_url`
-  ([#211](https://github.com/frack113/sigmacatch/issues/211)). Today the
-  Discover path in [Getting started](getting-started.md) clones it with `git`
-  and runs offline.
 - Authenticode-sign the Windows release executables, so SmartScreen does not
   block a first run ([#212](https://github.com/frack113/sigmacatch/issues/212)).
-  The kernel driver stays unsigned and lab-only.
+  The release workflow and the version resource are ready
+  ([Code signing](dev/build.md#code-signing)); signing starts once SignPath
+  Foundation accepts the project. The kernel driver stays unsigned and
+  lab-only.
 
 ## Codebase organization
 

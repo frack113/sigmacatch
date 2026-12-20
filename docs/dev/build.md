@@ -84,6 +84,63 @@ cosign verify-blob --bundle sigmacatch-linux-sysmon.bundle \
 chmod +x sigmacatch-linux-sysmon
 ```
 
+## Code signing
+
+The Windows executables are meant to be Authenticode-signed by
+[SignPath Foundation](https://signpath.org), so SmartScreen and application
+control policies see a known publisher
+([#212](https://github.com/frack113/sigmacatch/issues/212)). Until the project
+is accepted they ship unsigned, verifiable with their `.sha256`, Sigstore
+bundle and build provenance like every other release file. The kernel driver
+is out of scope: a SignPath signature would not make it loadable (see
+[Distribution](windows/driver.md#distribution)).
+
+What is in place:
+
+- **Version resource.** `sigmacatch/build.rs` embeds a `VERSIONINFO` resource
+  in `sigmacatch.exe` (`ProductName` `sigmacatch`, `ProductVersion` the
+  workspace version), the metadata SignPath checks before it signs. It needs a
+  resource compiler: `rc.exe` from the Windows SDK on a native build,
+  `llvm-rc` under `cargo xwin`; a build without one fails rather than ship an
+  executable without its version.
+- **Release workflow.** `build-windows` uploads the executables as
+  `unsigned-x86_64-pc-windows-msvc`; the `sign-windows` job submits them with
+  `signpath/github-action-submit-signing-request` and publishes the signed
+  files as `sigmacatch-x86_64-pc-windows-msvc`, before the release job
+  hashes, Sigstore-signs and attests them — Authenticode changes the bytes.
+  While the repository variable `SIGNPATH_ORGANIZATION_ID` is unset, the job
+  passes the unsigned files through, so a release works without SignPath.
+
+To switch signing on once the project is accepted:
+
+1. In SignPath, create the project `sigmacatch` with the trusted build system
+   "GitHub.com" and the artifact configuration `windows-exe`:
+
+    ```xml
+    <artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+      <parameters><parameter name="version" required="true" /></parameters>
+      <zip-file>
+        <pe-file-set product-name="sigmacatch" product-version="${version}">
+          <include path="sigmacatch-windows-sysmon.exe" />
+          <include path="sigmacatch-windows-etw.exe" />
+          <for-each><authenticode-sign /></for-each>
+        </pe-file-set>
+      </zip-file>
+    </artifact-configuration>
+    ```
+
+2. Create a CI user, a `test-signing` and a `release-signing` policy, each
+   requiring a manual approval.
+3. In GitHub, create the environment `signpath`, restricted to `v*` tags, with
+   the secret `SIGNPATH_API_TOKEN` (the CI user's token).
+4. Set the repository variable `SIGNPATH_ORGANIZATION_ID`. The policy defaults
+   to `test-signing`; set `SIGNPATH_SIGNING_POLICY_SLUG` to `release-signing`
+   after a test release checked the version match.
+
+The [code signing policy](https://github.com/frack113/sigmacatch#code-signing-policy)
+in the README states who approves a release and what the program sends over
+the network.
+
 `SIGMACATCH_EBPF_OBJECT` may point at a prebuilt probe object. It must be
 built from the current wire format and expose the `EVENTS_ABI_V2` map; an
 older object is rejected at load time instead of decoding records with stale

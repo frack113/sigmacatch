@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Windows executables carry a `VERSIONINFO` resource (product name and version), embedded by `sigmacatch/build.rs`. (#212)
+- Release: a `sign-windows` job Authenticode-signs the Windows executables through SignPath Foundation before they are hashed, Sigstore-signed and attested. It stays off — the unsigned executables pass through — until the repository variable `SIGNPATH_ORGANIZATION_ID` is set. README gains the code signing policy. (#212)
+
+### Removed
+
+- Roadmap: anonymous `https://` cloning of SigmaHQ (#211) — sigmacatch stays SSH-only.
+
 ## [0.10.0] - 2026-12-20
 
 ### Added
