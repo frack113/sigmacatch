@@ -68,6 +68,16 @@ pub use correlation::CorrelationOptions;
 const LIVE_CORRELATION_CLOCK_LAG_SECS: i64 = 60;
 /// Largest accepted lead of an event time over the wall clock.
 const LIVE_CORRELATION_CLOCK_SKEW_SECS: i64 = 60;
+
+/// Live correlation time of `event`: its own time, or `now` when it has none.
+/// A skewed clock or a misread year must not move the correlation clock into
+/// the future: that would evict every buffered alert and fire absence
+/// deadlines early.
+fn correlation_time(event: &Event, now: i64) -> i64 {
+    event
+        .event_time_or_fallback(now)
+        .min(now.saturating_add(LIVE_CORRELATION_CLOCK_SKEW_SECS))
+}
 use correlation::{CorrelationState, CorrelationTemplate};
 
 mod indexed_event;
@@ -909,7 +919,7 @@ impl DetectionEngine {
     /// prefilter (`daachorse-index` feature) short-circuits rules whose substring
     /// patterns cannot match.
     pub fn process_events(&mut self) {
-        let events = std::mem::take(&mut self.events);
+        let mut events = std::mem::take(&mut self.events);
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs() as i64)
@@ -917,6 +927,15 @@ impl DetectionEngine {
         if !events.is_empty() {
             tracing::info!(events = events.len(), "processing events");
             self.stats.events_processed += events.len() as u64;
+            // The collectors of one batch (Windows channels, auditd and syslog
+            // tails) each deliver their own events in order, one after the
+            // other. Correlation windows follow event time, so the batch is
+            // merged by event time first, as the replay does: otherwise an
+            // initial drain feeds one channel's recent events before another
+            // channel's older ones and evicts the window early.
+            if self.correlation.is_some() {
+                events.sort_by_cached_key(|event| correlation_time(event, now));
+            }
             self.process_batch(&events, now);
         }
         // Live capture only: a pending absence deadline fires when the clock
@@ -945,12 +964,7 @@ impl DetectionEngine {
         let mut emitted: Vec<Alert> = Vec::new();
         for (event, detections) in events.iter().zip(all_matches) {
             let alerts = self.alerts_for_event(event, &detections);
-            // A skewed clock or a misread year must not move the correlation
-            // clock into the future: that would evict every buffered alert
-            // and fire absence deadlines early.
-            let timestamp_secs = event
-                .event_time_or_fallback(now)
-                .min(now.saturating_add(LIVE_CORRELATION_CLOCK_SKEW_SECS));
+            let timestamp_secs = correlation_time(event, now);
             let corr_alerts = match self.correlation.as_mut() {
                 Some(state) => state.process_event(event, detections, timestamp_secs, &alerts),
                 None => Vec::new(),
@@ -1132,6 +1146,7 @@ impl DetectionEngine {
         let replay_options = CorrelationOptions {
             max_timespan_secs: i64::MAX as u64,
             event_count_max: usize::MAX,
+            bound_by_wall_clock: false,
         };
         let Some(mut state) = CorrelationState::build(&template, &self.pipelines, replay_options)
         else {
@@ -1756,6 +1771,57 @@ detection:
         engine.put_events(vec![ps_event(4103)]);
         engine.process_events();
         assert_eq!(engine.get_alerts().len(), 1);
+    }
+
+    /// Classic PowerShell rules match `Data|contains` (mapped to
+    /// `Event.EventData.Data`) against the unnamed <Data> elements of the
+    /// "Windows PowerShell" channel, for each of the three classic categories.
+    #[test]
+    fn test_ps_classic_data_contains_matches_unnamed_data() {
+        for (event_id, category) in [
+            (400, "ps_classic_start"),
+            (600, "ps_classic_provider_start"),
+            (800, "ps_classic_script"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let sigma_dir = dir.path().join("sigma");
+            let rules_dir = sigma_dir.join("rules");
+            fs::create_dir_all(&rules_dir).unwrap();
+            fs::write(
+                rules_dir.join("ps_classic.yml"),
+                format!(
+                    "title: Classic\nid: 11111111-1111-1111-1111-111111111111\nstatus: test\n\
+                     logsource:\n  product: windows\n  category: {category}\ndetection:\n  \
+                     selection:\n    Data|contains: 'HostApplication=powershell -NoProfile'\n  \
+                     condition: selection\nlevel: low\n"
+                ),
+            )
+            .unwrap();
+            let rules = SigmahqRules::new_from_path(&sigma_dir).unwrap();
+            let mut engine = DetectionEngine::new(&rules).unwrap();
+
+            let xml = format!(
+                r#"<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+  <System>
+    <Provider Name="PowerShell"/>
+    <EventID Qualifiers="0">{event_id}</EventID>
+    <TimeCreated SystemTime="2026-12-20T09:31:27.9550256Z"/>
+    <Channel>Windows PowerShell</Channel>
+    <Computer>host</Computer>
+  </System>
+  <EventData>
+    <Data>Available</Data>
+    <Data>None</Data>
+    <Data>	NewEngineState=Available
+	HostApplication=powershell -NoProfile -Command Write-Output probe
+	EngineVersion=5.1</Data>
+  </EventData>
+</Event>"#
+            );
+            engine.put_event(Event::from_xml_injected(&xml, "windows", None).unwrap());
+            engine.process_events();
+            assert_eq!(engine.get_alerts().len(), 1, "{category}");
+        }
     }
 
     /// Regression: WMI rule `win_wmi_persistence` with `filter_scmevent` must
@@ -2473,6 +2539,7 @@ correlation:
             CorrelationOptions {
                 max_timespan_secs,
                 event_count_max,
+                ..CorrelationOptions::default()
             },
         )
         .unwrap()
@@ -3067,6 +3134,88 @@ rsigma.absence_grace: 10m
             "fires past timespan + grace; burst not compiled"
         );
         assert_eq!(corr[0].rule_id, absence_id);
+    }
+
+    /// One batch delivers each source in turn (an initial drain reads a whole
+    /// channel, then the next one). The correlation sees the batch in event
+    /// time: B's recent hit must not evict its older hit before A's older
+    /// event arrives, or the firing pairs events farther apart than the
+    /// timespan.
+    #[test]
+    fn correlation_batch_is_merged_by_event_time() {
+        let corr = r#"title: A then B
+id: 99999999-9999-4999-8999-999999999999
+status: experimental
+correlation:
+  type: temporal_ordered
+  rules:
+    - rule_a
+    - rule_b
+  timespan: 5m
+  condition:
+    gte: 2
+"#;
+        let rules = rules_with_correlations(
+            &[
+                ("a.yml", RULE_A_YAML),
+                ("b.yml", RULE_B_YAML),
+                ("corr.yml", corr),
+            ],
+            900,
+            100,
+        );
+        let mut engine = correlation_engine(&rules, 900, 100);
+        let t = wall_now() - 3600;
+        // Channel B drained first, then channel A.
+        engine.put_events(vec![
+            wall_event(2, t + 2),
+            wall_event(2, t + 402),
+            wall_event(1, t),
+            wall_event(1, t + 400),
+        ]);
+        engine.process_events();
+        let corr: Vec<_> = engine
+            .get_alerts()
+            .into_iter()
+            .filter(|a| a.is_correlation())
+            .collect();
+        assert!(!corr.is_empty());
+        let times: Vec<i64> = corr[0]
+            .contributing
+            .as_ref()
+            .unwrap()
+            .iter()
+            .filter_map(|a| a.event_time())
+            .collect();
+        assert_eq!(times, vec![t, t + 2], "the first A and the first B");
+    }
+
+    /// A replay is not bound by the wall clock: a fresh sample captured east
+    /// of UTC, whose dateless lines read in UTC land up to hours ahead of now,
+    /// still replays.
+    #[test]
+    fn replay_accepts_events_ahead_of_the_wall_clock() {
+        let rules = rules_with_correlations(
+            &[
+                ("a.yml", RULE_A_YAML),
+                ("corr.yml", EVENT_COUNT_CORRELATION),
+            ],
+            900,
+            100,
+        );
+        let (engine, failed) = DetectionEngine::new_lenient(&rules).unwrap();
+        assert!(failed.is_empty());
+        let corr_id = Uuid::parse_str("55555555-5555-5555-5555-555555555555").unwrap();
+        let hour_ahead = wall_now() + 3600;
+        let events: Vec<Event> = (0..3).map(|i| wall_event(1, hour_ahead + i)).collect();
+        let ids: HashSet<Uuid> = std::iter::once(corr_id).collect();
+        let corr: Vec<_> = engine
+            .evaluate_with_correlations(&events, hour_ahead, &ids)
+            .into_iter()
+            .filter(|a| a.is_correlation())
+            .collect();
+        assert_eq!(corr.len(), 1);
+        assert_eq!(corr[0].contributing.as_ref().unwrap().len(), 3);
     }
 
     /// Without a compiled correlation (lenient constructor), an internal base

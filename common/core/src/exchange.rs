@@ -269,13 +269,18 @@ fn resolve_logsource_fields(json: &Value, service: Option<&str>) -> LogsourceFie
         // `service: sysmon` + `product: windows` pruning still applies.
         .filter(|c| !is_registry_subcategory(c));
 
-    // Classic PowerShell categories (ps_classic_start / ps_classic_script) are
-    // detected by Sigma rules via the generic `Data` field, but rsigma has no
-    // dedicated powershell_classic field mapping and would resolve `Data` to a
-    // literal (missing) JSON path. Surface the EventData content under `Data`
-    // so `Data|contains` matching works.
+    // Classic PowerShell rules match the generic `Data` field, which the
+    // Windows field pipeline maps to `Event.EventData.Data`. The classic
+    // events carry unnamed <Data> elements (`Data0`, `Data1`, …) instead, so
+    // their joined text is surfaced under that path for `Data|contains`.
     let ps_data = match &category {
-        Some(c) if c == "ps_classic_start" || c == "ps_classic_script" => eventdata_to_string(json),
+        Some(c)
+            if c == "ps_classic_start"
+                || c == "ps_classic_provider_start"
+                || c == "ps_classic_script" =>
+        {
+            eventdata_to_string(json)
+        }
         _ => None,
     };
 
@@ -298,8 +303,17 @@ fn with_injected_logsource(mut json: Value, product: &str, service: Option<&str>
         if let Some(c) = fields.category {
             map.insert("category".into(), Value::String(c));
         }
-        if let Some(d) = fields.ps_data {
-            map.insert("Data".into(), Value::String(d));
+        if let Some(d) = fields.ps_data
+            && let Some(Value::Object(event)) = map.get_mut("Event")
+        {
+            let eventdata = event
+                .entry("EventData")
+                .or_insert_with(|| Value::Object(Map::new()));
+            if let Value::Object(eventdata) = eventdata
+                && !eventdata.contains_key("Data")
+            {
+                eventdata.insert("Data".into(), Value::String(d));
+            }
         }
     }
     json

@@ -173,6 +173,11 @@ pub struct CorrelationOptions {
     /// more (`max_correlation_events = event_count_max + 1`) so a larger
     /// window is detected and refused; each base rule retains as many alerts.
     pub event_count_max: usize,
+    /// Bound event times by the wall clock (rsigma `clamp_future_timestamps`):
+    /// an event a little ahead is moved to now, one far ahead is skipped.
+    /// Live capture keeps it; a replay turns it off, since a fresh sample is
+    /// not in the future of its own events.
+    pub bound_by_wall_clock: bool,
 }
 
 impl Default for CorrelationOptions {
@@ -180,6 +185,7 @@ impl Default for CorrelationOptions {
         Self {
             max_timespan_secs: 15 * 60,
             event_count_max: 100,
+            bound_by_wall_clock: true,
         }
     }
 }
@@ -240,6 +246,7 @@ impl CorrelationState {
             action_on_match: CorrelationAction::Reset,
             reorder_window: 0,
             timestamp_fallback: TimestampFallback::Skip,
+            clamp_future_timestamps: options.bound_by_wall_clock,
             ..CorrelationConfig::default()
         };
         let mut engine = CorrelationEngine::new(config);

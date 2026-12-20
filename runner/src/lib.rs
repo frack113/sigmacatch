@@ -704,6 +704,7 @@ fn correlation_options(config: &Config) -> CorrelationOptions {
     CorrelationOptions {
         max_timespan_secs: config.regression.correlation_max_timespan_secs(),
         event_count_max: config.regression.event_count_max,
+        ..CorrelationOptions::default()
     }
 }
 
