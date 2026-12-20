@@ -7,7 +7,7 @@ Reference page: the directory tree and the module dependency graph. Read
 
 <!-- markdownlint-disable MD033 -->
 <iframe src="../media/interactive/repository-layout.html?embed=1" loading="lazy" title="Repository layout, interactive (Flow + Live)"
-        style="display:block;width:100%;aspect-ratio:1780/1123;border:0;margin:0 auto"></iframe>
+        style="display:block;width:100%;aspect-ratio:2162/1123;border:0;margin:0 auto"></iframe>
 <!-- markdownlint-enable MD033 -->
 
 *Twenty-two workspace crates; the eBPF probe and the Windows KMDF driver are
@@ -18,7 +18,7 @@ built outside it.*
 <!-- markdownlint-disable MD033 -->
 <iframe src="../media/interactive/module-dependency-graph.html?embed=1"
         title="Crate dependency graph, interactive (Flow + Live)"
-        style="display:block;width:100%;aspect-ratio:1162/1096;border:0;margin:0 auto"></iframe>
+        style="display:block;width:100%;aspect-ratio:1650/860;border:0;margin:0 auto"></iframe>
 <!-- markdownlint-enable MD033 -->
 
 *Which crate depends on which. Drag to pan, scroll to zoom — the Flow animation
