@@ -10,7 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `regressiondata-check`: when the Sigma root holds a `config.yaml`, its `placeholders:` block resolves the `|expand` rules on replay, as the collector did at capture; every other key is ignored, a malformed block fails the run. A SigmaHQ clone has none and is unchanged.
-- `sigma_rules_test/`: four `|expand` placeholder rules (Linux auditd `EXECVE` and sshd, Windows Security 4625), with samples captured on the VMs and their values in the lot's `config.yaml`; CI replays 25 entries.
+- `placeholders:` values can come from a CSV lookup table: `{file: <csv>, column: <header>}`, relative to `config.yaml`, header row, first column by default, RFC 4180 cells. A missing file or column fails the load.
+- `sigma_rules_test/`: four `|expand` placeholder rules (Linux auditd `EXECVE` and sshd, Windows Security 4625), with samples captured on the VMs and their values in CSV lookup tables under `lookups/`; CI replays 25 entries.
 - `regressiondata-check`: a JSON test case that declares `pipelines` or `filters` is replayed like the upstream JSON test — the raw documents, the rules it names compiled with exactly those pipelines and filters (rsigma), none of the embedded pipelines. A broken field mapping now fails the test instead of being resolved natively. (#193)
 - Windows executables carry a `VERSIONINFO` resource (product name and version), embedded by `sigmacatch/build.rs`. (#212)
 - Release: a `sign-windows` job Authenticode-signs the Windows executables through SignPath Foundation before they are hashed, Sigstore-signed and attested. It stays off — the unsigned executables pass through — until the repository variable `SIGNPATH_ORGANIZATION_ID` is set. README gains the code signing policy. (#212)
