@@ -53,9 +53,12 @@ pub fn https_to_ssh_url(url: &str) -> Option<String> {
 }
 
 /// Git environment variables that choose the ssh program, which sigmacatch
-/// does not honour: the transport always runs the `ssh` binary from `PATH`
-/// (OpenSSH on Linux/macOS, the Windows OpenSSH client or Git for Windows),
-/// with the key wired through `~/.ssh/config`.
+/// does not honour: repositories are opened with grit-lib's default
+/// `RepositoryOptions`, whose environment is empty, so the transport runs the
+/// `ssh` binary from `PATH` (OpenSSH on Linux/macOS, the Windows OpenSSH
+/// client or Git for Windows) with the key wired through `~/.ssh/config`.
+/// `core.sshCommand` in the clone's config is the one override grit-lib
+/// still reads.
 const IGNORED_SSH_OVERRIDES: [&str; 2] = ["GIT_SSH", "GIT_SSH_COMMAND"];
 
 /// The [`IGNORED_SSH_OVERRIDES`] that `var` reports as set and non-empty.
@@ -81,9 +84,11 @@ fn ignored_ssh_overrides(var: impl Fn(&str) -> Option<String>) -> Vec<&'static s
 /// The function is idempotent: if the config already contains the required
 /// directives it returns `Ok(())` immediately.
 pub fn ensure_ssh_host_config(ssh_key_path: Option<&str>) -> crate::Result<()> {
-    for name in ignored_ssh_overrides(|name| std::env::var(name).ok()) {
+    // `var_os`: a non-UTF-8 value is still an override the user set.
+    let set = |name: &str| std::env::var_os(name).map(|v| v.to_string_lossy().into_owned());
+    for name in ignored_ssh_overrides(set) {
         warn!(
-            "{name} is set but ignored: sigmacatch always runs the `ssh` binary; \
+            "{name} is set but ignored: sigmacatch runs the `ssh` binary; \
              set git.ssh_key_path or use ~/.ssh/config instead"
         );
     }
