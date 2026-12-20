@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Windows executables carry a `VERSIONINFO` resource (product name and version), embedded by `sigmacatch/build.rs`. (#212)
 - Release: a `sign-windows` job Authenticode-signs the Windows executables through SignPath Foundation before they are hashed, Sigstore-signed and attested. It stays off — the unsigned executables pass through — until the repository variable `SIGNPATH_ORGANIZATION_ID` is set. README gains the code signing policy. (#212)
 
+### Fixed
+
+- Windows EVTX samples: records overwritten in a full circular channel (`retention: false`, the Security log of a busy host) between the read and the export made `EvtExportLog` succeed with 0 records, then retry for 17 s. The writer now checks the channel's oldest record before exporting and after an export that misses records: when a record is gone, the sample (single event or correlation) is written from the captured XML by the pure-Rust writer, without retries; a mismatching export logs its XPath query. (#208)
+
 ### Removed
 
 - Roadmap: anonymous `https://` cloning of SigmaHQ (#211) — sigmacatch stays SSH-only.
