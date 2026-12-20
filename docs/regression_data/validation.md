@@ -34,6 +34,15 @@ event-time clock, and advances the clock past pending absence deadlines
 dateless RFC3164 syslog line is read in UTC on every replaying host. `match_count`
 counts correlation firings (always 1 in a captured sample), not base events.
 
+A JSON test case that declares `pipelines` (its own, or the root-level list)
+or `filters` is replayed the way the upstream JSON test runs it (`sigma
+convert -p <pipeline> --filter <filter>`): the documents as they are on disk,
+and the rules it names compiled with exactly those pipelines and filters —
+none of sigmacatch's embedded pipelines, no event normalisation. The declared
+pipeline is the whole field mapping, so a mapping that misses the field fails
+the test. A JSON case without them is replayed like a captured event, through
+the embedded pipelines; a correlation test cannot declare them.
+
 A `.log` sample made only of RFC3164 syslog lines is read as the syslog and
 Sysmon-tail collectors emitted it (plain lines, or Sysmon-for-Linux XML
 bodies); any other `.log` sample is read as auditd records.

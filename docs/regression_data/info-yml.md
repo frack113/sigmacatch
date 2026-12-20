@@ -54,7 +54,7 @@ test_cases:
       provider: <ProviderName>    # dynamically extracted from event's XML ProviderName (e.g., Microsoft-Windows-Sysmon, sigmacatch, or "auditd")
       match_count: 1              # Expected number of matches; omit for "at least one"
       pipelines: []               # optional, overrides the root-level `pipelines`
-      filters: []                 # optional, applied by `sigma convert`
+      filters: []                 # optional; JSON tests: applied with `pipelines` on the raw documents
       path: regression_data/.../<sample>  # Repository-relative path to the data file (or a list of them)
 ```
 

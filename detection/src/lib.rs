@@ -83,6 +83,9 @@ use correlation::{CorrelationState, CorrelationTemplate};
 mod indexed_event;
 use indexed_event::IndexedEvent;
 
+mod raw_json;
+pub use raw_json::{NamedYaml, RawJsonError, count_raw_json_matches};
+
 /// Rejection policy for rules carrying an `|expand` placeholder that no
 /// configured variable resolves (see the pipeline's own comment).
 pub const PLACEHOLDER_PIPELINE: &str = include_str!("./pipelines/0_placeholders.yml");
