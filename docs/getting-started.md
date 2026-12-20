@@ -133,7 +133,7 @@ format is specified in [Regression data](regression_data/index.md).
 ## 5. Check what was produced
 
 ```bash
-cargo build --release -p sigmacatch --bin regressiondata-check
+cargo build --release -p sigmacatch-regressiondata-check
 ./target/release/regressiondata-check
 ```
 

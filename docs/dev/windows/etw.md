@@ -83,6 +83,8 @@ shape the code:
 - **The classic kernel logger needs the system-logger bit.** `EVENT_TRACE_REAL_TIME_MODE`
   alone starts the session, delivers its configuration events and then goes
   silent; `EVENT_TRACE_SYSTEM_LOGGER_MODE` makes live process events flow.
+  With the next finding, this is why the collector never starts a classic
+  kernel logger session.
 - **TDH does not decode classic (MOF) kernel events.** They arrive with the
   Process MOF provider GUID and `EventID 0`; `TdhGetEventInformation` returns
   the `MSNT_SystemTrace` generic template, not the `CommandLine` fields
