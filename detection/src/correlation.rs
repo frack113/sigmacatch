@@ -15,8 +15,8 @@ use rsigma_eval::{
 };
 use rsigma_parser::{CorrelationRule, SigmaRule};
 use serde_json::Value;
-use sigmacatch_core::exchange::Alert;
 use sigmacatch_core::rule::RuleProvider;
+use sigmacatch_core::types::Alert;
 use uuid::Uuid;
 
 use crate::Pipelines;
@@ -353,7 +353,7 @@ impl CorrelationState {
     /// Returns the correlation alerts emitted by this event.
     pub(crate) fn process_event(
         &mut self,
-        event: &sigmacatch_core::exchange::Event,
+        event: &sigmacatch_core::types::Event,
         detections: Vec<EvaluationResult>,
         timestamp_secs: i64,
         alerts: &[Alert],

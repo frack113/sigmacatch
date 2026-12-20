@@ -113,7 +113,7 @@ async fn oneshot_max_runs_interval_cycle_generates_uploads_and_exits() {
             &LongLivedKind { event: Some(event) },
             cli,
             PathBuf::from("config.yaml"),
-            &sigmacatch::output_factory::regression::SinkFactory,
+            sigmacatch::output_factory::regression_sink_factory(),
         ),
     )
     .await

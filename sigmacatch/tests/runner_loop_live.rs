@@ -115,7 +115,7 @@ async fn live_loop_stop_file_triggers_drain_flush_and_offline_upload() {
             &kind,
             cli,
             config_path,
-            &sigmacatch::output_factory::regression::SinkFactory,
+            sigmacatch::output_factory::regression_sink_factory(),
         )
         .await
     });

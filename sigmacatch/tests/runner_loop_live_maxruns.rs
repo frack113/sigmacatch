@@ -105,7 +105,7 @@ async fn live_max_runs_interval_cycle_generates_uploads_and_exits() {
             &kind,
             cli,
             config_path,
-            &sigmacatch::output_factory::regression::SinkFactory,
+            sigmacatch::output_factory::regression_sink_factory(),
         )
         .await
     });

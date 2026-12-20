@@ -114,7 +114,7 @@ async fn resolved_channels_reach_the_collector_and_data_is_written() {
         &kind,
         cli,
         PathBuf::from("config.yaml"),
-        &sigmacatch::output_factory::regression::SinkFactory,
+        sigmacatch::output_factory::regression_sink_factory(),
     )
     .await
     .expect("one-shot pipeline with resolved channels must run");

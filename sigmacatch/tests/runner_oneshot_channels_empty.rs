@@ -106,7 +106,7 @@ async fn empty_resolved_channels_stop_the_run_before_building_a_collector() {
         &kind,
         cli,
         PathBuf::from("config.yaml"),
-        &sigmacatch::output_factory::regression::SinkFactory,
+        sigmacatch::output_factory::regression_sink_factory(),
     )
     .await
     .expect("empty resolved channels must end the run with Ok(())");

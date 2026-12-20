@@ -15,7 +15,7 @@ use crate::runner::CollectorKind;
 use crate::types::EventProducer;
 use anyhow::Result;
 use sigmacatch_core::config::CliArgs;
-use sigmacatch_core::exchange::ChannelResolver;
+use sigmacatch_core::types::ChannelResolver;
 
 #[cfg(feature = "sysmon")]
 use crate::orchestrators::sysmon;

@@ -51,8 +51,8 @@ use rsigma_eval::{
 use rsigma_parser::SigmaRule;
 use sha1::{Digest, Sha1};
 use sigmacatch_core::config::EngineConfig;
-use sigmacatch_core::exchange::{Alert, ChannelResolver, Event};
 use sigmacatch_core::rule::RuleProvider;
+use sigmacatch_core::types::{Alert, ChannelResolver, Event};
 use sigmacatch_sysmon_format::to_hex;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};

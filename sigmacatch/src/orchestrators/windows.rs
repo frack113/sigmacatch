@@ -17,7 +17,7 @@ use crate::config::CliArgs;
 use crate::runner::CollectorKind;
 use crate::types::EventProducer;
 use anyhow::Result;
-use sigmacatch_core::exchange::ChannelResolver;
+use sigmacatch_core::types::ChannelResolver;
 
 fn driver_available() -> bool {
     #[cfg(feature = "driver")]

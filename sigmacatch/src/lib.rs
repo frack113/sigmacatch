@@ -9,22 +9,16 @@
 //!
 //! The shared data model and configuration live in [`sigmacatch_core`], the
 //! Sigma engine in `sigmacatch-detection`, and the collection → detection →
-//! regression orchestration in `sigmacatch-runner`, all re-exported here. Only
-//! the input adapters are gated by features, inside their own crates.
+//! regression orchestration in `sigmacatch-runner`; core and the runner are
+//! re-exported here. Only the input adapters are gated by features, inside
+//! their own crates.
 
-pub use sigmacatch_core::{
-    DataFormat, RegressionSink, RegressionSinkFactory, cli, config, evtx_reader, logging, repo,
-    rule, types,
-};
+pub use sigmacatch_core::{RegressionSinkFactory, cli, config, evtx_reader, logging, rule, types};
 
-/// Shared pipeline (trait + continuous run loop). The concrete detection engine
-/// lives in `sigmacatch-detection`; the runner crate wires it into the collector.
-pub use sigmacatch_runner::{CollectorKind, bootstrap_repo_regression, run_with_cli};
-/// Re-export of the `sigmacatch-runner` orchestration crate under the binary's
-/// module tree, so `crate::runner::…` keeps working inside this crate.
-pub mod runner {
-    pub use sigmacatch_runner::*;
-}
+/// The `sigmacatch-runner` orchestration crate (collector trait, fan-in and
+/// the continuous / one-shot loop). The concrete detection engine lives in
+/// `sigmacatch-detection`; the runner wires it into the collector.
+pub use sigmacatch_runner as runner;
 
 /// Regression-data output: shared vocabulary from core plus the concrete
 /// SigmaHQ writer crate.

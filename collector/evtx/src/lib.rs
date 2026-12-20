@@ -13,8 +13,8 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
-use sigmacatch_core::exchange::ChannelResolver;
 use sigmacatch_core::regression::DataFormat;
+use sigmacatch_core::types::ChannelResolver;
 use sigmacatch_core::types::EventProducer;
 use sigmacatch_runner::CollectorKind;
 use walkdir::WalkDir;

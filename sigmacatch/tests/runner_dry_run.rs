@@ -96,7 +96,7 @@ async fn dry_run_loads_rules_and_writes_nothing() {
         &NoCollectorKind,
         cli,
         PathBuf::from("config.yaml"),
-        &sigmacatch::output_factory::regression::SinkFactory,
+        sigmacatch::output_factory::regression_sink_factory(),
     )
     .await
     .expect("dry-run must succeed");

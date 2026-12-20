@@ -18,10 +18,10 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use sigmacatch_core::config::{CliArgs, Config};
-use sigmacatch_core::exchange::ChannelResolver;
 use sigmacatch_core::regression::{DataFormat, RegressionSink, RegressionSinkFactory};
 use sigmacatch_core::repo::SigmaRepo;
 use sigmacatch_core::rule::SigmahqRules;
+use sigmacatch_core::types::ChannelResolver;
 use sigmacatch_core::types::{Event, EventProducer};
 use sigmacatch_detection::{CorrelationOptions, DetectionEngine};
 use tokio::signal;
