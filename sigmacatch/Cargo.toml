@@ -83,6 +83,10 @@ name = "auditd_collector"
 required-features = ["auditd", "builtin"]
 
 [[test]]
+name = "auditd_correlation_e2e"
+required-features = ["auditd"]
+
+[[test]]
 name = "syslog_collector"
 required-features = ["builtin"]
 
