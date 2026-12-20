@@ -87,21 +87,30 @@ pub fn write_evtx_events(events: &[EvtxEvent<'_>], path: &Path) -> Result<()> {
     {
         let ids: Option<Vec<u64>> = events.iter().map(|event| event.record_id).collect();
         if let Some(ids) = ids {
-            match record_id_selector(&ids) {
-                Some((selector, unique)) => {
-                    match write_evtx_winevt_many(channel, &selector, unique, path) {
-                        Ok(()) => return Ok(()),
-                        Err(e) => tracing::warn!(
-                            "{e} — falling back to the pure-Rust writer for {}",
-                            path.display()
-                        ),
+            if let Some(rotated) = rolled_out(channel, &ids) {
+                // Expected on a full circular log: the captured XML is the
+                // only copy left, so no export attempt can succeed.
+                tracing::info!(
+                    "{rotated} — writing {} with the pure-Rust writer",
+                    path.display()
+                );
+            } else {
+                match record_id_selector(&ids) {
+                    Some((selector, unique)) => {
+                        match write_evtx_winevt_many(channel, &ids, &selector, unique, path) {
+                            Ok(()) => return Ok(()),
+                            Err(e) => tracing::warn!(
+                                "{e} — falling back to the pure-Rust writer for {}",
+                                path.display()
+                            ),
+                        }
                     }
+                    None => tracing::info!(
+                        "{} record ids of {channel} exceed the EvtExportLog query budget — using \
+                         the pure-Rust writer",
+                        ids.len()
+                    ),
                 }
-                None => tracing::info!(
-                    "{} record ids of {channel} exceed the EvtExportLog query budget — using the \
-                     pure-Rust writer",
-                    ids.len()
-                ),
             }
         }
     }
@@ -156,11 +165,76 @@ pub(crate) fn record_id_selector(ids: &[u64]) -> Option<(String, usize)> {
     Some((format!("*[System[{}]]", terms.join(" or ")), sorted.len()))
 }
 
+/// Why `ids` can no longer be exported from `channel`, or `None` when they
+/// are all still in it (or the oldest record cannot be read).
+///
+/// A live channel that reached its maximum size without retention is
+/// circular: new events overwrite the oldest records, so an event read during
+/// the initial drain of a full log (the Security log of a busy host) can be
+/// gone by the time its sample is written (#208). `EvtExportLog` then succeeds
+/// with zero records.
+#[cfg(windows)]
+fn rolled_out(channel: &str, ids: &[u64]) -> Option<String> {
+    let first = *ids.iter().min()?;
+    let oldest = oldest_record_id(channel)?;
+    let gone = ids.iter().filter(|id| **id < oldest).count();
+    (gone > 0).then(|| {
+        format!(
+            "{gone} of {} record(s) were overwritten in the circular {channel} log \
+             (oldest record now {oldest}, first wanted {first})",
+            ids.len()
+        )
+    })
+}
+
+/// The oldest record id still in a live channel (`EvtLogOldestRecordNumber`).
+#[cfg(windows)]
+fn oldest_record_id(channel: &str) -> Option<u64> {
+    use windows::Win32::System::EventLog::{
+        EVT_VARIANT, EvtClose, EvtGetLogInfo, EvtLogOldestRecordNumber, EvtOpenChannelPath,
+        EvtOpenLog, EvtVarTypeUInt64,
+    };
+    use windows::core::HSTRING;
+
+    // SAFETY: the HSTRING is a valid NUL-terminated wide string alive for the
+    // call; the returned handle is closed below, on every path.
+    let log = unsafe { EvtOpenLog(None, &HSTRING::from(channel), EvtOpenChannelPath.0) }.ok()?;
+    let mut value = EVT_VARIANT::default();
+    let mut used = 0u32;
+    // SAFETY: `value` is a properly aligned EVT_VARIANT and its size is passed
+    // as the buffer size; the oldest record number is a fixed-size UInt64
+    // variant that fits in it, and `used` is a valid out pointer.
+    let read = unsafe {
+        EvtGetLogInfo(
+            log,
+            EvtLogOldestRecordNumber,
+            std::mem::size_of::<EVT_VARIANT>() as u32,
+            Some(&raw mut value),
+            &mut used,
+        )
+    };
+    // SAFETY: `log` was returned by EvtOpenLog above and is closed once.
+    let _ = unsafe { EvtClose(log) };
+    read.ok()?;
+    if value.Type != EvtVarTypeUInt64.0 as u32 {
+        return None;
+    }
+    // SAFETY: the variant's type tag is EvtVarTypeUInt64, so its UInt64
+    // member is the initialised one.
+    Some(unsafe { value.Anonymous.UInt64Val })
+}
+
 /// Re-export several live-log events of one channel in a single
 /// `EvtExportLog` query, with retry and re-parse validation. The export must
 /// hold exactly `expected` records.
 #[cfg(windows)]
-fn write_evtx_winevt_many(channel: &str, query: &str, expected: usize, path: &Path) -> Result<()> {
+fn write_evtx_winevt_many(
+    channel: &str,
+    ids: &[u64],
+    query: &str,
+    expected: usize,
+    path: &Path,
+) -> Result<()> {
     use windows::Win32::System::EventLog::{
         EvtExportLog, EvtExportLogChannelPath, EvtExportLogOverwrite,
     };
@@ -194,12 +268,20 @@ fn write_evtx_winevt_many(channel: &str, query: &str, expected: usize, path: &Pa
                 }
                 Ok(count) => {
                     tracing::warn!(
-                        "EvtExportLog produced {count} record(s) for {} (channel={}, expected {}, attempt {})",
+                        "EvtExportLog produced {count} record(s) for {} (channel={}, expected {}, attempt {}, query={query})",
                         path.display(),
                         channel,
                         expected,
                         attempt + 1
                     );
+                    // Records overwritten since the check above never come
+                    // back: stop retrying.
+                    if let Some(rotated) = rolled_out(channel, ids) {
+                        if path.exists() {
+                            let _ = std::fs::remove_file(&path);
+                        }
+                        return Err(RegressionError::Export(rotated));
+                    }
                 }
                 Err(e) => {
                     tracing::warn!(
@@ -280,6 +362,12 @@ fn write_evtx_winevt(_xml: &str, channel: &str, rid: u64, path: &Path) -> Result
         return Err(RegressionError::Export(
             "Cannot export EVTX: empty channel".to_string(),
         ));
+    }
+
+    if let Some(rotated) = rolled_out(channel, &[rid]) {
+        return Err(RegressionError::Export(format!(
+            "{rotated}; the rule will be re-captured on a later cycle"
+        )));
     }
 
     let path = sigma_regression::long_path(path);
@@ -659,5 +747,19 @@ mod tests {
         let path = tmp.path().join("bad_time.evtx");
         let err = write_evtx(xml, "Test/Channel", None, &path).unwrap_err();
         assert!(err.to_string().contains("malformed SystemTime"));
+    }
+
+    /// A full circular channel overwrites its oldest records (#208): an id
+    /// below the oldest one left is reported, one above it is not. The
+    /// Application channel is readable without elevation.
+    #[cfg(windows)]
+    #[test]
+    fn rolled_out_compares_with_the_oldest_record_of_the_channel() {
+        let oldest = oldest_record_id("Application").expect("Application channel readable");
+        assert!(oldest >= 1);
+        let report = rolled_out("Application", &[0, oldest]).expect("record 0 never exists");
+        assert!(report.contains("1 of 2 record(s)"), "{report}");
+        assert!(rolled_out("Application", &[oldest, u64::MAX]).is_none());
+        assert!(oldest_record_id("sigmacatch-no-such-channel").is_none());
     }
 }
