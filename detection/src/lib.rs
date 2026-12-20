@@ -43,17 +43,11 @@
 
 use rayon::prelude::*;
 use rsigma_eval::event::JsonEvent;
-use rsigma_eval::pipeline::{Pipeline, PipelineState, parse_pipeline};
-use rsigma_eval::{
-    CompiledRule, Engine, EvalError, EvaluationResult, LogSourceExtractor, apply_pipelines,
-    compile_rule,
-};
+use rsigma_eval::{Engine, EvalError, EvaluationResult, LogSourceExtractor};
 use rsigma_parser::SigmaRule;
-use sha1::{Digest, Sha1};
 use sigmacatch_core::config::EngineConfig;
 use sigmacatch_core::rule::RuleProvider;
 use sigmacatch_core::types::{Alert, ChannelResolver, Event};
-use sigmacatch_sysmon_format::to_hex;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -86,163 +80,17 @@ use indexed_event::IndexedEvent;
 mod raw_json;
 pub use raw_json::{NamedYaml, RawJsonError, count_raw_json_matches};
 
-/// Rejection policy for rules carrying an `|expand` placeholder that no
-/// configured variable resolves (see the pipeline's own comment).
-pub const PLACEHOLDER_PIPELINE: &str = include_str!("./pipelines/0_placeholders.yml");
-
-/// Windows logsource add_condition + change_logsource transformations.
-pub const WIN_LOGSOURCE_PIPELINE: &str = include_str!("./pipelines/1_win_logsource.yml");
-
-/// Windows field_name_mapping transformations.
-pub const WIN_FIELD_PIPELINE: &str = include_str!("./pipelines/2_win_field_name.yml");
-
-/// Linux logsource add_condition + change_logsource transformations.
-pub const LNX_LOGSOURCE_PIPELINE: &str = include_str!("./pipelines/3_lnx_logsource.yml");
-
-/// Linux field_name_mapping transformations.
-pub const LNX_FIELD_PIPELINE: &str = include_str!("./pipelines/4_lnx_field_name.yml");
-
-/// Generic `category: network` routing transformations (Sigma v2.1.0).
-pub const GENERIC_NETWORK_PIPELINE: &str = include_str!("./pipelines/5_generic_network.yml");
-
 mod channel_resolver;
 
-/// Version tag of the HIR cache file format. Bump whenever the cache key
-/// derivation or the on-disk layout changes.
-const HIR_CACHE_VERSION: &str = "sigmacatch-hir-cache-v4";
+mod hir_cache;
+use hir_cache::{hir_cache_key, read_hir_cache, write_hir_cache};
 
-/// Derive the cache key for a rule set.
-///
-/// Versioned tag + the six embedded pipelines (their content feeds the
-/// lowered HIR stored in the blob) + the placeholder variables (they are
-/// substituted into the rules before lowering) + the rule-set fingerprint.
-/// rsigma-eval additionally rejects blobs whose schema version differs from
-/// the current build (`decode_rules`), so a toolchain upgrade invalidates the
-/// cache even if this key would still match.
-fn hir_cache_key(rules: &dyn RuleProvider, placeholders: &HashMap<String, Vec<String>>) -> String {
-    let mut hasher = Sha1::new();
-    hasher.update(HIR_CACHE_VERSION.as_bytes());
-    hasher.update(b"\n");
-    // The lowering code lives in this crate: a new release invalidates the cache.
-    hasher.update(env!("CARGO_PKG_VERSION").as_bytes());
-    hasher.update(b"\n");
-    hasher.update(PLACEHOLDER_PIPELINE.as_bytes());
-    hasher.update(WIN_LOGSOURCE_PIPELINE.as_bytes());
-    hasher.update(WIN_FIELD_PIPELINE.as_bytes());
-    hasher.update(LNX_LOGSOURCE_PIPELINE.as_bytes());
-    hasher.update(LNX_FIELD_PIPELINE.as_bytes());
-    hasher.update(GENERIC_NETWORK_PIPELINE.as_bytes());
-    hasher.update(b"\n");
-    hasher.update(rules.fingerprint().as_bytes());
-    // Sorted keys and length-prefixed strings so the encoding is unambiguous
-    // and independent of HashMap iteration order.
-    let mut entries: Vec<(&String, &Vec<String>)> = placeholders.iter().collect();
-    entries.sort_by_key(|(name, _)| *name);
-    hasher.update((entries.len() as u64).to_le_bytes());
-    for (name, values) in entries {
-        hasher.update((name.len() as u64).to_le_bytes());
-        hasher.update(name.as_bytes());
-        hasher.update((values.len() as u64).to_le_bytes());
-        for value in values {
-            hasher.update((value.len() as u64).to_le_bytes());
-            hasher.update(value.as_bytes());
-        }
-    }
-    to_hex(&hasher.finalize())
-}
-
-/// Read a versioned HIR cache file: `key\n` + blob. Returns the blob when the
-/// file exists and its first line matches `key`, `None` otherwise.
-fn read_hir_cache(path: &Path, key: &str) -> Option<Vec<u8>> {
-    let bytes = std::fs::read(path).ok()?;
-    let newline = bytes.iter().position(|&b| b == b'\n')?;
-    if &bytes[..newline] != key.as_bytes() {
-        tracing::info!(
-            "HIR cache {} key mismatch (cached {}, expected {}) — recompiling",
-            path.display(),
-            std::str::from_utf8(&bytes[..newline]).unwrap_or("<non-utf8>"),
-            key
-        );
-        return None;
-    }
-    Some(bytes[newline + 1..].to_vec())
-}
-
-/// Write a versioned HIR cache file (`key\n` + blob), warning on failure.
-fn write_hir_cache(path: &Path, key: &str, blob: &[u8]) {
-    let mut data = Vec::with_capacity(key.len() + 1 + blob.len());
-    data.extend_from_slice(key.as_bytes());
-    data.push(b'\n');
-    data.extend_from_slice(blob);
-    if let Err(e) = std::fs::write(path, &data) {
-        tracing::warn!("Failed to write HIR cache to {}: {}", path.display(), e);
-    }
-}
-
-/// The embedded pipelines, parsed once and cloned per engine rebuild.
-struct Pipelines {
-    /// Rules whose `|expand` placeholders are unresolved are rejected here.
-    placeholders: Pipeline,
-    win_logsource: Pipeline,
-    win_field: Pipeline,
-    /// Linux-specific pipelines for Sysmon-for-Linux events (product: linux).
-    lnx_logsource: Pipeline,
-    lnx_field: Pipeline,
-    /// Generic `category: network` routing (Sigma v2.1.0, product-less).
-    generic_network: Pipeline,
-}
-
-impl Pipelines {
-    /// Parse the six embedded pipelines, in `priority` order, feeding the
-    /// configured placeholder variables to the priority-0 placeholder policy.
-    fn parse(placeholders: &BTreeMap<String, Vec<String>>) -> Result<Self, DetectionError> {
-        let mut placeholder_pipeline =
-            parse_embedded_pipeline("placeholders", PLACEHOLDER_PIPELINE)?;
-        placeholder_pipeline.vars = placeholders
-            .iter()
-            .map(|(name, values)| (name.clone(), values.clone()))
-            .collect();
-        Ok(Self {
-            placeholders: placeholder_pipeline,
-            win_logsource: parse_embedded_pipeline("win_logsource", WIN_LOGSOURCE_PIPELINE)?,
-            win_field: parse_embedded_pipeline("win_field", WIN_FIELD_PIPELINE)?,
-            lnx_logsource: parse_embedded_pipeline("lnx_logsource", LNX_LOGSOURCE_PIPELINE)?,
-            lnx_field: parse_embedded_pipeline("lnx_field", LNX_FIELD_PIPELINE)?,
-            generic_network: parse_embedded_pipeline("generic_network", GENERIC_NETWORK_PIPELINE)?,
-        })
-    }
-
-    /// The pipelines in the order [`apply_pipelines`] must see them.
-    fn ordered(&self) -> [&Pipeline; 6] {
-        [
-            &self.placeholders,
-            &self.win_logsource,
-            &self.win_field,
-            &self.lnx_logsource,
-            &self.lnx_field,
-            &self.generic_network,
-        ]
-    }
-
-    /// Why the placeholder policy rejects `rule` — it carries an `|expand`
-    /// placeholder that no pipeline variable resolves — or `None` when the
-    /// policy accepts it.
-    ///
-    /// Replays the policy pipeline on a clone instead of matching the text of
-    /// the error rsigma-eval returns, so the two cannot disagree.
-    fn rejection(&self, rule: &SigmaRule) -> Option<EvalError> {
-        // Seed the state with the pipeline's variables, as `apply_pipelines`
-        // does when the engine compiles: a configured placeholder resolves and
-        // must not be reported as a rejection.
-        let mut state = PipelineState::new(self.placeholders.vars.clone());
-        self.placeholders.apply(&mut rule.clone(), &mut state).err()
-    }
-}
-
-/// Parse one embedded pipeline, naming it in the error.
-fn parse_embedded_pipeline(name: &'static str, yaml: &str) -> Result<Pipeline, DetectionError> {
-    parse_pipeline(yaml).map_err(|source| DetectionError::Pipeline { name, source })
-}
+mod pipelines;
+pub use pipelines::{
+    GENERIC_NETWORK_PIPELINE, LNX_FIELD_PIPELINE, LNX_LOGSOURCE_PIPELINE, PLACEHOLDER_PIPELINE,
+    WIN_FIELD_PIPELINE, WIN_LOGSOURCE_PIPELINE,
+};
+use pipelines::{Pipelines, add_rules_parallel};
 
 /// A rule dropped at build time because it cannot be evaluated: it matches on
 /// an `|expand` placeholder that no pipeline variable resolves.
@@ -310,47 +158,6 @@ pub enum DetectionError {
     /// HIR blob deserialization failed.
     #[error("load_hir failed: {0}")]
     LoadHir(#[source] rsigma_eval::EvalError),
-}
-
-/// Add `rules` to `engine` like `Engine::add_rules`, but lower and compile the
-/// rules in parallel.
-///
-/// Each rule is cloned, run through `pipelines` (in the order the engine uses:
-/// stable by priority), lowered and compiled on a rayon worker; the compiled
-/// rules are then handed to the engine in input order with a single index
-/// rebuild. Errors are returned as `(index in input, error)`, like
-/// `Engine::add_rules`.
-///
-/// The compiled rules are added through `extend_compiled_rules`, which does not
-/// retain their HIR, so a caller that needs `save_hir` must use
-/// `Engine::add_rules` instead.
-fn add_rules_parallel(
-    engine: &mut Engine,
-    pipelines: &Pipelines,
-    rules: &[SigmaRule],
-) -> Vec<(usize, EvalError)> {
-    let mut ordered: Vec<Pipeline> = pipelines.ordered().into_iter().cloned().collect();
-    ordered.sort_by_key(|p| p.priority);
-
-    let results: Vec<Result<CompiledRule, EvalError>> = rules
-        .par_iter()
-        .map(|rule| {
-            let mut transformed = rule.clone();
-            apply_pipelines(&ordered, &mut transformed)?;
-            compile_rule(&transformed)
-        })
-        .collect();
-
-    let mut compiled = Vec::with_capacity(results.len());
-    let mut errors = Vec::new();
-    for (idx, result) in results.into_iter().enumerate() {
-        match result {
-            Ok(rule) => compiled.push(rule),
-            Err(e) => errors.push((idx, e)),
-        }
-    }
-    engine.extend_compiled_rules(compiled);
-    errors
 }
 
 /// Split the load errors into genuine failures and rules the placeholder
