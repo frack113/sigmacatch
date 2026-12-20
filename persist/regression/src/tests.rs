@@ -2,6 +2,9 @@
 // SPDX-FileCopyrightText: 2026 sigmacatch contributors
 
 use super::*;
+use crate::correlation::replay_depends_on_time_zone;
+use sigma_regression::info::TestConfig;
+use sigma_regression::logtype::LogType;
 use sigmacatch_core::regression::{
     MAX_DATA_BLOB_SIZE, clean_partial_artifacts, data_file_exists, list_all,
 };
