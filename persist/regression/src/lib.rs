@@ -1509,6 +1509,54 @@ mod tests {
         assert_eq!(reg.take_blocked(), vec![corr_id]);
     }
 
+    /// A correlation sharing its YAML file with a standalone rule carries the
+    /// virtual `<file stem>/<id>.yml` path: its entry lands in its own
+    /// subdirectory, next to the sibling rule's entry instead of over it.
+    #[test]
+    fn test_correlation_virtual_path_gets_its_own_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let sigma = tmp.path().join("sigma");
+        let base = sigma.join("regression_data");
+        let corr_id = Uuid::new_v4();
+        let sibling_dir = base.join("rules").join("shared");
+        std::fs::create_dir_all(&sibling_dir).unwrap();
+        let sibling = InfoYml::new(
+            &Uuid::new_v4(),
+            1,
+            "regression_data/rules/shared/x.log",
+            "someone",
+            "N/A",
+            &TestConfig {
+                test_type: "log".to_string(),
+                provider: "auditd".to_string(),
+            },
+        );
+        sibling.save(&sibling_dir.join("info.yml")).unwrap();
+
+        let mut reg = SigmahqRegression::new_from_path(&base).unwrap();
+        reg.set_format(DataFormat::Log);
+        let mut corr =
+            synthetic_correlation_alert(corr_id, vec![synthetic_log_alert(Uuid::new_v4())]);
+        corr.rule_path = Some(
+            sigma
+                .join("rules")
+                .join("shared")
+                .join(format!("{corr_id}.yml")),
+        );
+        let files = reg.add(&corr).expect("written in its own directory");
+        assert!(
+            files
+                .iter()
+                .any(|f| f == &format!("regression_data/rules/shared/{corr_id}/info.yml"))
+        );
+        assert!(
+            sibling_dir
+                .join(corr_id.to_string())
+                .join("audit.log")
+                .exists()
+        );
+    }
+
     /// An unreadable existing entry counts as a failure, so the correlation is
     /// eventually blocked instead of locking its base rules forever.
     #[test]

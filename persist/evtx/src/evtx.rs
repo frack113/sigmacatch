@@ -61,8 +61,10 @@ pub struct EvtxEvent<'a> {
 /// Write one EVTX file holding several events of the same channel.
 ///
 /// When every event carries a live record id, Windows re-exports them in one
-/// `EvtExportLog` query (`EventRecordID=X or EventRecordID=Y`). Otherwise the
-/// pure-Rust writer encodes all records (in chunks of 64 KiB as needed).
+/// `EvtExportLog` query (see [`record_id_selector`]). Otherwise, when the
+/// selector would be too complex for the Event Log XPath subset, or when the
+/// export keeps failing, the pure-Rust writer encodes the events' XML (in
+/// chunks of 64 KiB as needed), numbering the records `1..=n` in sample order.
 pub fn write_evtx_events(events: &[EvtxEvent<'_>], path: &Path) -> Result<()> {
     let Some(first) = events.first() else {
         return Err(RegressionError::Invalid(
@@ -81,35 +83,90 @@ pub fn write_evtx_events(events: &[EvtxEvent<'_>], path: &Path) -> Result<()> {
         ));
     }
 
-    let ids: Option<Vec<u64>> = events.iter().map(|event| event.record_id).collect();
-    if let Some(ids) = ids {
-        return write_evtx_winevt_many(channel, &ids, path);
+    #[cfg(windows)]
+    {
+        let ids: Option<Vec<u64>> = events.iter().map(|event| event.record_id).collect();
+        if let Some(ids) = ids {
+            match record_id_selector(&ids) {
+                Some((selector, unique)) => {
+                    match write_evtx_winevt_many(channel, &selector, unique, path) {
+                        Ok(()) => return Ok(()),
+                        Err(e) => tracing::warn!(
+                            "{e} — falling back to the pure-Rust writer for {}",
+                            path.display()
+                        ),
+                    }
+                }
+                None => tracing::info!(
+                    "{} record ids of {channel} exceed the EvtExportLog query budget — using the \
+                     pure-Rust writer",
+                    ids.len()
+                ),
+            }
+        }
     }
 
+    // Record ids are local to the sample file: renumbering avoids duplicate or
+    // descending ids when only some events came from a live channel.
     let records: Vec<(&str, u64)> = events
         .iter()
         .enumerate()
-        .map(|(i, event)| (event.xml, event.record_id.unwrap_or(i as u64 + 1)))
+        .map(|(i, event)| (event.xml, i as u64 + 1))
         .collect();
     write_evtx_pure_rust_many(&records, channel, path)
 }
 
+/// Largest number of XPath terms put in one `EvtExportLog` query. The Event
+/// Log XPath subset rejects overly complex expressions
+/// (`ERROR_EVT_INVALID_QUERY`); past this budget the pure-Rust writer is used.
+#[cfg_attr(not(windows), allow(dead_code))]
+const MAX_RECORD_ID_TERMS: usize = 20;
+
+/// Build the `EventRecordID` XPath selector for `ids`: consecutive ids are
+/// collapsed into one range term. Returns the selector and the number of
+/// distinct ids it matches, or `None` when it would need more than
+/// [`MAX_RECORD_ID_TERMS`] terms.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn record_id_selector(ids: &[u64]) -> Option<(String, usize)> {
+    let mut sorted = ids.to_vec();
+    sorted.sort_unstable();
+    sorted.dedup();
+    let mut terms: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < sorted.len() {
+        let start = sorted[i];
+        let mut end = start;
+        while i + 1 < sorted.len() && sorted[i + 1] == end + 1 {
+            i += 1;
+            end = sorted[i];
+        }
+        terms.push(if start == end {
+            format!("EventRecordID={start}")
+        } else {
+            format!("(EventRecordID>={start} and EventRecordID<={end})")
+        });
+        if terms.len() > MAX_RECORD_ID_TERMS {
+            return None;
+        }
+        i += 1;
+    }
+    if terms.is_empty() {
+        return None;
+    }
+    Some((format!("*[System[{}]]", terms.join(" or ")), sorted.len()))
+}
+
 /// Re-export several live-log events of one channel in a single
-/// `EvtExportLog` query, with retry and re-parse validation.
+/// `EvtExportLog` query, with retry and re-parse validation. The export must
+/// hold exactly `expected` records.
 #[cfg(windows)]
-fn write_evtx_winevt_many(channel: &str, ids: &[u64], path: &Path) -> Result<()> {
+fn write_evtx_winevt_many(channel: &str, query: &str, expected: usize, path: &Path) -> Result<()> {
     use windows::Win32::System::EventLog::{
         EvtExportLog, EvtExportLogChannelPath, EvtExportLogOverwrite,
     };
     use windows::core::HSTRING;
 
     let path = sigma_regression::long_path(path);
-    let selector = ids
-        .iter()
-        .map(|id| format!("EventRecordID={id}"))
-        .collect::<Vec<_>>()
-        .join(" or ");
-    let query = format!("*[System[{selector}]]");
 
     for attempt in 0..EVTX_EXPORT_MAX_ATTEMPTS {
         // SAFETY: same contract as write_evtx_winevt: all HSTRINGs are valid
@@ -118,7 +175,7 @@ fn write_evtx_winevt_many(channel: &str, ids: &[u64], path: &Path) -> Result<()>
             EvtExportLog(
                 None,
                 &HSTRING::from(channel),
-                &HSTRING::from(&query),
+                &HSTRING::from(query),
                 &HSTRING::from(path.as_os_str()),
                 EvtExportLogChannelPath.0 | EvtExportLogOverwrite.0,
             )
@@ -126,7 +183,7 @@ fn write_evtx_winevt_many(channel: &str, ids: &[u64], path: &Path) -> Result<()>
 
         match result {
             Ok(()) => match exported_record_count(&path) {
-                Ok(count) if count >= ids.len() => {
+                Ok(count) if count == expected => {
                     tracing::info!(
                         "Wrote EVTX via EvtExportLog: {} (channel={}, {} records)",
                         path.display(),
@@ -137,10 +194,10 @@ fn write_evtx_winevt_many(channel: &str, ids: &[u64], path: &Path) -> Result<()>
                 }
                 Ok(count) => {
                     tracing::warn!(
-                        "EvtExportLog produced {count} record(s) for {} (channel={}, expected {}, attempt {}): query matched too few records",
+                        "EvtExportLog produced {count} record(s) for {} (channel={}, expected {}, attempt {})",
                         path.display(),
                         channel,
-                        ids.len(),
+                        expected,
                         attempt + 1
                     );
                 }
@@ -176,18 +233,10 @@ fn write_evtx_winevt_many(channel: &str, ids: &[u64], path: &Path) -> Result<()>
         let _ = std::fs::remove_file(&path);
     }
     Err(RegressionError::Export(format!(
-        "EvtExportLog produced too few records for {} (channel={}, expected {}) after {} attempts",
+        "EvtExportLog did not export the {expected} expected records for {} (channel={}) after {} attempts",
         path.display(),
         channel,
-        ids.len(),
         EVTX_EXPORT_MAX_ATTEMPTS
-    )))
-}
-
-#[cfg(not(windows))]
-fn write_evtx_winevt_many(channel: &str, _ids: &[u64], _path: &Path) -> Result<()> {
-    Err(RegressionError::Export(format!(
-        "EvtExportLog is not available on non-Windows (channel={channel})"
     )))
 }
 
@@ -445,6 +494,75 @@ mod tests {
         .unwrap();
         let events = sigmacatch_core::evtx_reader::parse_evtx_file(&path).unwrap();
         assert_eq!(events.len(), 2);
+    }
+
+    #[test]
+    fn record_id_selector_collapses_consecutive_ids() {
+        assert_eq!(
+            record_id_selector(&[9, 5]),
+            Some((
+                "*[System[EventRecordID=5 or EventRecordID=9]]".to_string(),
+                2
+            ))
+        );
+        assert_eq!(
+            record_id_selector(&[12, 10, 11, 11, 20]),
+            Some((
+                "*[System[(EventRecordID>=10 and EventRecordID<=12) or EventRecordID=20]]"
+                    .to_string(),
+                4
+            ))
+        );
+        assert_eq!(record_id_selector(&[]), None);
+    }
+
+    /// 100 scattered ids would be 100 `or` terms: over the budget, so the
+    /// writer must not try `EvtExportLog` with them; 100 consecutive ids are
+    /// one range term.
+    #[test]
+    fn record_id_selector_refuses_an_overly_complex_query() {
+        let scattered: Vec<u64> = (1..=100).map(|i| i * 2).collect();
+        assert_eq!(record_id_selector(&scattered), None);
+        let consecutive: Vec<u64> = (1000..1100).collect();
+        assert_eq!(record_id_selector(&consecutive).map(|(_, n)| n), Some(100));
+    }
+
+    /// Events of one sample where only some carry a live record id are
+    /// renumbered `1..=n` in sample order (no duplicate or descending ids).
+    #[test]
+    fn test_write_evtx_events_renumbers_mixed_record_ids() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("events.evtx");
+        let channel = "Microsoft-Windows-TaskScheduler/Operational";
+        let xml2 = SAMPLE_XML.replace("<EventID>106</EventID>", "<EventID>107</EventID>");
+        let xml3 = SAMPLE_XML.replace("<EventID>106</EventID>", "<EventID>108</EventID>");
+        write_evtx_events(
+            &[
+                EvtxEvent {
+                    xml: SAMPLE_XML,
+                    channel,
+                    record_id: Some(2),
+                },
+                EvtxEvent {
+                    xml: &xml2,
+                    channel,
+                    record_id: None,
+                },
+                EvtxEvent {
+                    xml: &xml3,
+                    channel,
+                    record_id: Some(1),
+                },
+            ],
+            &path,
+        )
+        .unwrap();
+        let mut parser = evtx::EvtxParser::from_path(&path).unwrap();
+        let ids: Vec<u64> = parser
+            .records()
+            .map(|r| r.unwrap().event_record_id)
+            .collect();
+        assert_eq!(ids, vec![1, 2, 3]);
     }
 
     #[test]

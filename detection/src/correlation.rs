@@ -31,11 +31,12 @@ pub(crate) struct CorrelationTemplate {
     base_rules: Vec<SigmaRule>,
     /// Kept correlation rules.
     correlations: Vec<CorrelationRule>,
-    /// Correlation id → source file path.
+    /// Correlation id → path its regression entry directory derives from
+    /// ([`RuleProvider::correlation_output_path`]).
     correlation_paths: HashMap<Uuid, PathBuf>,
-    /// Largest correlation `timespan`, used to advance the replay clock past
-    /// pending absence deadlines.
-    pub(crate) max_timespan_secs: u64,
+    /// Correlation id → replay horizon: `timespan` plus the absence
+    /// `rsigma.absence_grace` and `rsigma.absence_max_lag` it may wait for.
+    horizons: HashMap<Uuid, u64>,
 }
 
 impl CorrelationTemplate {
@@ -81,15 +82,17 @@ impl CorrelationTemplate {
             .cloned()
             .collect();
         let mut correlation_paths = HashMap::new();
-        let mut max_timespan_secs = 0u64;
+        let mut horizons = HashMap::new();
         for correlation in rules.correlations() {
-            max_timespan_secs = max_timespan_secs.max(correlation.timespan.seconds);
-            if let Some(id) = correlation
+            let Some(id) = correlation
                 .id
                 .as_deref()
                 .and_then(|id| Uuid::parse_str(id).ok())
-                && let Some(path) = rules.correlation_path(&id)
-            {
+            else {
+                continue;
+            };
+            horizons.insert(id, replay_horizon_secs(correlation));
+            if let Some(path) = rules.correlation_output_path(&id) {
                 correlation_paths.insert(id, path);
             }
         }
@@ -97,9 +100,67 @@ impl CorrelationTemplate {
             base_rules,
             correlations: rules.correlations().to_vec(),
             correlation_paths,
-            max_timespan_secs,
+            horizons,
         })
     }
+
+    /// The template restricted to the correlations in `ids` (a replay entry
+    /// only compiles what it tests). `None` when none of them is loaded.
+    pub(crate) fn subset(&self, ids: &HashSet<Uuid>) -> Option<Self> {
+        let correlations: Vec<CorrelationRule> = self
+            .correlations
+            .iter()
+            .filter(|c| {
+                c.id.as_deref()
+                    .and_then(|id| Uuid::parse_str(id).ok())
+                    .is_some_and(|id| ids.contains(&id))
+            })
+            .cloned()
+            .collect();
+        if correlations.is_empty() {
+            return None;
+        }
+        Some(Self {
+            base_rules: self.base_rules.clone(),
+            correlations,
+            correlation_paths: self
+                .correlation_paths
+                .iter()
+                .filter(|(id, _)| ids.contains(id))
+                .map(|(id, path)| (*id, path.clone()))
+                .collect(),
+            horizons: self
+                .horizons
+                .iter()
+                .filter(|(id, _)| ids.contains(id))
+                .map(|(id, secs)| (*id, *secs))
+                .collect(),
+        })
+    }
+
+    /// Longest replay horizon among the template's correlations: advancing
+    /// the clock this far past the last event fires every pending absence.
+    pub(crate) fn horizon_secs(&self) -> u64 {
+        self.horizons.values().copied().max().unwrap_or(0)
+    }
+}
+
+/// `timespan` plus the absence grace and maximum lag rsigma adds to a
+/// deadline (`rsigma.absence_grace`, `rsigma.absence_max_lag`).
+fn replay_horizon_secs(correlation: &CorrelationRule) -> u64 {
+    let attribute = |key: &str| {
+        correlation
+            .custom_attributes
+            .get(key)
+            .and_then(|value| value.as_str())
+            .and_then(|value| rsigma_parser::Timespan::parse(value).ok())
+            .map_or(0, |ts| ts.seconds)
+    };
+    correlation
+        .timespan
+        .seconds
+        .saturating_add(attribute("rsigma.absence_grace"))
+        .saturating_add(attribute("rsigma.absence_max_lag"))
 }
 
 /// Correlation limits from the `regression` config section.

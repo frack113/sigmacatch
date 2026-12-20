@@ -367,7 +367,13 @@ fn check_entry(
         events.sort_by_cached_key(|event| event.event_time_or_fallback(reference_secs));
 
         let alerts = if is_correlation {
-            engine.evaluate_with_correlations(&events, reference_secs)
+            let tested: HashSet<Uuid> = info
+                .rules
+                .iter()
+                .map(|r| r.id)
+                .filter(|id| correlation_ids.contains(id))
+                .collect();
+            engine.evaluate_with_correlations(&events, reference_secs, &tested)
         } else {
             engine.evaluate(&events)
         };

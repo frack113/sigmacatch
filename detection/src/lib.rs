@@ -1112,15 +1112,27 @@ impl DetectionEngine {
     /// the event time taken from the events (fallback reference `reference_secs`,
     /// the `info.yml` date) and the clock advanced past pending absence
     /// deadlines at the end. Does not touch the live FIFO or counters.
-    pub fn evaluate_with_correlations(&self, events: &[Event], reference_secs: i64) -> Vec<Alert> {
-        let Some(template) = &self.correlation_template else {
+    ///
+    /// Only the correlations in `correlation_ids` (the entry's `rules`) are
+    /// compiled; the rest of the tree's correlations play no part.
+    pub fn evaluate_with_correlations(
+        &self,
+        events: &[Event],
+        reference_secs: i64,
+        correlation_ids: &HashSet<Uuid>,
+    ) -> Vec<Alert> {
+        let Some(template) = self
+            .correlation_template
+            .as_ref()
+            .and_then(|t| t.subset(correlation_ids))
+        else {
             return self.evaluate(events);
         };
         let replay_options = CorrelationOptions {
             max_timespan_secs: i64::MAX as u64,
             event_count_max: usize::MAX,
         };
-        let Some(mut state) = CorrelationState::build(template, &self.pipelines, replay_options)
+        let Some(mut state) = CorrelationState::build(&template, &self.pipelines, replay_options)
         else {
             return self.evaluate(events);
         };
@@ -1141,7 +1153,7 @@ impl DetectionEngine {
             ));
         }
         let advance_to = last_ts
-            .saturating_add(template.max_timespan_secs.min(i64::MAX as u64) as i64)
+            .saturating_add(i64::try_from(template.horizon_secs()).unwrap_or(i64::MAX))
             .saturating_add(1);
         alerts.extend(state.advance_clock(advance_to));
         alerts
@@ -3007,6 +3019,52 @@ correlation:
             1,
             "the first A is still buffered"
         );
+    }
+
+    /// The replay clock advances past the absence grace too, and only the
+    /// correlations the entry names are evaluated.
+    #[test]
+    fn replay_honours_absence_grace_and_compiles_only_the_named_correlation() {
+        let absence = r#"title: Missing B
+id: 88888888-8888-4888-8888-888888888888
+status: experimental
+correlation:
+  type: temporal
+  rules:
+    - rule_a
+    - rule_b
+  timespan: 5m
+  condition: rule_a and not rule_b
+rsigma.absence_grace: 10m
+"#;
+        let burst = EVENT_COUNT_CORRELATION.replace("gte: 3", "gte: 1");
+        let rules = rules_with_correlations(
+            &[
+                ("a.yml", RULE_A_YAML),
+                ("b.yml", RULE_B_YAML),
+                ("absence.yml", absence),
+                ("burst.yml", &burst),
+            ],
+            3600,
+            100,
+        );
+        let (engine, failed) = DetectionEngine::new_lenient(&rules).unwrap();
+        assert!(failed.is_empty());
+        let absence_id = Uuid::parse_str("88888888-8888-4888-8888-888888888888").unwrap();
+        let events = vec![timed_event(1, 1, serde_json::json!({}))];
+
+        let only_absence: HashSet<Uuid> = std::iter::once(absence_id).collect();
+        let corr: Vec<_> = engine
+            .evaluate_with_correlations(&events, 0, &only_absence)
+            .into_iter()
+            .filter(|a| a.is_correlation())
+            .collect();
+        assert_eq!(
+            corr.len(),
+            1,
+            "fires past timespan + grace; burst not compiled"
+        );
+        assert_eq!(corr[0].rule_id, absence_id);
     }
 
     /// Without a compiled correlation (lenient constructor), an internal base

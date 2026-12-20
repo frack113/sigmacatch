@@ -131,6 +131,10 @@ pub struct SigmahqRules {
     correlation_paths: HashMap<Uuid, PathBuf>,
     /// Base-rule ids that are internal to a multi-document correlation file.
     internal_rule_ids: HashSet<Uuid>,
+    /// Correlations whose file holds another document that writes its own
+    /// regression entry (a second correlation, or a rule no correlation of
+    /// the file references): they get their own entry subdirectory.
+    shared_file_correlations: HashSet<Uuid>,
     stats: LoadStats,
     /// Rule id -> digest of the YAML file the rule was loaded from (see
     /// [`source_digest`]). Lets [`Self::fingerprint`] avoid re-serializing
@@ -172,6 +176,14 @@ pub trait RuleProvider {
         None
     }
 
+    /// Path the regression writer derives a correlation's entry directory
+    /// from (the source path without extension). A correlation sharing its
+    /// file with another output-producing document gets the virtual path
+    /// `<file stem>/<id>.yml`, so the two entries never share a directory.
+    fn correlation_output_path(&self, id: &Uuid) -> Option<PathBuf> {
+        self.correlation_path(id)
+    }
+
     /// True when the rule is an internal base rule of a multi-document
     /// correlation file: it feeds its correlation but never produces
     /// regression data of its own.
@@ -207,6 +219,15 @@ impl RuleProvider for SigmahqRules {
 
     fn correlation_path(&self, id: &Uuid) -> Option<PathBuf> {
         SigmahqRules::get_correlation_path(self, id).map(Path::to_path_buf)
+    }
+
+    fn correlation_output_path(&self, id: &Uuid) -> Option<PathBuf> {
+        let path = SigmahqRules::get_correlation_path(self, id)?;
+        if self.shared_file_correlations.contains(id) {
+            Some(path.with_extension("").join(format!("{id}.yml")))
+        } else {
+            Some(path.to_path_buf())
+        }
     }
 
     fn is_internal_rule(&self, id: &Uuid) -> bool {
@@ -520,7 +541,34 @@ impl SigmahqRules {
                                                 }
                                             }
                                         }
+                                        // Entries that would share the file's
+                                        // directory: each kept correlation plus
+                                        // every rule none of them references.
+                                        let referenced_in_file: HashSet<&str> = kept_in_file
+                                            .iter()
+                                            .flat_map(|c| c.rules.iter().map(String::as_str))
+                                            .collect();
+                                        let standalone_rules = parsed
+                                            .rules
+                                            .iter()
+                                            .filter(|rule| {
+                                                !rule.id.as_deref().is_some_and(|id| {
+                                                    referenced_in_file.contains(id)
+                                                }) && !rule.name.as_deref().is_some_and(|name| {
+                                                    referenced_in_file.contains(name)
+                                                })
+                                            })
+                                            .count();
+                                        let shared_file = kept_in_file.len() + standalone_rules > 1;
                                         for correlation in kept_in_file {
+                                            if shared_file
+                                                && let Some(uuid) = correlation
+                                                    .id
+                                                    .as_deref()
+                                                    .and_then(|id| Uuid::parse_str(id).ok())
+                                            {
+                                                set.shared_file_correlations.insert(uuid);
+                                            }
                                             if let Some(uuid) = correlation
                                                 .id
                                                 .as_deref()
@@ -792,6 +840,7 @@ impl SigmahqRules {
             correlations,
             correlation_paths,
             internal_rule_ids,
+            shared_file_correlations: self.shared_file_correlations,
             source_digests: self.source_digests,
             stats: LoadStats {
                 rules_loaded,
@@ -1494,6 +1543,50 @@ correlation:
         );
         assert!(!filtered.is_internal_rule(&internal));
         assert!(filtered.get_rule_path(&internal).is_none());
+    }
+
+    /// A correlation alone with its base rules keeps the file's directory; one
+    /// sharing its file with a standalone rule gets its own subdirectory.
+    #[test]
+    fn correlation_sharing_its_file_gets_its_own_output_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        let rules_dir = tmp.path().join("sigma").join("rules");
+        fs::create_dir_all(&rules_dir).unwrap();
+        let standalone = MINIMAL_RULE.replace(
+            "11111111-1111-1111-1111-111111111111",
+            "22222222-2222-2222-2222-222222222222",
+        );
+        let alone = format!("{MINIMAL_RULE}\n---\n{CORRELATION_RULE}");
+        let shared_correlation = CORRELATION_RULE.replace(
+            "55555555-5555-5555-5555-555555555555",
+            "66666666-6666-6666-6666-666666666666",
+        );
+        let shared = format!("{shared_correlation}\n---\n{standalone}");
+        write_rules(
+            &rules_dir,
+            &[("alone.yml", &alone), ("shared.yml", &shared)],
+        );
+        let set = SigmahqRules::new_from_path_with_correlations(
+            &tmp.path().join("sigma"),
+            enabled_correlations(),
+        )
+        .unwrap();
+
+        let alone_id = Uuid::parse_str("55555555-5555-5555-5555-555555555555").unwrap();
+        assert_eq!(
+            RuleProvider::correlation_output_path(&set, &alone_id),
+            Some(rules_dir.join("alone.yml"))
+        );
+        let shared_id = Uuid::parse_str("66666666-6666-6666-6666-666666666666").unwrap();
+        assert_eq!(
+            RuleProvider::correlation_output_path(&set, &shared_id),
+            Some(rules_dir.join("shared").join(format!("{shared_id}.yml")))
+        );
+        let filtered = set.filter(SigmaFilterConfig::default());
+        assert_eq!(
+            RuleProvider::correlation_output_path(&filtered, &shared_id),
+            Some(rules_dir.join("shared").join(format!("{shared_id}.yml")))
+        );
     }
 
     #[test]

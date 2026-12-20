@@ -173,7 +173,7 @@ pub(crate) fn write_evtx_records_from_xml(records: &[(&str, u64)], path: &Path) 
         ));
     }
 
-    let last_record_id = encoded.last().map_or(1, |r| r.record_id);
+    let last_record_id = encoded.iter().map(|r| r.record_id).max().unwrap_or(1);
     let mut out = Vec::with_capacity(FILE_HEADER_SIZE + chunks.len() * CHUNK_SIZE);
     out.extend_from_slice(&build_file_header_with_chunks(
         last_record_id,
@@ -260,15 +260,20 @@ fn build_multi_chunk(records: &[&EncodedRecord]) -> Result<[u8; CHUNK_SIZE]> {
     let string_table_offset = free_space_offset;
 
     let mut chunk = [0u8; CHUNK_SIZE];
-    let first_id = records.first().map_or(1, |r| r.record_id);
-    let last_id = records.last().map_or(1, |r| r.record_id);
+    let first_id = records.iter().map(|r| r.record_id).min().unwrap_or(1);
+    let last_id = records.iter().map(|r| r.record_id).max().unwrap_or(1);
+    // Same convention as the single-record writer (record start + header),
+    // applied to the last record of the chunk.
+    let last_record_offset = layout
+        .last()
+        .map_or(RECORD_START + RECORD_HEADER_SIZE, |(_, _, data)| *data);
     chunk[..8].copy_from_slice(b"ElfChnk\x00");
     put_u64(&mut chunk, 8, first_id);
     put_u64(&mut chunk, 16, last_id);
     put_u64(&mut chunk, 24, first_id);
     put_u64(&mut chunk, 32, last_id);
     put_u32(&mut chunk, 40, CHUNK_HEADER_FIELD_SIZE);
-    put_u32(&mut chunk, 44, (RECORD_START + RECORD_HEADER_SIZE) as u32);
+    put_u32(&mut chunk, 44, last_record_offset as u32);
     put_u32(&mut chunk, 48, free_space_offset as u32);
     put_u32(&mut chunk, 52, 0);
 
@@ -474,6 +479,8 @@ fn build_file_header(record_id: u64) -> [u8; FILE_HEADER_SIZE] {
 fn build_file_header_with_chunks(record_id: u64, chunk_count: u16) -> [u8; FILE_HEADER_SIZE] {
     let mut header = [0u8; FILE_HEADER_SIZE];
     header[..8].copy_from_slice(b"ElfFile\x00");
+    // Offset 8 is the first chunk number (0); offset 16 the last one.
+    put_u64(&mut header, 16, u64::from(chunk_count.saturating_sub(1)));
     put_u64(&mut header, 24, record_id + 1);
     put_u32(&mut header, 32, 128);
     put_u16(&mut header, 36, 1);
@@ -783,6 +790,50 @@ mod tests {
             hash = hash.wrapping_mul(65599).wrapping_add(u32::from(*unit));
         }
         assert_eq!(hash16(&utf16), (hash & 0xFFFF) as u16);
+    }
+
+    /// A sample larger than one 64 KiB chunk spans several chunks: every
+    /// record comes back in order, and the file header names the last chunk.
+    #[test]
+    fn multi_chunk_roundtrip_preserves_all_records() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.evtx");
+        let padding = "x".repeat(1024);
+        let xmls: Vec<String> = (0..150)
+            .map(|i| {
+                SAMPLE_XML.replace(
+                    "<EventID>106</EventID>",
+                    &format!("<EventID>{i}</EventID><Keywords>{padding}</Keywords>"),
+                )
+            })
+            .collect();
+        let records: Vec<(&str, u64)> = xmls
+            .iter()
+            .enumerate()
+            .map(|(i, xml)| (xml.as_str(), i as u64 + 1))
+            .collect();
+        write_evtx_records_from_xml(&records, &path).unwrap();
+
+        let bytes = std::fs::read(&path).unwrap();
+        let chunk_count = u16::from_le_bytes([bytes[42], bytes[43]]);
+        assert!(chunk_count > 1, "150 KiB of records needs several chunks");
+        let last_chunk = u64::from_le_bytes(bytes[16..24].try_into().unwrap());
+        assert_eq!(last_chunk, u64::from(chunk_count - 1));
+        assert_eq!(
+            bytes.len(),
+            FILE_HEADER_SIZE + usize::from(chunk_count) * CHUNK_SIZE
+        );
+
+        let mut parser = evtx::EvtxParser::from_path(&path).unwrap();
+        let parsed: Vec<_> = parser
+            .records()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        assert_eq!(parsed.len(), 150);
+        for (i, record) in parsed.iter().enumerate() {
+            assert_eq!(record.event_record_id, i as u64 + 1);
+            assert!(record.data.contains(&format!("<EventID>{i}</EventID>")));
+        }
     }
 
     #[test]
