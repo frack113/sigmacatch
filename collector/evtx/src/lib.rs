@@ -85,10 +85,10 @@ pub fn evtx_path_or_default(evtx_path: Option<PathBuf>) -> PathBuf {
 
 /// Async entry — selected by `main.rs` when `--evtx` is present.
 pub async fn run(
-    evtx_path: Option<PathBuf>,
+    cli: sigmacatch_core::config::CliArgs,
     factory: &dyn sigmacatch_core::RegressionSinkFactory,
 ) -> Result<()> {
-    let evtx_path = evtx_path_or_default(evtx_path);
+    let evtx_path = evtx_path_or_default(cli.evtx_path.clone());
 
     if !evtx_path.exists() {
         anyhow::bail!("Path does not exist: {}", evtx_path.display());
@@ -108,7 +108,7 @@ pub async fn run(
     );
 
     let collector = EvtxCollector { files };
-    sigmacatch_runner::run(&collector, factory).await
+    sigmacatch_runner::run_with_cli(&collector, cli, PathBuf::from("config.yaml"), factory).await
 }
 
 #[cfg(test)]
@@ -230,9 +230,16 @@ mod tests {
         assert_eq!(got, expected);
     }
 
+    fn cli(evtx_path: PathBuf) -> sigmacatch_core::config::CliArgs {
+        sigmacatch_core::config::CliArgs {
+            evtx_path: Some(evtx_path),
+            ..Default::default()
+        }
+    }
+
     #[tokio::test]
     async fn test_run_missing_path_bails() {
-        let err = run(Some(PathBuf::from("/nonexistent/evtx/dir")), &NoSinkFactory)
+        let err = run(cli(PathBuf::from("/nonexistent/evtx/dir")), &NoSinkFactory)
             .await
             .unwrap_err()
             .to_string();
@@ -248,7 +255,7 @@ mod tests {
         let file = dir.path().join("not-a-dir.txt");
         fs::write(&file, b"").unwrap();
 
-        let err = run(Some(file), &NoSinkFactory)
+        let err = run(cli(file), &NoSinkFactory)
             .await
             .unwrap_err()
             .to_string();
@@ -259,7 +266,7 @@ mod tests {
     async fn test_run_dir_without_evtx_bails() {
         let dir = tempdir().unwrap();
 
-        let err = run(Some(dir.path().to_path_buf()), &NoSinkFactory)
+        let err = run(cli(dir.path().to_path_buf()), &NoSinkFactory)
             .await
             .unwrap_err()
             .to_string();

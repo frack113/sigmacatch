@@ -15,8 +15,6 @@
 //! (`CliArgs`): the `--evtx` presence test and the EVTX path both come from
 //! the same parse, never an ad-hoc `argv` scan.
 
-use std::path::PathBuf;
-
 use anyhow::Result;
 use sigmacatch::config::parse_args;
 use sigmacatch::output_factory::regression_sink_factory;
@@ -44,19 +42,19 @@ async fn async_main() -> Result<()> {
         if cli.inputs.is_some() {
             anyhow::bail!("--inputs cannot be combined with --evtx");
         }
-        return run_evtx(cli.evtx_path, factory).await;
+        return run_evtx(cli, factory).await;
     }
     dispatch_collector(cli, factory).await
 }
 
 #[allow(unused_variables)]
 async fn run_evtx(
-    evtx_path: Option<PathBuf>,
+    cli: sigmacatch::config::CliArgs,
     factory: &dyn sigmacatch::RegressionSinkFactory,
 ) -> Result<()> {
     #[cfg(feature = "evtx")]
     {
-        sigmacatch::orchestrators::evtx::run(evtx_path, factory).await
+        sigmacatch::orchestrators::evtx::run(cli, factory).await
     }
     #[cfg(not(feature = "evtx"))]
     {
@@ -82,11 +80,11 @@ async fn dispatch_collector(
     }
     #[cfg(all(target_os = "windows", feature = "winevt"))]
     {
-        return sigmacatch::orchestrators::windows::run(factory).await;
+        return sigmacatch::orchestrators::windows::run(factory, cli).await;
     }
     #[cfg(all(target_os = "macos", feature = "macos"))]
     {
-        return sigmacatch::orchestrators::macos_es::run(factory).await;
+        return sigmacatch::orchestrators::macos_es::run(cli, factory).await;
     }
     #[cfg(all(
         target_os = "linux",

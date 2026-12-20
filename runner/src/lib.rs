@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
-use sigmacatch_core::config::{CliArgs, Config, parse_args};
+use sigmacatch_core::config::{CliArgs, Config};
 use sigmacatch_core::exchange::ChannelResolver;
 use sigmacatch_core::regression::{DataFormat, RegressionSink, RegressionSinkFactory};
 use sigmacatch_core::repo::SigmaRepo;
@@ -204,17 +204,13 @@ pub async fn bootstrap_repo_regression(
     Ok((sigma_repo, branch_name, regression))
 }
 
-/// Run the sigmacatch pipeline with the given collector.
-pub async fn run<C: CollectorKind>(kind: &C, factory: &dyn RegressionSinkFactory) -> Result<()> {
-    let cli = parse_args();
-    run_with_cli(kind, cli, PathBuf::from("config.yaml"), factory).await
-}
-
-/// Run the sigmacatch pipeline with an explicit parsed CLI and config path.
+/// Run the sigmacatch pipeline with the given collector, the parsed CLI and
+/// the config path.
 ///
-/// Split from [`run`] so tests and embedders can drive the shared pipeline
-/// loop (AD-6) without touching the process argv — the winevt live input, the
-/// one-shot `--evtx` input and the Linux collectors all reach this code.
+/// The argv is parsed once, by the binary's `main`, and handed down: the
+/// winevt live input, the one-shot `--evtx` input, macOS and the Linux
+/// collectors all reach this loop (AD-6), and tests drive it without touching
+/// the process argv.
 pub async fn run_with_cli<C: CollectorKind>(
     kind: &C,
     cli: CliArgs,

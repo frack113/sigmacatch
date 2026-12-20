@@ -19,7 +19,7 @@ pub use sigmacatch_core::{
 
 /// Shared pipeline (trait + continuous run loop). The concrete detection engine
 /// lives in `sigmacatch-detection`; the runner crate wires it into the collector.
-pub use sigmacatch_runner::{CollectorKind, bootstrap_repo_regression, run};
+pub use sigmacatch_runner::{CollectorKind, bootstrap_repo_regression, run_with_cli};
 /// Re-export of the `sigmacatch-runner` orchestration crate under the binary's
 /// module tree, so `crate::runner::…` keeps working inside this crate.
 pub mod runner {

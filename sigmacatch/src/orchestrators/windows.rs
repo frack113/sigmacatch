@@ -11,7 +11,9 @@
 //! Selected from `main.rs` on Windows when the `winevt` input is compiled in.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 
+use crate::config::CliArgs;
 use crate::runner::CollectorKind;
 use crate::types::{EventProducer, ProducerError};
 use anyhow::Result;
@@ -151,6 +153,12 @@ impl EventProducer for MultiCollector {
 }
 
 /// Async entry — selected by `main.rs` on Windows.
-pub async fn run(factory: &dyn crate::RegressionSinkFactory) -> Result<()> {
-    crate::runner::run(&WindowsCollector, factory).await
+pub async fn run(factory: &dyn crate::RegressionSinkFactory, cli: CliArgs) -> Result<()> {
+    crate::runner::run_with_cli(
+        &WindowsCollector,
+        cli,
+        PathBuf::from("config.yaml"),
+        factory,
+    )
+    .await
 }
