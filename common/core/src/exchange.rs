@@ -439,15 +439,6 @@ fn is_registry_subcategory(c: &str) -> bool {
     )
 }
 
-// ─── LogSource mapping tables ───────────────────────────────────────────────
-
-// ─── LogSource mapping tables (source of truth) ───────────────────────────
-// Centralized here per project contract: every logsource phf mapping table
-// lives in sigmacatch-types (single source of truth). Migrated from
-// sigmacatch-detection::channel_resolver.
-
-// ─── XML parsing ────────────────────────────────────────────────────────────
-
 // ─── Alert ─────────────────────────────────────────────────────────────────
 
 /// An alert produced when an event matches a Sigma rule.

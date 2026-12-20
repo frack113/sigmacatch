@@ -102,11 +102,11 @@ async fn dispatch_collector(
         return sigmacatch::orchestrators::linux::run(factory, cli).await;
     }
     anyhow::bail!(
-        "no usable input compiled into this build — rebuild with one of:\n  \
-         --features winevt           Windows, live Event Log (default)\n  \
+        "no usable input compiled into this build — rebuild with the default features \
+         (every stable input for the host), or add one of:\n  \
+         --features winevt           Windows, live Event Log\n  \
          --features evtx             one-shot EVTX files, any platform\n  \
          --features macos            macOS Endpoint Security\n  \
-         --no-default-features --features auditd,builtin   Linux inputs\n  \
-         optionally append ,sysmon or ,ebpf to the Linux set"
+         --features auditd,builtin   Linux inputs; append ,sysmon or ,ebpf"
     )
 }

@@ -2,6 +2,9 @@
 // SPDX-FileCopyrightText: 2026 sigmacatch contributors
 
 //! Static Windows logsource tables: channel ↔ service, category, provider.
+//!
+//! Every logsource mapping table lives here, the single source of truth the
+//! detection engine's channel resolver reads.
 
 /// Channel → Sigma service name.
 pub static CHANNEL_TO_SERVICE: phf::Map<&'static str, &'static str> = phf::phf_map! {

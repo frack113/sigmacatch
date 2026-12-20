@@ -187,10 +187,10 @@ impl LogLevel {
     }
 }
 
-/// Re-export Product from sigmacatch_types for rule filtering.
+/// Re-export of [`Product`](crate::types::Product) for rule filtering.
 pub use crate::types::Product;
 
-/// Re-export rule filter config from sigmacatch_rule.
+/// Re-export of the rule filter config.
 pub use crate::rule::SigmaFilterConfig;
 
 /// Log configuration.
