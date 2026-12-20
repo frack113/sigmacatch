@@ -11,11 +11,13 @@
 //! - a small-buffer **process session** (`Microsoft-Windows-Kernel-Process`)
 //!   so short-lived processes are delivered before they exit;
 //! - a larger-buffer **main session** for network, file, registry and DNS
-//!   traffic, which is bursty but not latency-sensitive;
-//! - the **classic kernel logger** for the fields the manifest providers do
-//!   not publish: process `CommandLine` and `UserSID`.
+//!   traffic, which is bursty but not latency-sensitive.
 //!
-//! Starting any of these needs an elevated token (`SeSystemProfilePrivilege`);
+//! The fields the manifest providers do not publish (process `CommandLine`
+//! and user) are read from the live process (`NtQueryInformationProcess` and
+//! its token), not from the classic kernel logger.
+//!
+//! Starting either session needs an elevated token (`SeSystemProfilePrivilege`);
 //! [`ensure_privileges`] fails with a clear message otherwise, mirroring
 //! `ebpf::has_required_privileges`.
 
@@ -36,20 +38,15 @@ use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY
 use windows::Win32::System::Diagnostics::Etw::{
     CONTROLTRACE_HANDLE, ENABLE_TRACE_PARAMETERS, ENABLE_TRACE_PARAMETERS_VERSION_2,
     EVENT_CONTROL_CODE_ENABLE_PROVIDER, EVENT_FILTER_DESCRIPTOR, EVENT_RECORD,
-    EVENT_TRACE_CONTROL_STOP, EVENT_TRACE_FLAG, EVENT_TRACE_LOGFILEW,
-    EVENT_TRACE_NO_PER_PROCESSOR_BUFFERING, EVENT_TRACE_PROPERTIES, EVENT_TRACE_REAL_TIME_MODE,
-    EVENT_TRACE_SYSTEM_LOGGER_MODE, EnableTraceEx2, OpenTraceW, PROCESS_TRACE_MODE_EVENT_RECORD,
-    PROCESS_TRACE_MODE_REAL_TIME, PROCESSTRACE_HANDLE, ProcessTrace, StartTraceW,
-    WNODE_FLAG_TRACED_GUID,
+    EVENT_TRACE_CONTROL_STOP, EVENT_TRACE_LOGFILEW, EVENT_TRACE_NO_PER_PROCESSOR_BUFFERING,
+    EVENT_TRACE_PROPERTIES, EVENT_TRACE_REAL_TIME_MODE, EnableTraceEx2, OpenTraceW,
+    PROCESS_TRACE_MODE_EVENT_RECORD, PROCESS_TRACE_MODE_REAL_TIME, PROCESSTRACE_HANDLE,
+    ProcessTrace, StartTraceW, WNODE_FLAG_TRACED_GUID,
 };
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows::core::{GUID, PCWSTR, PWSTR};
 
-/// Name of the classic kernel logger session. Windows allows exactly one, and
-/// it must carry this exact name.
-pub const KERNEL_LOGGER_NAME: &str = "NT Kernel Logger";
-
-/// Slack reserved after the logger name and file path in the properties blob.
+/// Slack reserved after the logger name in the properties blob.
 const NAME_PADDING: usize = 1024;
 
 /// Buffer policy for one session.
@@ -169,7 +166,7 @@ pub const WMI_ACTIVITY: ProviderSpec = ProviderSpec {
     keywords: 0x4000_0000_0000_0000,
 };
 
-/// Classic kernel logger flags used for command lines and SIDs.
+/// Providers on the small-buffer, latency-sensitive process session.
 pub const PROCESS_SESSION_PROVIDERS: &[ProviderSpec] = &[KERNEL_PROCESS];
 
 /// Providers on the burst-tolerant main session.
@@ -194,12 +191,6 @@ pub const KERNEL_PROCESS_UNLOAD: ProviderSpec = ProviderSpec {
     // the exit is the only way to tell the two apart.
     keywords: 0x0040 | 0x0010,
 };
-
-/// Classic kernel logger flags used for command lines and SIDs.
-///
-/// `PROCESS` (0x1) is the only one needed: the manifest `Kernel-Process`
-/// provider already carries the image path, integrity label and timestamps.
-pub const KERNEL_LOGGER_FLAGS: EVENT_TRACE_FLAG = EVENT_TRACE_FLAG(0x0000_0001);
 
 /// Fail unless the current process can start a trace session.
 ///
@@ -265,51 +256,17 @@ pub struct TraceSession {
 impl TraceSession {
     /// Start a realtime user-mode (manifest provider) session.
     pub fn start(name: &str, config: SessionConfig) -> Result<Self> {
-        Self::start_with(name, config, None, None)
-    }
-
-    /// Start the same session writing to an ETL file instead of realtime.
-    ///
-    /// Diagnostic only: file mode is the reference the realtime path is
-    /// measured against (a `logman`-style capture of the same providers).
-    pub fn start_file(name: &str, config: SessionConfig, path: &str) -> Result<Self> {
-        Self::start_with(name, config, None, Some(path))
-    }
-
-    /// Start the classic kernel logger session.
-    ///
-    /// Unlike manifest providers, the kernel logger is subscribed through the
-    /// `EnableFlags` mask in the properties, not `EnableTraceEx2`.
-    pub fn start_kernel_logger(flags: EVENT_TRACE_FLAG, config: SessionConfig) -> Result<Self> {
-        Self::start_with(KERNEL_LOGGER_NAME, config, Some(flags), None)
-    }
-
-    fn start_with(
-        name: &str,
-        config: SessionConfig,
-        kernel_flags: Option<EVENT_TRACE_FLAG>,
-        file_path: Option<&str>,
-    ) -> Result<Self> {
         ensure_privileges()?;
         // A previous run that crashed leaves the session behind; reclaim it
         // instead of failing the whole collection.
         Self::stop_orphan(name);
 
         let name_wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
-        let path_wide: Vec<u16> = file_path
-            .unwrap_or_default()
-            .encode_utf16()
-            .chain(std::iter::once(0))
-            .collect();
         let properties_size = size_of::<EVENT_TRACE_PROPERTIES>();
-        // Windows is handed a buffer that must hold the header, the logger
-        // name and the optional file path. Pad it like the reference
-        // implementation does: a buffer that is exactly the string bytes
-        // makes the session start but misbehave.
-        let total = properties_size
-            + name_wide.len() * size_of::<u16>()
-            + path_wide.len() * size_of::<u16>()
-            + NAME_PADDING;
+        // Windows is handed a buffer that must hold the header and the logger
+        // name. Pad it like the reference implementation does: a buffer that
+        // is exactly the string bytes makes the session start but misbehave.
+        let total = properties_size + name_wide.len() * size_of::<u16>() + NAME_PADDING;
         let mut properties = vec![0u64; total.div_ceil(size_of::<u64>())];
         let props = properties.as_mut_ptr().cast::<EVENT_TRACE_PROPERTIES>();
 
@@ -328,36 +285,15 @@ impl TraceSession {
             // Single global buffer stream instead of per-processor buffers:
             // event order is load-bearing (path pairing), and this is also
             // what the reference consumer uses.
-            header.LogFileMode = match file_path {
-                None => EVENT_TRACE_REAL_TIME_MODE | EVENT_TRACE_NO_PER_PROCESSOR_BUFFERING,
-                Some(_) => 1, // EVENT_TRACE_FILE_MODE_SEQUENTIAL
-            };
-            // The classic kernel logger only delivers live events when the
-            // session is flagged as a *system* logger; without this the
-            // session starts and reports its own configuration, then goes
-            // silent.
-            if kernel_flags.is_some() {
-                header.LogFileMode |= EVENT_TRACE_SYSTEM_LOGGER_MODE;
-            }
+            header.LogFileMode =
+                EVENT_TRACE_REAL_TIME_MODE | EVENT_TRACE_NO_PER_PROCESSOR_BUFFERING;
             header.FlushTimer = 1;
             header.LoggerNameOffset = properties_size as u32;
-            if let Some(flags) = kernel_flags {
-                header.EnableFlags = flags;
-            }
             ptr::copy_nonoverlapping(
                 name_wide.as_ptr().cast::<u8>(),
                 properties.as_mut_ptr().cast::<u8>().add(properties_size),
                 name_wide.len() * size_of::<u16>(),
             );
-            if file_path.is_some() {
-                let offset = properties_size + name_wide.len() * size_of::<u16>();
-                header.LogFileNameOffset = offset as u32;
-                ptr::copy_nonoverlapping(
-                    path_wide.as_ptr().cast::<u8>(),
-                    properties.as_mut_ptr().cast::<u8>().add(offset),
-                    path_wide.len() * size_of::<u16>(),
-                );
-            }
         }
 
         let mut handle = CONTROLTRACE_HANDLE::default();

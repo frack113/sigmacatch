@@ -917,11 +917,6 @@ impl SigmahqRules {
         removed
     }
 
-    /// Consume the set, returning the rules.
-    pub fn into_rules(self) -> Vec<SigmaRule> {
-        self.rules
-    }
-
     /// Map of rule UUID → source file path.
     pub fn rule_paths(&self) -> &HashMap<Uuid, PathBuf> {
         &self.rule_paths

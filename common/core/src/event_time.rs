@@ -198,13 +198,9 @@ pub fn parse_date_secs(value: &str) -> Option<i64> {
 }
 
 /// Reconstruct an RFC3164 syslog timestamp (`Mmm dd hh:mm:ss`) from the raw
-/// line, using the year and local UTC offset of `reference_secs`.
+/// line, using the year of `reference_secs` and the UTC `offset`.
 ///
 /// Returns `None` when the line does not start with an RFC3164 timestamp.
-pub fn reconstruct_syslog_time(raw: &[u8], reference_secs: i64) -> Option<i64> {
-    reconstruct_syslog_time_at(raw, reference_secs, local_offset())
-}
-
 fn reconstruct_syslog_time_at(raw: &[u8], reference_secs: i64, offset: UtcOffset) -> Option<i64> {
     let text = std::str::from_utf8(raw).ok()?;
     let text = text

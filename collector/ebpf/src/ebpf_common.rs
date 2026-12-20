@@ -183,15 +183,6 @@ mod inner {
             Self::cstr(&self.arg2)
         }
 
-        /// argv[0] (first argument) as a cheap `&str` view.
-        ///
-        /// Despite the historical name, this does not reconstruct the full
-        /// command line; use [`Self::cmdline_string`] for a joined
-        /// `argv[0..2]` string when available.
-        pub fn cmdline_str(&self) -> &str {
-            self.arg0_str()
-        }
-
         /// Kernel-captured command line reconstructed from available argv fields.
         #[cfg(not(target_arch = "bpf"))]
         pub fn cmdline_string(&self) -> String {

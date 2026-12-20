@@ -81,7 +81,7 @@ pub(crate) fn write_evtx_from_xml(xml: &str, record_id: u64, path: &Path) -> Res
 
 /// Write a single-record EVTX file with an explicit record header timestamp
 /// (100ns ticks since 1601-01-01). Deterministic: no fallback to current time.
-#[allow(dead_code)]
+#[cfg(test)]
 pub(crate) fn write_evtx_from_xml_with_time(
     xml: &str,
     record_id: u64,

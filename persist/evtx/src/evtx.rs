@@ -34,8 +34,6 @@ const EVTX_EXPORT_BACKOFF_SECS: [u64; (EVTX_EXPORT_MAX_ATTEMPTS - 1) as usize] =
 /// - The pure-Rust EVTX encoder lives in the [`crate::evtx_writer`] module.
 /// - Low-level deterministic API: [`crate::evtx_writer::write_evtx_from_xml`]
 ///   (extracts timestamp from XML, errors if missing/malformed).
-/// - Explicit-timestamp API: [`crate::evtx_writer::write_evtx_from_xml_with_time`]
-///   (fully deterministic, no fallback).
 /// - Validation: [`validate_evtx_structure`] performs a full re-parse via the
 ///   `evtx` crate to verify structural integrity.
 pub fn write_evtx(xml: &str, channel: &str, record_id: Option<u64>, path: &Path) -> Result<()> {

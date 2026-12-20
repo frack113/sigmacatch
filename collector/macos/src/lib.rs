@@ -508,14 +508,6 @@ impl MacosEsCollector {
             ..Self::default()
         }
     }
-
-    /// Collector with a custom backend (default kinds).
-    pub fn with_backend(backend: Backend) -> Self {
-        Self {
-            backend,
-            ..Self::default()
-        }
-    }
 }
 
 impl CollectorKind for MacosEsCollector {

@@ -130,20 +130,7 @@ pub enum PropertyValue {
     Bin(String),
 }
 
-impl PropertyValue {
-    /// Lossless-ish textual rendering, for logging and diagnostics.
-    pub fn to_text(&self) -> String {
-        match self {
-            Self::Str(s) => s.clone(),
-            Self::Int(v) => v.to_string(),
-            Self::UInt(v) | Self::Hex(v) => v.to_string(),
-            Self::Bool(b) => b.to_string(),
-            Self::Guid(s) | Self::Sid(s) | Self::FileTime(s) | Self::Ip(s) | Self::Bin(s) => {
-                s.clone()
-            }
-        }
-    }
-}
+impl PropertyValue {}
 
 /// Decode one record, or `None` when TDH cannot describe it.
 ///

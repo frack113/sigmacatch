@@ -233,11 +233,6 @@ impl SigmahqRegression {
         self.entries.iter().map(|(path, info, _)| (path, info))
     }
 
-    /// Iterate the parsed `info.yml` documents.
-    pub fn infos(&self) -> impl Iterator<Item = &InfoYml> {
-        self.entries.iter().map(|(_, info, _)| info)
-    }
-
     /// Iterate the derived [`RegressionEntry`] records.
     pub fn entries(&self) -> impl Iterator<Item = &RegressionEntry> {
         self.entries.iter().map(|(_, _, entry)| entry)
@@ -342,12 +337,6 @@ impl SigmahqRegression {
         let json_path = sigma_regression::long_path(&dir.join(format!("{rule_id}.json")));
         let bytes = std::fs::read(json_path).ok()?;
         parse_json_stream(&bytes)
-    }
-
-    /// First record of the committed auxiliary event export, if present. See
-    /// [`Self::get_json_records`] for the accepted layouts.
-    pub fn get_json_data(&self, index: usize) -> Option<serde_json::Value> {
-        self.get_json_records(index)?.into_iter().next()
     }
 
     /// Record a match: write/refresh the rule's regression data. Returns the

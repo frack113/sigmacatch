@@ -978,11 +978,6 @@ fn to_sysmon_event(
     Event::new_injected(json.clone(), json, raw_bytes, "linux", None)
 }
 
-/// Extract the question name from a raw DNS wire payload (query or response).
-pub fn parse_query_name(payload: &[u8]) -> Option<String> {
-    dns_query_name_and_rcode(payload).map(|(name, _)| name)
-}
-
 /// The first DNS question of a wire payload.
 struct DnsQuestion {
     /// Question name.

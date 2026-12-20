@@ -757,13 +757,6 @@ impl DetectionEngine {
         Ok(())
     }
 
-    /// Set the path for HIR cache file. When set, the compiled engine
-    /// state is persisted after each rule change and loaded on next
-    /// construction if available, avoiding re-compilation of all rules.
-    pub fn set_hir_cache(&mut self, path: impl Into<PathBuf>) {
-        self.hir_cache_path = Some(path.into());
-    }
-
     /// Try to load a previously saved HIR blob from `path`. Returns
     /// the loaded engine if successful, or `Engine::new()` if no cache
     /// exists or loading failed. Caller must add pipelines and rules.
