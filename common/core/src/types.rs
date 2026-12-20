@@ -5,8 +5,8 @@
 //!
 //! The data models that cross autonomous boundaries live in [`crate::exchange`]
 //! so that inputs, the detection engine, and outputs depend on a narrow,
-//! stable waist. This module keeps the async [`EventProducer`] trait and
-//! [`ProducerError`], which are part of the input↔runner contract.
+//! stable waist. This module keeps the input↔runner contract: the async
+//! [`EventProducer`] trait, [`ProducerError`] and [`CollectorKind`].
 //!
 //! # Example
 //!
@@ -34,8 +34,12 @@
 //! # }
 //! ```
 
+use std::collections::HashMap;
+
 use async_trait::async_trait;
 use tokio::sync::{mpsc, watch};
+
+use crate::regression::DataFormat;
 
 // Data models that cross autonomous boundaries are defined in `exchange`.
 pub use crate::exchange::{
@@ -68,4 +72,64 @@ pub trait EventProducer: Send {
         tx: mpsc::Sender<Event>,
         stop: watch::Receiver<bool>,
     ) -> Result<(), ProducerError>;
+}
+
+/// Collector-specific behaviour injected by each input: the contract between
+/// the input crates and the runner. Implementors need only the data model and
+/// the [`ChannelResolver`] interface, never the detection engine.
+pub trait CollectorKind {
+    /// Binary name used in log messages.
+    fn name(&self) -> &'static str;
+
+    /// Short description of the collection mode (startup log).
+    fn mode(&self) -> String;
+
+    /// Channels to collect, or `None` when the collector does not need channel
+    /// resolution (e.g. Linux). `Some(empty)` means nothing to collect (early exit).
+    fn channels(
+        &self,
+        resolver: &dyn ChannelResolver,
+        custom_map: &HashMap<String, String>,
+    ) -> Option<Vec<String>>;
+
+    /// Build the collector for the resolved channels.
+    ///
+    /// Returns an error when the collector cannot be started (for example,
+    /// the eBPF probe object fails to load); the runner then aborts before
+    /// entering the collection loop.
+    fn build(&self, channels: &[String]) -> anyhow::Result<Box<dyn EventProducer>>;
+
+    /// Regression data format written for this collector's events:
+    /// [`DataFormat::Evtx`] (Windows Winevt) or [`DataFormat::Log`]
+    /// (non-EVTX, e.g. auditd).
+    fn regression_format(&self) -> DataFormat {
+        DataFormat::Evtx
+    }
+
+    /// SigmaHQ `product` of the rules this collector can match. The runner
+    /// uses it as the rule filter product so platform-specific collectors load
+    /// the correct rule set by default.
+    fn rule_product(&self) -> &'static str {
+        "windows"
+    }
+
+    /// Whether this collector emits live (streaming) events.
+    ///
+    /// When `true` (the default), the drive loop uses a 30-second generation
+    /// interval and a stop-file poller. When `false` (one-shot mode, e.g. EVTX
+    /// file input), the loop runs until the channel closes: it keeps the same
+    /// 30-second generation cycle (and `--max-runs` still bounds it) but has no
+    /// stop-file poller.
+    fn live_capture(&self) -> bool {
+        true
+    }
+
+    /// Whether the runner should propagate the final-flush error to the caller
+    /// (exit with error code) or log it and exit cleanly. Defaults to
+    /// `!live_capture()`: one-shot collectors propagate, live collectors log.
+    /// Implementors may override if their error-handling strategy differs from
+    /// their collection mode.
+    fn propagate_final_flush_error(&self) -> bool {
+        !self.live_capture()
+    }
 }

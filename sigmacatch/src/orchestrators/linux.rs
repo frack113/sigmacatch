@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use crate::regression::DataFormat;
-use crate::runner::CollectorKind;
+use crate::types::CollectorKind;
 use crate::types::EventProducer;
 use anyhow::Result;
 use sigmacatch_core::config::CliArgs;

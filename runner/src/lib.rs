@@ -4,88 +4,27 @@
 //! Runner orchestration layer: wires collectors, the detection engine, and
 //! output sinks into the continuous or one-shot collection loop.
 //!
-//! The [`CollectorKind`] trait is the contract between input crates and the
-//! runner. Implementors only need the data models from [`sigmacatch_core`]
-//! and the [`ChannelResolver`] interface; they never depend on the concrete
-//! detection engine.
+//! Each input implements [`CollectorKind`] (defined in `sigmacatch-core`, so
+//! the input crates never depend on this crate or the detection engine).
 
 mod fan_in;
 
 pub use fan_in::FanIn;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use sigmacatch_core::config::{CliArgs, Config};
-use sigmacatch_core::regression::{DataFormat, RegressionSink, RegressionSinkFactory};
+use sigmacatch_core::regression::{RegressionSink, RegressionSinkFactory};
 use sigmacatch_core::repo::SigmaRepo;
 use sigmacatch_core::rule::SigmahqRules;
-use sigmacatch_core::types::ChannelResolver;
-use sigmacatch_core::types::{Event, EventProducer};
+use sigmacatch_core::types::{CollectorKind, Event};
 use sigmacatch_detection::{CorrelationOptions, DetectionEngine};
 use tokio::signal;
 use tokio::sync::mpsc;
 use tracing::{error, info, warn};
 use uuid::Uuid;
-
-/// Collector-specific behaviour injected by each binary.
-pub trait CollectorKind {
-    /// Binary name used in log messages.
-    fn name(&self) -> &'static str;
-
-    /// Short description of the collection mode (startup log).
-    fn mode(&self) -> String;
-
-    /// Channels to collect, or `None` when the collector does not need channel
-    /// resolution (e.g. Linux). `Some(empty)` means nothing to collect (early exit).
-    fn channels(
-        &self,
-        resolver: &dyn ChannelResolver,
-        custom_map: &HashMap<String, String>,
-    ) -> Option<Vec<String>>;
-
-    /// Build the collector for the resolved channels.
-    ///
-    /// Returns an error when the collector cannot be started (for example,
-    /// the eBPF probe object fails to load); the runner then aborts before
-    /// entering the collection loop.
-    fn build(&self, channels: &[String]) -> Result<Box<dyn EventProducer>>;
-
-    /// Regression data format written for this collector's events:
-    /// [`DataFormat::Evtx`] (Windows Winevt) or [`DataFormat::Log`]
-    /// (non-EVTX, e.g. auditd).
-    fn regression_format(&self) -> DataFormat {
-        DataFormat::Evtx
-    }
-
-    /// SigmaHQ `product` of the rules this collector can match. The runner
-    /// uses it as the rule filter product so platform-specific collectors load
-    /// the correct rule set by default.
-    fn rule_product(&self) -> &'static str {
-        "windows"
-    }
-
-    /// Whether this collector emits live (streaming) events.
-    ///
-    /// When `true` (the default), the drive loop uses a 30-second generation
-    /// interval and a stop-file poller. When `false` (one-shot mode, e.g. EVTX
-    /// file input), the loop runs until the channel closes: it keeps the same
-    /// 30-second generation cycle (and `--max-runs` still bounds it) but has no
-    /// stop-file poller.
-    fn live_capture(&self) -> bool {
-        true
-    }
-
-    /// Whether the runner should propagate the final-flush error to the caller
-    /// (exit with error code) or log it and exit cleanly. Defaults to
-    /// `!live_capture()`: one-shot collectors propagate, live collectors log.
-    /// Implementors may override if their error-handling strategy differs from
-    /// their collection mode.
-    fn propagate_final_flush_error(&self) -> bool {
-        !self.live_capture()
-    }
-}
 
 #[cfg(windows)]
 fn setup_console() {
@@ -1010,7 +949,9 @@ pub fn process_and_generate(mut pipeline: Pipeline) -> (Pipeline, Vec<(Uuid, Vec
 mod tests {
     use super::*;
     use async_trait::async_trait;
-    use sigmacatch_core::types::{Alert, EventProducer, ProducerError};
+    use sigmacatch_core::regression::DataFormat;
+    use sigmacatch_core::types::{Alert, ChannelResolver, EventProducer, ProducerError};
+    use std::collections::HashMap;
     use tempfile::tempdir;
 
     #[derive(Default)]

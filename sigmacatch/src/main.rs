@@ -54,7 +54,8 @@ async fn run_evtx(
 ) -> Result<()> {
     #[cfg(feature = "evtx")]
     {
-        sigmacatch::orchestrators::evtx::run(cli, factory).await
+        let collector = sigmacatch::orchestrators::evtx::collector(cli.evtx_path.clone())?;
+        sigmacatch::runner::run_with_cli(&collector, cli, "config.yaml".into(), factory).await
     }
     #[cfg(not(feature = "evtx"))]
     {
@@ -84,7 +85,9 @@ async fn dispatch_collector(
     }
     #[cfg(all(target_os = "macos", feature = "macos"))]
     {
-        return sigmacatch::orchestrators::macos_es::run(cli, factory).await;
+        let collector = sigmacatch::orchestrators::macos_es::MacosEsCollector::new();
+        return sigmacatch::runner::run_with_cli(&collector, cli, "config.yaml".into(), factory)
+            .await;
     }
     #[cfg(all(
         target_os = "linux",

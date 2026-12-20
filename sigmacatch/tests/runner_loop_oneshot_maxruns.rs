@@ -23,7 +23,8 @@ use async_trait::async_trait;
 use sigmacatch::config::CliArgs;
 use sigmacatch::orchestrators::syslog;
 use sigmacatch::regression::DataFormat;
-use sigmacatch::runner::{CollectorKind, run_with_cli};
+use sigmacatch::runner::run_with_cli;
+use sigmacatch::types::CollectorKind;
 use sigmacatch::types::{Event, EventProducer, ProducerError};
 use tokio::sync::{mpsc, watch};
 

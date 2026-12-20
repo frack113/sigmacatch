@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use crate::config::CliArgs;
-use crate::runner::CollectorKind;
+use crate::types::CollectorKind;
 use crate::types::EventProducer;
 use anyhow::Result;
 use sigmacatch_core::types::ChannelResolver;

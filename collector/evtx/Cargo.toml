@@ -15,7 +15,6 @@ doctest = false
 [dependencies]
 anyhow.workspace = true
 sigmacatch-core = { path = "../../common/core" }
-sigmacatch-runner = { path = "../../runner" }
 walkdir = "3.1.1"
 
 [dev-dependencies]

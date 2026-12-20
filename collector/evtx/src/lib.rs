@@ -14,15 +14,14 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use sigmacatch_core::regression::DataFormat;
-use sigmacatch_core::types::ChannelResolver;
-use sigmacatch_core::types::EventProducer;
-use sigmacatch_runner::CollectorKind;
+use sigmacatch_core::types::{ChannelResolver, CollectorKind, EventProducer};
 use walkdir::WalkDir;
 
 /// Default directory containing EVTX files on a Windows host.
 const DEFAULT_EVTX_PATH: &str = r"C:\Windows\System32\winevt\Logs";
 
-struct EvtxCollector {
+/// The one-shot EVTX input: the files found under the `--evtx` directory.
+pub struct EvtxCollector {
     files: Vec<PathBuf>,
 }
 
@@ -83,12 +82,11 @@ pub fn evtx_path_or_default(evtx_path: Option<PathBuf>) -> PathBuf {
     evtx_path.unwrap_or_else(|| PathBuf::from(DEFAULT_EVTX_PATH))
 }
 
-/// Async entry — selected by `main.rs` when `--evtx` is present.
-pub async fn run(
-    cli: sigmacatch_core::config::CliArgs,
-    factory: &dyn sigmacatch_core::RegressionSinkFactory,
-) -> Result<()> {
-    let evtx_path = evtx_path_or_default(cli.evtx_path.clone());
+/// The collector for the `--evtx` directory (the default Windows Event Log
+/// path when `None`): every `.evtx` file under it, recursively. Fails when the
+/// path is missing, not a directory, or holds no EVTX file.
+pub fn collector(evtx_path: Option<PathBuf>) -> Result<EvtxCollector> {
+    let evtx_path = evtx_path_or_default(evtx_path);
 
     if !evtx_path.exists() {
         anyhow::bail!("Path does not exist: {}", evtx_path.display());
@@ -107,8 +105,7 @@ pub async fn run(
         evtx_path.display()
     );
 
-    let collector = EvtxCollector { files };
-    sigmacatch_runner::run_with_cli(&collector, cli, PathBuf::from("config.yaml"), factory).await
+    Ok(EvtxCollector { files })
 }
 
 #[cfg(test)]
@@ -126,17 +123,6 @@ mod tests {
             _custom_map: &std::collections::HashMap<String, String>,
         ) -> Vec<String> {
             Vec::new()
-        }
-    }
-
-    struct NoSinkFactory;
-
-    impl sigmacatch_core::RegressionSinkFactory for NoSinkFactory {
-        fn build(
-            &self,
-            _path: &std::path::Path,
-        ) -> anyhow::Result<Box<dyn sigmacatch_core::RegressionSink>> {
-            anyhow::bail!("no sink is needed for these path-validation tests")
         }
     }
 
@@ -230,18 +216,11 @@ mod tests {
         assert_eq!(got, expected);
     }
 
-    fn cli(evtx_path: PathBuf) -> sigmacatch_core::config::CliArgs {
-        sigmacatch_core::config::CliArgs {
-            evtx_path: Some(evtx_path),
-            ..Default::default()
-        }
-    }
-
-    #[tokio::test]
-    async fn test_run_missing_path_bails() {
-        let err = run(cli(PathBuf::from("/nonexistent/evtx/dir")), &NoSinkFactory)
-            .await
-            .unwrap_err()
+    #[test]
+    fn test_collector_missing_path_bails() {
+        let err = collector(Some(PathBuf::from("/nonexistent/evtx/dir")))
+            .err()
+            .expect("the path must be rejected")
             .to_string();
         assert!(
             err.contains("Path does not exist"),
@@ -249,26 +228,26 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn test_run_file_not_dir_bails() {
+    #[test]
+    fn test_collector_file_not_dir_bails() {
         let dir = tempdir().unwrap();
         let file = dir.path().join("not-a-dir.txt");
         fs::write(&file, b"").unwrap();
 
-        let err = run(cli(file), &NoSinkFactory)
-            .await
-            .unwrap_err()
+        let err = collector(Some(file))
+            .err()
+            .expect("the path must be rejected")
             .to_string();
         assert!(err.contains("not a directory"), "unexpected error: {err}");
     }
 
-    #[tokio::test]
-    async fn test_run_dir_without_evtx_bails() {
+    #[test]
+    fn test_collector_dir_without_evtx_bails() {
         let dir = tempdir().unwrap();
 
-        let err = run(cli(dir.path().to_path_buf()), &NoSinkFactory)
-            .await
-            .unwrap_err()
+        let err = collector(Some(dir.path().to_path_buf()))
+            .err()
+            .expect("the path must be rejected")
             .to_string();
         assert!(
             err.contains("No EVTX files found"),

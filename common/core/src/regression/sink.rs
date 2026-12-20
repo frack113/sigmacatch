@@ -6,7 +6,7 @@
 //! The concrete regression writer lives in `sigmacatch-output-regression`.
 //! Core only names this trait, so the dependency stays one-way: output crates
 //! depend on core, core never depends on an output. This mirrors
-//! [`crate::runner::CollectorKind`] on the input side.
+//! [`crate::types::CollectorKind`] on the input side.
 
 use std::path::Path;
 

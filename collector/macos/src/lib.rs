@@ -61,8 +61,8 @@ use async_trait::async_trait;
 use serde_json::{Map, Value};
 use sigmacatch_core::regression::DataFormat;
 use sigmacatch_core::types::ChannelResolver;
+use sigmacatch_core::types::CollectorKind;
 use sigmacatch_core::types::{Event, EventProducer, ProducerError};
-use sigmacatch_runner::CollectorKind;
 use tokio::sync::{mpsc, watch};
 
 /// Provider recorded in `info.yml` for Endpoint Security regression data.
@@ -607,22 +607,6 @@ impl EventProducer for MacosEsCollector {
             ))
         }
     }
-}
-
-/// Module-level entry point: subscribe with the default kind set and run the
-/// shared pipeline.
-pub async fn run(
-    cli: sigmacatch_core::config::CliArgs,
-    factory: &dyn sigmacatch_core::RegressionSinkFactory,
-) -> Result<()> {
-    let collector = MacosEsCollector::new();
-    sigmacatch_runner::run_with_cli(
-        &collector,
-        cli,
-        std::path::PathBuf::from("config.yaml"),
-        factory,
-    )
-    .await
 }
 
 /// macOS-only native Endpoint Security plumbing.

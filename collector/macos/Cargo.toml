@@ -20,7 +20,6 @@ anyhow.workspace = true
 async-trait.workspace = true
 serde_json.workspace = true
 sigmacatch-core = { path = "../../common/core" }
-sigmacatch-runner = { path = "../../runner" }
 tokio = { workspace = true, features = ["rt", "sync"] }
 tracing.workspace = true
 

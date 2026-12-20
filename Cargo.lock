@@ -2520,7 +2520,6 @@ version = "0.10.2"
 dependencies = [
  "anyhow",
  "sigmacatch-core",
- "sigmacatch-runner",
  "tempfile",
  "tokio",
  "walkdir",
@@ -2536,7 +2535,6 @@ dependencies = [
  "libc",
  "serde_json",
  "sigmacatch-core",
- "sigmacatch-runner",
  "sigmacatch-sysmon-format",
  "time",
  "tokio",
