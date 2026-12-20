@@ -256,3 +256,92 @@ fn an_uncovered_stable_rule_does_not_fail_the_run() {
     );
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn version_prints_the_package_version() {
+    for flag in ["--version", "-V"] {
+        let out = run(&[flag]);
+        assert!(out.status.success(), "{flag} must exit 0");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout).trim(),
+            format!("regressiondata-check {}", env!("CARGO_PKG_VERSION"))
+        );
+    }
+}
+
+#[test]
+fn json_and_github_are_exclusive() {
+    let out = run(&["--json", "--github"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("cannot be combined"));
+}
+
+/// An empty corpus fails in every mode, and `--json` still prints a payload
+/// a consumer can parse.
+#[test]
+fn an_empty_corpus_fails_with_a_json_payload() {
+    let tmp = std::env::temp_dir().join("regressiondata-check-cli-empty");
+    let _ = fs::remove_dir_all(&tmp);
+    let sigma = tmp.join("sigma");
+    fs::create_dir_all(sigma.join("rules")).unwrap();
+
+    let out = run(&["--json", "--path", sigma.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+    let payload: serde_json::Value =
+        serde_json::from_slice(&out.stdout).expect("stdout must be one JSON payload");
+    assert_eq!(payload["total"], 0);
+    assert_eq!(payload["version"], env!("CARGO_PKG_VERSION"));
+    assert!(
+        payload["error"]
+            .as_str()
+            .unwrap()
+            .contains("No regression entries")
+    );
+
+    let out = run(&["--github", "--path", sigma.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("::error title=regressiondata-check::"),
+        "got: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+/// `--github` points each failure at its `info.yml` and appends the summary
+/// to `$GITHUB_STEP_SUMMARY`.
+#[test]
+fn github_mode_annotates_the_info_yml_and_writes_the_summary() {
+    let tmp = std::env::temp_dir().join("regressiondata-check-cli-github");
+    let _ = fs::remove_dir_all(&tmp);
+    let sigma = make_sigma_root(&tmp);
+    let summary = tmp.join("summary.md");
+
+    let out = Command::new(BIN)
+        .args(["--github", "--path", sigma.to_str().unwrap()])
+        .env("GITHUB_STEP_SUMMARY", &summary)
+        .output()
+        .expect("spawn regressiondata-check");
+    assert_eq!(out.status.code(), Some(1), "the missing sample must fail");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let info = sigma
+        .join("regression_data")
+        .join("rules")
+        .join("fixture")
+        .join("info.yml");
+    // Annotation properties escape `:` and `,` (a Windows drive is `C%3A`).
+    let file = info
+        .display()
+        .to_string()
+        .replace('%', "%25")
+        .replace(':', "%3A")
+        .replace(',', "%2C");
+    assert!(
+        stdout.contains(&format!("::error file={file},title=")),
+        "got:\n{stdout}"
+    );
+    let md = fs::read_to_string(&summary).expect("the summary must be written");
+    assert!(md.contains("## regressiondata-check"), "{md}");
+    assert!(md.contains("### Failures"), "{md}");
+    let _ = fs::remove_dir_all(&tmp);
+}

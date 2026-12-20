@@ -1,0 +1,56 @@
+name: regression-check action
+
+# The action end to end against the latest published release, both
+# verification paths, as an external project would run it. Releases older
+# than the action (no `.sha256` next to regressiondata-check) are skipped.
+on:
+  schedule:
+    - cron: '0 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  latest-release:
+    name: Action against the latest release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Find the latest release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/regressiondata-check.sha256"
+          if sha=$(curl -sSfL --retry 5 "$url" | cut -d' ' -f1); then
+            echo "sha256=$sha" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::$tag predates the regression-check action; nothing to test"
+          fi
+      - name: Hash path
+        if: steps.release.outputs.sha256 != ''
+        uses: $/regression-check
+        with:
+          path: sigma_rules_test
+          version: ${{ steps.release.outputs.tag }}
+          sha256: ${{ steps.release.outputs.sha256 }}
+      - name: Provenance path
+        if: steps.release.outputs.sha256 != ''
+        uses: $/regression-check
+        with:
+          path: sigma_rules_test
+          version: ${{ steps.release.outputs.tag }}

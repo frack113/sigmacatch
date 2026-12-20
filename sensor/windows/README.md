@@ -1,5 +1,13 @@
 # sigmacatch-driver
 
+> [!CAUTION]
+> **Lab only — never in production.** This is an experimental, home-made
+> kernel driver: not signed by Microsoft, not certified, and with **no
+> guarantee that it will not crash or damage the operating system** (a kernel
+> bug is a blue screen). Loading it requires test-signing, which lowers the
+> security of the whole host. Use it only on a lab machine you can lose,
+> ideally a VM restored from a snapshot.
+
 Kernel sensor for the Windows flavour of sigmacatch: Sysmon-schema telemetry
 on hosts that do **not** have Sysmon installed.
 
@@ -86,7 +94,10 @@ and friends; the workspace metadata in `Cargo.toml` declares KMDF 1.33.
 
 ## Load in the test VM
 
-Test-signing only — a distributable build needs its own EV signature.
+Test-signing only: the project does not sign the driver. Releases attach the
+unsigned image (`sigmacatch_driver.sys`); the full install,
+with the minifilter `Instances` keys, is in
+[`docs/dev/windows/driver.md`](../../docs/dev/windows/driver.md#distribution).
 
 ```pwsh
 bcdedit /set testsigning on      # reboot required; Secure Boot must be off

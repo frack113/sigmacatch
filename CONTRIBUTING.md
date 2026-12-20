@@ -79,6 +79,10 @@ equivalent.)
 - `cargo deny` — supply-chain gate. `--all-features` is required: it brings `aya` into the graph,
   the only path to `object 0.40`. Without it, the recorded `object 0.39.1` skip in `deny.toml`
   (pinned by `ar_archive_writer` via `psm`) is falsely reported as unnecessary.
+- `regression-check/` — the action other projects pin is not under `.github/`, so its remote
+  `uses:` carry a commit SHA (no lockfile reaches a caller). Its `version` default must equal
+  the workspace version with a `v` prefix: bump both together when a cycle starts. The Linux
+  CI job runs `regression-check/test.sh`, which fails on a mismatch.
 
 ## Commit conventions
 

@@ -172,8 +172,10 @@ mod tests {
 \tsigningkey = {}\n\
 [gpg \"ssh\"]\
 \tallowedSignersFile = {}\n",
-            path.to_str().unwrap(),
-            allowed.to_str().unwrap()
+            // git config reads `\` as an escape: forward slashes keep a
+            // Windows path valid, and git accepts them there.
+            path.to_str().unwrap().replace('\\', "/"),
+            allowed.to_str().unwrap().replace('\\', "/")
         ));
         std::fs::write(git_dir.join("config"), config).unwrap();
         path

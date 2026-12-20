@@ -12,13 +12,30 @@ on:
       - 'sensor/windows/**'
       - 'collector/etw-driver/**'
       - '.github/workflows/driver.yml'
+  # `release: true` by hand checks the release packaging without a release.
   workflow_dispatch:
+    inputs:
+      release:
+        description: Package the image for a release, without any cache
+        type: boolean
+        default: false
+  # The release calls this workflow with `release: true`: no Actions cache is
+  # read or written (the release never touches the shared cache), and the
+  # image is packaged as a release archive instead of the CI artefact.
+  workflow_call:
+    inputs:
+      release:
+        description: Package the image for a release, without any cache
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
+# A called workflow sees the caller's `github.workflow`: a fixed prefix keeps
+# the release call out of the release workflow's own concurrency group.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: driver-${{ github.ref }}-${{ inputs.release && 'release' || 'ci' }}
   cancel-in-progress: true
 
 jobs:
@@ -50,6 +67,7 @@ jobs:
       # winget/MSI registration is needed.
       - name: Restore the cached toolchain
         id: toolchain-cache
+        if: ${{ !inputs.release }}
         uses: actions/cache/restore@v6.1.0
         with:
           key: driver-toolchain-v1-wdk-${{ env.WDK_VERSION }}-llvm-${{ env.LLVM_VERSION }}
@@ -112,7 +130,7 @@ jobs:
       # Only a run that actually installed the toolchain pays for the save;
       # the key is version-pinned so every branch shares the same entry.
       - name: Save the toolchain cache
-        if: steps.toolchain-probe.outputs.ready != 'true'
+        if: ${{ !inputs.release && steps.toolchain-probe.outputs.ready != 'true' }}
         uses: actions/cache/save@v6.1.0
         with:
           key: driver-toolchain-v1-wdk-${{ env.WDK_VERSION }}-llvm-${{ env.LLVM_VERSION }}
@@ -130,6 +148,7 @@ jobs:
       # directory plus the cargo registry so the wdk-sys bindgen step comes
       # from cache on consecutive runs.
       - name: Cache the cargo build
+        if: ${{ !inputs.release }}
         uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: sensor/windows
@@ -143,6 +162,7 @@ jobs:
           --target x86_64-pc-windows-msvc
 
       - name: Upload the driver image
+        if: ${{ !inputs.release }}
         uses: actions/upload-artifact@v7.0.2
         with:
           name: sigmacatch-driver
@@ -150,9 +170,29 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
+      # Unsigned on purpose: the project does not sign the driver (no EV
+      # certificate). Users test-sign it themselves, see
+      # docs/dev/windows/driver.md#distribution.
+      - name: Name the driver release image
+        if: ${{ inputs.release }}
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item sensor/windows/target/x86_64-pc-windows-msvc/release/sigmacatch_driver.dll `
+            dist/sigmacatch_driver.sys
+
+      - name: Upload the driver release image
+        if: ${{ inputs.release }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: sigmacatch-driver-x86_64
+          path: dist/sigmacatch_driver.sys
+          if-no-files-found: error
+
       # Stage the authoritative fltkernel.h: wdk-sys does not bind fltmgr, so
       # the minifilter FFI is transcribed from the WDK header we build against.
       - name: Stage the WDK fltkernel header
+        if: ${{ !inputs.release }}
         shell: pwsh
         run: |
           $header = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\Include\${{ env.WDK_VERSION }}.0\km\fltkernel.h" -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -161,6 +201,7 @@ jobs:
           Write-Host "staged $($header.FullName)"
 
       - name: Upload the fltkernel header
+        if: ${{ !inputs.release }}
         uses: actions/upload-artifact@v7.0.2
         with:
           name: fltkernel-header

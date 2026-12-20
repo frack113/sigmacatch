@@ -1,0 +1,60 @@
+name: sigmacatch regression-check
+
+description: >
+  Replay a Sigma repository's regression data with sigmacatch's
+  regressiondata-check, downloaded from a release and verified before it runs.
+  Failures are annotated on the info.yml and summarised in the step summary.
+  Linux x64 runners only.
+
+inputs:
+  path:
+    description: Root of the Sigma repository (the directory holding rules*/ and regression_data/).
+    required: false
+    default: .
+  version:
+    description: >
+      sigmacatch release tag to download. The default is the release this
+      action ships with; keep it unless you know why.
+    required: false
+    default: v0.10.0
+  sha256:
+    description: >
+      Expected SHA-256 of the regressiondata-check binary of that release
+      (its .sha256 file). When set, the binary is checked against it and no
+      other service is contacted. When empty, the GitHub build provenance is
+      verified instead (gh attestation verify). There is no unverified mode.
+    required: false
+    default: ''
+  ignore:
+    description: Pass --ignore (skip invalid entries without counting them).
+    required: false
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    - name: Check the runner
+      if: runner.os != 'Linux' || runner.arch != 'X64'
+      shell: bash
+      run: |
+        echo "::error title=regression-check::regressiondata-check ships for Linux x64 only (runner: ${RUNNER_OS} ${RUNNER_ARCH})"
+        exit 1
+
+    # Keyed by the expected digest (or the tag): a restored binary is verified
+    # again before it runs, so a poisoned cache entry fails the step.
+    - name: Restore the binary
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+      with:
+        path: ${{ runner.temp }}/sigmacatch-regression-check
+        key: sigmacatch-regressiondata-check-${{ inputs.version }}-${{ inputs.sha256 || 'attested' }}
+
+    - name: Download, verify and run regressiondata-check
+      shell: bash
+      env:
+        RC_VERSION: ${{ inputs.version }}
+        RC_SHA256: ${{ inputs.sha256 }}
+        RC_PATH: ${{ inputs.path }}
+        RC_IGNORE: ${{ inputs.ignore }}
+        RC_DIR: ${{ runner.temp }}/sigmacatch-regression-check
+        GH_TOKEN: ${{ github.token }}
+      run: '"$GITHUB_ACTION_PATH/run.sh"'

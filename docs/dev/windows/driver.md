@@ -1,5 +1,19 @@
 # Kernel driver
 
+<!-- markdownlint-configure-file { "MD046": { "style": "fenced" } } -->
+<!-- markdownlint-disable MD046 -->
+!!! danger "Lab only — never in production"
+    The sigmacatch kernel driver is an experimental, home-made driver. It is
+    **not** signed by Microsoft, not certified, and comes with **no guarantee
+    that it will not crash or damage the operating system**: a kernel bug is a
+    blue screen. Loading it requires test-signing, which lowers the security
+    of the whole host.
+
+    Use it only on a lab machine you can lose, ideally a VM restored from a
+    snapshot. **Do not install it on a production host.** The project
+    supports no other use.
+<!-- markdownlint-enable MD046 -->
+
 `sensor/windows/` is a KMDF driver outside the cargo workspace, built by
 `.github/workflows/driver.yml` on a `windows-latest` runner (WDK + LLVM). It
 supplies what user-mode ETW cannot reach and publishes Sysmon-schema events
@@ -40,9 +54,9 @@ Constraints accepted up front:
 - the WDK is **not** in the `cargo xwin` chain: the driver builds on a Windows
   host (or a Windows CI runner) with the WDK, in its own crate outside this
   workspace, like `sensor/ebpf`;
-- every build needs its own signature; in the test VM that is test-signing
-  (`bcdedit /set testsigning on`, Secure Boot off, self-signed cert), and a
-  distributable build needs an EV certificate;
+- every build needs its own signature; the project does not sign it, so
+  every host test-signs it (`bcdedit /set testsigning on`, Secure Boot off,
+  self-signed cert) — see [Distribution](#distribution);
 - a kernel bug is a BSOD, so the driver never becomes a hard dependency: the
   user-mode path keeps working when the driver is absent, refused by HVCI, or
   not loaded.
@@ -84,3 +98,52 @@ Loading needs test-signing (`bcdedit /set testsigning on`, Secure Boot off, a
 self-signed certificate). The [Dev VM](vm.md) automates the loop with a
 maintainer-local script, and [Build](../build.md#kernel-driver) has the
 collector-side features.
+
+## Distribution
+
+The driver is not signed by Microsoft, and the project does not plan to sign
+it. A Microsoft signature needs an EV code-signing certificate and a Partner
+Center account; attestation signing then loads on Windows 10/11 desktop only,
+while Windows Server 2016 and later accept only HLK-tested filter drivers
+([driver signing offerings](https://learn.microsoft.com/en-us/windows-hardware/drivers/dashboard/driver-signing-offerings)).
+The supported path is a test-signed driver on a host you control:
+
+- each release attaches `sigmacatch_driver.sys`: the image the `Driver`
+  workflow builds with its pinned WDK and LLVM, **unsigned**, with
+  `sigmacatch_driver.sys.sha256` and a Sigstore `sigmacatch_driver.sys.bundle`
+  like the other release binaries;
+- or build it locally, see [Build and load](#build-and-load).
+
+Then, elevated, on a **lab** host whose Secure Boot is off in the firmware
+(the same steps as the [test VM validation](evidence.md)) — take a snapshot
+first:
+
+```pwsh
+bcdedit /set testsigning on   # then reboot
+
+# A self-signed code-signing certificate, trusted on this host only
+$cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=sigmacatch test' `
+    -CertStoreLocation Cert:\LocalMachine\My
+Export-Certificate -Cert $cert -FilePath sigmacatch-test.cer
+Import-Certificate -FilePath sigmacatch-test.cer -CertStoreLocation Cert:\LocalMachine\Root
+Import-Certificate -FilePath sigmacatch-test.cer -CertStoreLocation Cert:\LocalMachine\TrustedPublisher
+Set-AuthenticodeSignature -FilePath C:\sigmacatch\sigmacatch_driver.sys -Certificate $cert `
+    -HashAlgorithm SHA256
+
+# Service, plus the minifilter instance (altitude 380000)
+sc.exe create sigmacatch type= kernel start= demand binPath= C:\sigmacatch\sigmacatch_driver.sys
+$svc = 'HKLM:\SYSTEM\CurrentControlSet\Services\sigmacatch'
+New-Item "$svc\Instances\sigmacatch Instance" -Force | Out-Null
+Set-ItemProperty "$svc\Instances" -Name DefaultInstance -Value 'sigmacatch Instance'
+Set-ItemProperty "$svc\Instances\sigmacatch Instance" -Name Altitude -Value '380000'
+Set-ItemProperty "$svc\Instances\sigmacatch Instance" -Name Flags -Value 0 -Type DWord
+sc.exe start sigmacatch
+```
+
+`sigmacatch-windows-etw.exe` then uses the driver; without it, the run
+continues on native ETW.
+
+To remove it: `sc.exe stop sigmacatch`, `sc.exe delete sigmacatch`, delete the
+`CN=sigmacatch test` certificate from the `My`, `Root` and `TrustedPublisher`
+stores of `LocalMachine` (its private key would let any local administrator
+sign code this host trusts), then `bcdedit /set testsigning off` and reboot.
