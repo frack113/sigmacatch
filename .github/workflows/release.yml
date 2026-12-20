@@ -20,8 +20,30 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # Cheap checks first: a tag that does not match the version, or has no
+  # changelog section, fails here, before any build or signing request runs.
+  preflight:
+    name: Check tag and changelog
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate tag matches sigmacatch version
+        run: |
+          version="$(sed -n 's/^version = "\([^"]*\)".*/\1/p' Cargo.toml | head -1)"
+          tag="${GITHUB_REF_NAME#v}"
+          if [ "$tag" != "$version" ]; then
+            echo "::error::Tag v${tag} does not match sigmacatch version ${version}"
+            exit 1
+          fi
+      - name: Validate the changelog has a section for the tag
+        run: .github/scripts/release-notes.sh "${GITHUB_REF_NAME#v}" > /dev/null
+
   build-linux:
     name: Build Linux executable (all inputs)
+    needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -75,6 +97,7 @@ jobs:
   # use: a static musl build carries no glibc requirement.
   build-regressiondata-check:
     name: Build regressiondata-check (static musl)
+    needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -107,6 +130,7 @@ jobs:
 
   build-windows:
     name: Build Windows executables
+    needs: preflight
     runs-on: windows-latest
     timeout-minutes: 45
     outputs:
@@ -212,6 +236,7 @@ jobs:
   # macOS architectures, like the build/test/clippy gates.
   build-macos:
     name: Build macOS executable (${{ matrix.name }})
+    needs: preflight
     strategy:
       fail-fast: false
       matrix:
@@ -246,6 +271,7 @@ jobs:
   # docs/dev/windows/driver.md#distribution.
   build-driver:
     name: Build kernel driver image
+    needs: preflight
     uses: $/.github/workflows/driver.yml
     with:
       release: true
@@ -256,7 +282,7 @@ jobs:
     name: Create GitHub release
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    needs: [build-linux, build-regressiondata-check, sign-windows, build-macos, build-driver]
+    needs: [preflight, build-linux, build-regressiondata-check, sign-windows, build-macos, build-driver]
     permissions:
       contents: write
       id-token: write  # Sigstore keyless signing (cosign sign-blob, attestations)
@@ -266,29 +292,10 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - name: Validate tag matches sigmacatch version
-        run: |
-          version="$(sed -n 's/^version = "\([^"]*\)".*/\1/p' Cargo.toml | head -1)"
-          tag="${GITHUB_REF_NAME#v}"
-          if [ "$tag" != "$version" ]; then
-            echo "::error::Tag v${tag} does not match sigmacatch version ${version}"
-            exit 1
-          fi
       # The release notes are the tag's hand-written `## [x.y.z]` section of
-      # docs/changelog.md; a tag without one fails here, before publishing.
+      # docs/changelog.md (the preflight job already checked it exists).
       - name: Release notes from docs/changelog.md
-        run: |
-          set -euo pipefail
-          version="${GITHUB_REF_NAME#v}"
-          awk -v head="## [${version}]" '
-            index($0, head) == 1 { on = 1; next }
-            on && /^## \[/ { exit }
-            on { print }
-          ' docs/changelog.md > "$RUNNER_TEMP/release-notes.md"
-          if ! grep -q '[^[:space:]]' "$RUNNER_TEMP/release-notes.md"; then
-            echo "::error::docs/changelog.md has no section for ${version}"
-            exit 1
-          fi
+        run: .github/scripts/release-notes.sh "${GITHUB_REF_NAME#v}" > "$RUNNER_TEMP/release-notes.md"
       - uses: actions/download-artifact@v8.0.2
         with:
           pattern: sigmacatch-*
