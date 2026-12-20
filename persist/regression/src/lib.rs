@@ -355,7 +355,8 @@ impl SigmahqRegression {
     ///
     /// A correlation alert (`alert.is_correlation()`) takes the separate
     /// correlation path: one data file per Path, `path` as a list in
-    /// `info.yml`, and `match_count: 1`.
+    /// `info.yml`, and `match_count: 1`. It returns `Some` with no path when
+    /// the correlation's entry is already complete on disk.
     pub fn add(&mut self, alert: &Alert) -> Option<Vec<String>> {
         if alert.is_correlation() {
             return self.add_correlation(alert);
@@ -495,6 +496,9 @@ impl SigmahqRegression {
                             "Correlation {rule_id}: the committed entry cannot be read by this build — left untouched"
                         );
                     }
+                    // Counted as a failure so the correlation is eventually
+                    // blocked and its base rules released.
+                    self.note_generation_failure(rule_id);
                     return None;
                 }
                 Ok(existing) => {
@@ -507,7 +511,11 @@ impl SigmahqRegression {
                             },
                         )
                     {
-                        return None;
+                        // Already captured: nothing to write, but the caller
+                        // must still mark it captured and release its base
+                        // rules.
+                        self.retired.insert(*rule_id);
+                        return Some(Vec::new());
                     }
                     if !ours && !existing.rules.is_empty() {
                         error!(
@@ -571,7 +579,28 @@ impl SigmahqRegression {
             }
         };
 
+        // Each Path file is bounded like a single-event blob: the checker
+        // rejects a larger sample.
+        if matches!(fmt, DataFormat::Evtx | DataFormat::Log)
+            && let Some((file_name, _)) = groups.iter().find(|(_, group_alerts)| {
+                group_alerts
+                    .iter()
+                    .map(|alert| alert.event_raw.len())
+                    .sum::<usize>()
+                    > fmt.max_blob_size()
+            })
+        {
+            error!(
+                "Correlation {:?}: {file_name} would exceed {} MiB — refusing to write",
+                alert.rule_title,
+                fmt.max_blob_size() / 1024 / 1024
+            );
+            self.note_generation_failure(rule_id);
+            return None;
+        }
+
         let _gen_span = info_span!("generate", rule_id = %rule_id).entered();
+        let dir_existed = rule_dir.exists();
         if let Err(e) = std::fs::create_dir_all(&rule_dir) {
             error!("Failed to create rule directory {:?}: {e}", rule_dir);
             self.note_generation_failure(rule_id);
@@ -639,7 +668,7 @@ impl SigmahqRegression {
             Ok(())
         })();
         if let Err(e) = result {
-            cleanup_correlation_files(&written, &rule_dir);
+            cleanup_correlation_files(&written, &rule_dir, dir_existed);
             error!(
                 "Failed to generate correlation regression for {}: {e}",
                 rule_id
@@ -689,7 +718,7 @@ impl SigmahqRegression {
         }
         let info_path = sigma_regression::long_path(&rule_dir.join("info.yml"));
         if let Err(e) = info.save(&info_path) {
-            cleanup_correlation_files(&written, &rule_dir);
+            cleanup_correlation_files(&written, &rule_dir, dir_existed);
             error!(
                 "Failed to generate correlation regression info.yml for {}: {e}",
                 rule_id
@@ -713,12 +742,16 @@ impl SigmahqRegression {
     }
 }
 
-/// Remove partially written correlation files and the rule directory.
-fn cleanup_correlation_files(written: &[PathBuf], rule_dir: &Path) {
+/// Remove partially written correlation files, and the rule directory when
+/// this capture created it and it is left empty. A directory that existed
+/// before (committed data, other files) is never removed.
+fn cleanup_correlation_files(written: &[PathBuf], rule_dir: &Path, dir_existed: bool) {
     for path in written {
         let _ = std::fs::remove_file(path);
     }
-    let _ = std::fs::remove_dir_all(rule_dir);
+    if !dir_existed {
+        let _ = std::fs::remove_dir(rule_dir);
+    }
 }
 
 /// Group a correlation's contributing alerts by Path, returning
@@ -1423,6 +1456,116 @@ mod tests {
             info.test_cases[0].path.first(),
             Some(format!("regression_data/rules/{corr_id}/audit.log").as_str())
         );
+    }
+
+    /// A correlation whose entry is already complete on disk is reported as
+    /// done (`Some` with no path) so the caller releases its base rules.
+    #[test]
+    fn test_correlation_complete_entry_is_reported_captured() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().join("regression_data");
+        let corr_id = Uuid::new_v4();
+        let corr = synthetic_correlation_alert(corr_id, vec![synthetic_log_alert(Uuid::new_v4())]);
+
+        let mut reg = SigmahqRegression::new_from_path(&base).unwrap();
+        reg.set_format(DataFormat::Log);
+        assert!(!reg.add(&corr).unwrap().is_empty());
+
+        let mut again = SigmahqRegression::new_from_path(&base).unwrap();
+        again.set_format(DataFormat::Log);
+        assert_eq!(again.add(&corr), Some(Vec::new()));
+        assert!(again.is_retired(&corr_id));
+    }
+
+    /// Never overwrite another rule's `info.yml` sharing the directory.
+    #[test]
+    fn test_correlation_refuses_another_rules_entry() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().join("regression_data");
+        let corr_id = Uuid::new_v4();
+        let dir = base.join("rules").join(corr_id.to_string());
+        std::fs::create_dir_all(&dir).unwrap();
+        let foreign = InfoYml::new(
+            &Uuid::new_v4(),
+            1,
+            "regression_data/rules/x/x.log",
+            "someone",
+            "N/A",
+            &TestConfig {
+                test_type: "log".to_string(),
+                provider: "auditd".to_string(),
+            },
+        );
+        foreign.save(&dir.join("info.yml")).unwrap();
+        let before = std::fs::read(dir.join("info.yml")).unwrap();
+
+        let mut reg = SigmahqRegression::new_from_path(&base).unwrap();
+        reg.set_format(DataFormat::Log);
+        reg.set_max_failed_cycles(1);
+        reg.begin_cycle();
+        let corr = synthetic_correlation_alert(corr_id, vec![synthetic_log_alert(Uuid::new_v4())]);
+        assert!(reg.add(&corr).is_none());
+        assert_eq!(std::fs::read(dir.join("info.yml")).unwrap(), before);
+        assert_eq!(reg.take_blocked(), vec![corr_id]);
+    }
+
+    /// An unreadable existing entry counts as a failure, so the correlation is
+    /// eventually blocked instead of locking its base rules forever.
+    #[test]
+    fn test_correlation_unreadable_entry_counts_as_failure() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().join("regression_data");
+        let corr_id = Uuid::new_v4();
+        let dir = base.join("rules").join(corr_id.to_string());
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("info.yml"), "not: [valid").unwrap();
+
+        let mut reg = SigmahqRegression::new_from_path(&base).unwrap();
+        reg.set_format(DataFormat::Log);
+        reg.set_max_failed_cycles(1);
+        reg.begin_cycle();
+        let corr = synthetic_correlation_alert(corr_id, vec![synthetic_log_alert(Uuid::new_v4())]);
+        assert!(reg.add(&corr).is_none());
+        assert_eq!(reg.take_blocked(), vec![corr_id]);
+    }
+
+    /// A failed write removes only what this capture wrote: a directory that
+    /// existed before keeps its other files.
+    #[test]
+    fn test_correlation_failed_write_keeps_a_preexisting_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().join("regression_data");
+        let corr_id = Uuid::new_v4();
+        let dir = base.join("rules").join(corr_id.to_string());
+        std::fs::create_dir_all(dir.join("audit.log")).unwrap();
+        std::fs::write(dir.join("keep.txt"), "user file").unwrap();
+
+        let mut reg = SigmahqRegression::new_from_path(&base).unwrap();
+        reg.set_format(DataFormat::Log);
+        let corr = synthetic_correlation_alert(corr_id, vec![synthetic_log_alert(Uuid::new_v4())]);
+        assert!(
+            reg.add(&corr).is_none(),
+            "audit.log is a directory: the write fails"
+        );
+        assert!(dir.join("keep.txt").exists());
+    }
+
+    /// The size bound applies to each Path file, not only to each event.
+    #[test]
+    fn test_correlation_refuses_an_oversized_path_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().join("regression_data");
+        let corr_id = Uuid::new_v4();
+        let mut reg = SigmahqRegression::new_from_path(&base).unwrap();
+        reg.set_format(DataFormat::Log);
+        let half = DataFormat::Log.max_blob_size() / 2 + 1;
+        let mut first = synthetic_log_alert(Uuid::new_v4());
+        first.event_raw = Arc::new(vec![b'a'; half]);
+        let mut second = synthetic_log_alert(Uuid::new_v4());
+        second.event_raw = Arc::new(vec![b'b'; half]);
+        let corr = synthetic_correlation_alert(corr_id, vec![first, second]);
+        assert!(reg.add(&corr).is_none());
+        assert!(!base.join("rules").join(corr_id.to_string()).exists());
     }
 
     #[test]

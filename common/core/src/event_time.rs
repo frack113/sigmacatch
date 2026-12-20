@@ -10,6 +10,8 @@
 //! [`Event::event_time_or_fallback`] for sources whose line carries no readable
 //! date (RFC3164 syslog).
 
+use std::sync::OnceLock;
+
 use serde_json::Value;
 use time::format_description::well_known::Rfc3339;
 use time::{Date, Month, OffsetDateTime, PrimitiveDateTime, Time, UtcOffset};
@@ -198,7 +200,7 @@ pub fn reconstruct_syslog_time(raw: &[u8], reference_secs: i64) -> Option<i64> {
     let second: u8 = head[13..15].parse().ok()?;
 
     let reference = OffsetDateTime::from_unix_timestamp(reference_secs).ok()?;
-    let offset = UtcOffset::current_local_offset().unwrap_or(UtcOffset::UTC);
+    let offset = local_offset();
     let reference_local = reference.to_offset(offset);
 
     let build = |year: i32| -> Option<i64> {
@@ -208,7 +210,11 @@ pub fn reconstruct_syslog_time(raw: &[u8], reference_secs: i64) -> Option<i64> {
         Some(dt.unix_timestamp())
     };
 
-    let current = build(reference_local.year())?;
+    // A `Feb 29` line in a non-leap reference year can only be from the
+    // previous year.
+    let Some(current) = build(reference_local.year()) else {
+        return build(reference_local.year() - 1);
+    };
     // Rollover: a December line replayed in January belongs to the previous
     // year; anything more than one day in the future is read as year - 1.
     if current > reference_secs + 86_400 {
@@ -216,6 +222,29 @@ pub fn reconstruct_syslog_time(raw: &[u8], reference_secs: i64) -> Option<i64> {
     } else {
         Some(current)
     }
+}
+
+static LOCAL_OFFSET: OnceLock<UtcOffset> = OnceLock::new();
+
+/// Resolve the host's local UTC offset once and keep it for the process.
+///
+/// Call it from `main` before any thread starts: on Unix the `time` crate
+/// refuses to read the local offset from a multi-threaded process, and the
+/// UTC fallback would shift every dateless syslog line by the host offset.
+pub fn init_local_offset() -> UtcOffset {
+    local_offset()
+}
+
+fn local_offset() -> UtcOffset {
+    *LOCAL_OFFSET.get_or_init(|| {
+        UtcOffset::current_local_offset().unwrap_or_else(|_| {
+            tracing::warn!(
+                "local UTC offset unavailable (process already multi-threaded?) — dateless \
+                 syslog lines are read as UTC"
+            );
+            UtcOffset::UTC
+        })
+    })
 }
 
 fn month_from_abbrev(abbrev: &str) -> Option<Month> {
@@ -313,7 +342,7 @@ mod tests {
         let e = event(json!({ "program": "sshd" }), raw_line);
         assert_eq!(e.event_time(), None);
 
-        let offset = UtcOffset::current_local_offset().unwrap_or(UtcOffset::UTC);
+        let offset = local_offset();
         // Reference is 2026-12-19 12:00:00 UTC: after the line's 10:30:16.
         let reference = OffsetDateTime::from_unix_timestamp(1_797_678_000).unwrap();
         let got = e.event_time_or_fallback(reference.unix_timestamp());
@@ -332,7 +361,7 @@ mod tests {
     fn syslog_rollover_uses_the_previous_year() {
         let raw_line = b"Dec 31 23:59:59 host sshd[1]: hello\n".to_vec();
         let e = event(json!({}), raw_line);
-        let offset = UtcOffset::current_local_offset().unwrap_or(UtcOffset::UTC);
+        let offset = local_offset();
         let jan_ref = PrimitiveDateTime::new(
             Date::from_calendar_date(2027, Month::January, 2).unwrap(),
             Time::from_hms(0, 0, 0).unwrap(),
@@ -347,6 +376,28 @@ mod tests {
         .assume_offset(offset)
         .unix_timestamp();
         assert_eq!(got, expected);
+    }
+
+    /// `Feb 29` replayed in January of a non-leap year is from the previous
+    /// (leap) year, not the reference fallback.
+    #[test]
+    fn syslog_feb_29_in_a_non_leap_reference_year_uses_the_previous_year() {
+        let raw_line = b"Feb 29 12:00:00 host sshd[1]: hello\n".to_vec();
+        let e = event(json!({}), raw_line);
+        let offset = local_offset();
+        let reference = PrimitiveDateTime::new(
+            Date::from_calendar_date(2029, Month::January, 10).unwrap(),
+            Time::from_hms(0, 0, 0).unwrap(),
+        )
+        .assume_offset(offset)
+        .unix_timestamp();
+        let expected = PrimitiveDateTime::new(
+            Date::from_calendar_date(2028, Month::February, 29).unwrap(),
+            Time::from_hms(12, 0, 0).unwrap(),
+        )
+        .assume_offset(offset)
+        .unix_timestamp();
+        assert_eq!(e.event_time_or_fallback(reference), expected);
     }
 
     #[test]

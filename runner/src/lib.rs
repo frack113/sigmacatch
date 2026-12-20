@@ -351,13 +351,14 @@ pub async fn run_with_cli<C: CollectorKind>(
     let custom_map = sigmacatch_core::config::load_custom_channel_mapping(
         PathBuf::from("custom_channels.yaml").as_path(),
     );
-    let engine = DetectionEngine::new_with_correlation_options(
+    let mut engine = DetectionEngine::new_with_correlation_options(
         &rules,
         config.hir_cache.as_ref().map(PathBuf::from),
         &config.engine,
         &config.placeholders,
         correlation_options(&config),
     )?;
+    engine.set_live_correlation_clock(kind.live_capture());
     let cycle_channels = match kind.channels(&engine, &custom_map) {
         Some(channels) => {
             if channels.is_empty() {
@@ -925,11 +926,18 @@ pub fn process_and_generate(mut pipeline: Pipeline) -> (Pipeline, Vec<(Uuid, Vec
     for alert in alerts {
         if alert.is_correlation() {
             if let Some(files) = pipeline.regression.add(&alert) {
-                info!(
-                    "Generated correlation regression data for {} ({} files, excluded from the PR)",
-                    alert.rule_id,
-                    files.len()
-                );
+                if files.is_empty() {
+                    info!(
+                        "Correlation {} already has complete regression data — marked captured",
+                        alert.rule_id
+                    );
+                } else {
+                    info!(
+                        "Generated correlation regression data for {} ({} files, excluded from the PR)",
+                        alert.rule_id,
+                        files.len()
+                    );
+                }
                 let locked_before = pipeline.engine.locked_rule_ids();
                 pipeline.rules.remove_correlation(&alert.rule_id);
                 pipeline.engine.mark_correlation_captured(&alert.rule_id);

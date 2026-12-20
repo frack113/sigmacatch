@@ -339,13 +339,33 @@ fn check_entry(
             continue;
         }
 
-        // Merge every file's records into one chronological stream. Stable
-        // sort: equal timestamps keep file and line order.
-        events.sort_by_key(|event| event.event_time().unwrap_or(i64::MIN));
-
         let is_correlation =
             info.rules.iter().any(|r| correlation_ids.contains(&r.id)) || case.path.is_multi();
-        let reference_secs = sigmacatch_core::event_time::parse_date_secs(&info.date).unwrap_or(0);
+        // The `date` anchors dateless event times (RFC3164 syslog). A
+        // correlation replay cannot guess it: an epoch fallback would land
+        // every such event in 1970.
+        let reference_secs = match sigmacatch_core::event_time::parse_date_secs(&info.date) {
+            Some(secs) => secs,
+            None if is_correlation => {
+                r.total += 1;
+                r.failed.push(CheckFail {
+                    rule_name: entry.rule_name.clone(),
+                    error: format!(
+                        "{label}: info.yml date {:?} is not YYYY-MM-DD — a correlation replay \
+                         needs it as the event-time reference",
+                        info.date
+                    ),
+                });
+                continue;
+            }
+            None => 0,
+        };
+
+        // Merge every file's records into one chronological stream, ordered by
+        // the same time the correlation engine sees. Stable sort: equal
+        // timestamps keep file and line order.
+        events.sort_by_cached_key(|event| event.event_time_or_fallback(reference_secs));
+
         let alerts = if is_correlation {
             engine.evaluate_with_correlations(&events, reference_secs)
         } else {
@@ -453,6 +473,9 @@ fn main() -> anyhow::Result<()> {
             }),
         )
         .init();
+    // Before rayon starts its pool: the local offset is only readable from a
+    // single-threaded process on Unix (dateless syslog times).
+    sigmacatch_core::event_time::init_local_offset();
 
     let args: Vec<String> = std::env::args().collect();
 
@@ -1109,6 +1132,123 @@ mod tests {
             LogType::Evtx,
             "no extension: the entry's format is the last resort"
         );
+    }
+
+    /// Build a `temporal_ordered` A-then-B correlation tree whose two sample
+    /// files list B (later) first and A (earlier) second, with `date`.
+    fn ordered_correlation_tree(tmp: &Path, date: &str) -> (SigmahqRules, SigmahqRegression) {
+        let sigma_root = tmp.join("sigma");
+        let rules_dir = sigma_root.join("rules");
+        let info_dir = sigma_root.join("regression_data/rules/test/ordered");
+        fs::create_dir_all(&rules_dir).unwrap();
+        fs::create_dir_all(&info_dir).unwrap();
+        for (name, id, event_id) in [
+            ("a", "11111111-1111-1111-1111-111111111111", 1),
+            ("b", "22222222-2222-2222-2222-222222222222", 2),
+        ] {
+            write_file(
+                &rules_dir.join(format!("{name}.yml")),
+                &format!(
+                    "title: Rule {name}\nid: {id}\nstatus: stable\nlevel: low\nlogsource:\n  \
+                     product: windows\ndetection:\n  selection:\n    event_id: {event_id}\n  \
+                     condition: selection\n"
+                ),
+            );
+        }
+        write_file(
+            &rules_dir.join("corr.yml"),
+            "title: A then B\nid: 77777777-7777-4777-8777-777777777777\nstatus: experimental\n\
+             correlation:\n  type: temporal_ordered\n  rules:\n    - \
+             11111111-1111-1111-1111-111111111111\n    - 22222222-2222-2222-2222-222222222222\n  \
+             timespan: 5m\n  condition:\n    gte: 2\n",
+        );
+        write_file(
+            &info_dir.join("info.yml"),
+            &format!(
+                "id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\ndescription: test\ndate: {date}\n\
+                 author: test\nrules:\n    - id: 77777777-7777-4777-8777-777777777777\n\
+                 test_cases:\n    - name: test\n      type: json\n      match_count: 1\n      \
+                 path:\n          - regression_data/rules/test/ordered/b.json\n          - \
+                 regression_data/rules/test/ordered/a.json\n"
+            ),
+        );
+        write_file(
+            &info_dir.join("b.json"),
+            "{\"event_id\":2,\"UtcTime\":\"2026-01-01 00:00:02.000\"}\n",
+        );
+        write_file(
+            &info_dir.join("a.json"),
+            "{\"event_id\":1,\"UtcTime\":\"2026-01-01 00:00:01.000\"}\n",
+        );
+        let rules = SigmahqRules::new_from_path_with_correlations(
+            &sigma_root,
+            sigmacatch_core::rule::CorrelationLoadConfig {
+                enabled: true,
+                max_timespan_secs: u64::MAX,
+                event_count_max: usize::MAX,
+            },
+        )
+        .unwrap();
+        let regression =
+            SigmahqRegression::new_from_path(&sigma_root.join("regression_data")).unwrap();
+        (rules, regression)
+    }
+
+    fn check_correlation_entry(
+        rules: &SigmahqRules,
+        regression: &SigmahqRegression,
+    ) -> EntryResult {
+        let (engine, failed) = DetectionEngine::new_lenient(rules).unwrap();
+        assert!(failed.is_empty());
+        let correlation_ids: HashSet<Uuid> = rules
+            .correlations()
+            .iter()
+            .filter_map(|c| c.id.as_deref().and_then(|id| Uuid::parse_str(id).ok()))
+            .collect();
+        let mut loaded: HashSet<Uuid> = rules
+            .iter()
+            .filter_map(|rule| rule.id.as_deref().and_then(|id| Uuid::parse_str(id).ok()))
+            .collect();
+        loaded.extend(correlation_ids.iter().copied());
+        check_entry(0, regression, &engine, &loaded, &correlation_ids, false)
+    }
+
+    /// The sample files are replayed by event time, not in `path` order: an
+    /// order-sensitive correlation fires although B's file is listed first.
+    #[test]
+    fn correlation_entry_orders_events_across_files() {
+        let tmp = fresh_tmp("regressiondata-check-correlation-ordered");
+        let (rules, regression) = ordered_correlation_tree(&tmp, "2026-01-01");
+        let r = check_correlation_entry(&rules, &regression);
+        assert_eq!((r.total, r.passed), (1, 1), "failed: {:?}", r.failed);
+        fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    /// A correlation replay needs `date` as its event-time reference.
+    #[test]
+    fn correlation_entry_with_an_invalid_date_fails() {
+        let tmp = fresh_tmp("regressiondata-check-correlation-bad-date");
+        let (rules, regression) = ordered_correlation_tree(&tmp, "someday");
+        let r = check_correlation_entry(&rules, &regression);
+        assert_eq!(r.passed, 0);
+        assert!(
+            r.failed
+                .iter()
+                .any(|f| f.error.contains("is not YYYY-MM-DD")),
+            "{:?}",
+            r.failed
+        );
+        fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    /// `validate_references` resolves a correlation id named in `rules[].id`.
+    #[test]
+    fn validate_references_accepts_a_correlation_id() {
+        let tmp = fresh_tmp("regressiondata-check-correlation-refs");
+        let (rules, regression) = ordered_correlation_tree(&tmp, "2026-01-01");
+        let rv = validate_references(&rules, &regression);
+        assert!(rv.missing_rule.is_empty(), "{:?}", rv.missing_rule);
+        fs::remove_dir_all(&tmp).unwrap();
     }
 
     /// A correlation entry lists one file per Path; the checker merges their

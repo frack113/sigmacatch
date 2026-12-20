@@ -239,9 +239,9 @@ pub struct RegressionConfig {
     #[serde(default = "default_correlation_max_timespan")]
     pub correlation_max_timespan: String,
     /// Maximum number of contributing events a correlation sample may hold.
-    /// Single knob: caps the sample size, the correlation engine buffer
-    /// (`set_max_correlation_events`) and the in-memory alert buffer. A
-    /// correlation that needs more events is not captured. Default: 100.
+    /// A correlation whose condition needs more is skipped at load; a firing
+    /// over a window that holds more is refused at capture (never written
+    /// truncated). Also bounds the alerts retained per base rule. Default: 100.
     #[serde(default = "default_event_count_max")]
     pub event_count_max: usize,
 }

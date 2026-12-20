@@ -10,7 +10,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use rsigma_eval::{
-    CorrelationConfig, CorrelationEngine, CorrelationEventMode, EvaluationResult, TimestampFallback,
+    CorrelationAction, CorrelationConfig, CorrelationEngine, CorrelationEventMode,
+    EvaluationResult, TimestampFallback,
 };
 use rsigma_parser::{CorrelationRule, SigmaRule};
 use serde_json::Value;
@@ -107,8 +108,9 @@ pub struct CorrelationOptions {
     /// Largest capturable correlation `timespan`, in seconds. Bounds the
     /// alert buffer retention.
     pub max_timespan_secs: u64,
-    /// Maximum number of retained alerts, also passed to rsigma as
-    /// `max_correlation_events`.
+    /// Largest contributing sample a firing may carry. rsigma reports one ref
+    /// more (`max_correlation_events = event_count_max + 1`) so a larger
+    /// window is detected and refused; each base rule retains as many alerts.
     pub event_count_max: usize,
 }
 
@@ -139,16 +141,20 @@ pub(crate) struct CorrelationState {
     /// Base rules locked because an uncaptured correlation references them.
     referenced_rule_ids: HashSet<Uuid>,
     /// Alert buffer keyed by the sigmacatch sequence id exposed to rsigma as
-    /// the event id. Only events whose alert belongs to a referenced base rule
-    /// are stored.
-    buffer: HashMap<u64, Alert>,
-    /// Buffer insertion order for time and size eviction.
-    order: VecDeque<(u64, i64)>,
+    /// the event id: one alert per locked base rule the event matched.
+    buffer: HashMap<u64, Vec<Alert>>,
+    /// Per base rule, buffer insertion order for time and size eviction, so a
+    /// noisy base rule never evicts the events of another rule.
+    order: HashMap<Uuid, VecDeque<(u64, i64)>>,
     next_seq: u64,
     max_timespan_secs: i64,
-    max_events: usize,
-    /// Event count cap for a correlation alert's contributing sample, used to
-    /// skip a firing whose sample would be truncated.
+    /// Retained events per base rule: one more than `event_count_max`, so a
+    /// window holding too many events is seen as such.
+    max_events_per_rule: usize,
+    /// Event count cap for a correlation alert's contributing sample. rsigma
+    /// reports up to `event_count_max + 1` refs: reaching that many means the
+    /// window held more events than a sample may carry, and the firing is
+    /// refused instead of writing a truncated sample.
     event_count_max: usize,
 }
 
@@ -162,9 +168,15 @@ impl CorrelationState {
     ) -> Option<Self> {
         // reorder_window stays 0: with a reorder window rsigma serializes held
         // events and loses our overridden event_id(), breaking ref mapping.
+        // One extra ref beyond event_count_max exposes a truncated window.
+        // Reset after a firing: the next firing needs a fresh window, so a
+        // captured sample fires exactly once on replay (match_count: 1) even
+        // when an earlier firing of the same window was refused.
+        let event_count_max = options.event_count_max.max(1);
         let config = CorrelationConfig {
             correlation_event_mode: CorrelationEventMode::Refs,
-            max_correlation_events: options.event_count_max.max(1),
+            max_correlation_events: event_count_max.saturating_add(1),
+            action_on_match: CorrelationAction::Reset,
             reorder_window: 0,
             timestamp_fallback: TimestampFallback::Skip,
             ..CorrelationConfig::default()
@@ -260,11 +272,11 @@ impl CorrelationState {
             captured: HashSet::new(),
             referenced_rule_ids,
             buffer: HashMap::new(),
-            order: VecDeque::new(),
+            order: HashMap::new(),
             next_seq: 0,
-            max_timespan_secs: options.max_timespan_secs as i64,
-            max_events: options.event_count_max.max(1),
-            event_count_max: options.event_count_max.max(1),
+            max_timespan_secs: i64::try_from(options.max_timespan_secs).unwrap_or(i64::MAX),
+            max_events_per_rule: event_count_max.saturating_add(1),
+            event_count_max,
         })
     }
 
@@ -281,11 +293,11 @@ impl CorrelationState {
         let seq = self.next_seq;
         self.next_seq = self.next_seq.saturating_add(1);
 
-        if let Some(alert) = alerts
-            .iter()
-            .find(|a| self.referenced_rule_ids.contains(&a.rule_id))
-        {
-            self.push_buffer(seq, timestamp_secs, alert.clone());
+        let mut buffered: HashSet<Uuid> = HashSet::new();
+        for alert in alerts {
+            if self.referenced_rule_ids.contains(&alert.rule_id) && buffered.insert(alert.rule_id) {
+                self.push_buffer(seq, timestamp_secs, alert.clone());
+            }
         }
 
         let indexed = IndexedEvent::with_id(&event.event_json, Some(seq));
@@ -333,26 +345,48 @@ impl CorrelationState {
     }
 
     fn push_buffer(&mut self, seq: u64, timestamp_secs: i64, alert: Alert) {
-        self.buffer.insert(seq, alert);
-        self.order.push_back((seq, timestamp_secs));
-        while self.order.len() > self.max_events {
-            if let Some((old_seq, _)) = self.order.pop_front() {
-                // Do not drop a newer entry with the same key (a later event
-                // reusing a seq cannot happen; seq is monotonic).
-                self.buffer.remove(&old_seq);
+        let rule_id = alert.rule_id;
+        self.buffer.entry(seq).or_default().push(alert);
+        let queue = self.order.entry(rule_id).or_default();
+        queue.push_back((seq, timestamp_secs));
+        let mut dropped = Vec::new();
+        while queue.len() > self.max_events_per_rule {
+            if let Some((old_seq, _)) = queue.pop_front() {
+                dropped.push(old_seq);
+            }
+        }
+        for old_seq in dropped {
+            self.drop_buffered(old_seq, &rule_id);
+        }
+    }
+
+    /// Remove `rule_id`'s alert for event `seq`, and the event once no rule
+    /// holds it any more.
+    fn drop_buffered(&mut self, seq: u64, rule_id: &Uuid) {
+        if let Some(alerts) = self.buffer.get_mut(&seq) {
+            alerts.retain(|a| a.rule_id != *rule_id);
+            if alerts.is_empty() {
+                self.buffer.remove(&seq);
             }
         }
     }
 
     fn evict(&mut self, now: i64) {
         let cutoff = now.saturating_sub(self.max_timespan_secs);
-        while let Some(&(seq, ts)) = self.order.front() {
-            if ts < cutoff {
-                self.order.pop_front();
-                self.buffer.remove(&seq);
-            } else {
-                break;
+        let mut dropped: Vec<(u64, Uuid)> = Vec::new();
+        for (rule_id, queue) in &mut self.order {
+            while let Some(&(seq, ts)) = queue.front() {
+                if ts < cutoff {
+                    queue.pop_front();
+                    dropped.push((seq, *rule_id));
+                } else {
+                    break;
+                }
             }
+        }
+        self.order.retain(|_, queue| !queue.is_empty());
+        for (seq, rule_id) in dropped {
+            self.drop_buffered(seq, &rule_id);
         }
     }
 
@@ -377,7 +411,13 @@ impl CorrelationState {
             if !self.loaded.iter().any(|c| c.id == id) {
                 continue;
             }
-            let contributing = match self.resolve_contributing(body) {
+            let base_rule_ids = self
+                .loaded
+                .iter()
+                .find(|c| c.id == id)
+                .map(|c| c.base_rule_ids.clone())
+                .unwrap_or_default();
+            let contributing = match self.resolve_contributing(body, &base_rule_ids) {
                 Some(alerts) => alerts,
                 None => {
                     tracing::warn!(
@@ -390,8 +430,8 @@ impl CorrelationState {
             };
             if contributing.len() > self.event_count_max {
                 tracing::warn!(
-                    "Correlation {:?} fired with {} contributing events, over \
-                     event_count_max ({}) — capture refused",
+                    "Correlation {:?} fired over a window of more than {} events \
+                     (event_count_max {}) — capture refused, the sample would be truncated",
                     result.header.rule_title,
                     contributing.len(),
                     self.event_count_max
@@ -440,8 +480,13 @@ impl CorrelationState {
     }
 
     /// Resolve the `event_refs` of a correlation result to the buffered raw
-    /// alerts, in firing order and deduplicated by event.
-    fn resolve_contributing(&self, body: &rsigma_eval::CorrelationBody) -> Option<Vec<Alert>> {
+    /// alerts, in firing order and deduplicated by event. Each event resolves
+    /// to the alert of one of this correlation's own base rules.
+    fn resolve_contributing(
+        &self,
+        body: &rsigma_eval::CorrelationBody,
+        base_rule_ids: &HashSet<Uuid>,
+    ) -> Option<Vec<Alert>> {
         let refs = body.event_refs.as_ref()?;
         let mut seen = HashSet::new();
         let mut alerts = Vec::with_capacity(refs.len());
@@ -450,7 +495,11 @@ impl CorrelationState {
             if !seen.insert(seq) {
                 continue;
             }
-            let alert = self.buffer.get(&seq)?;
+            let alert = self
+                .buffer
+                .get(&seq)?
+                .iter()
+                .find(|a| base_rule_ids.contains(&a.rule_id))?;
             alerts.push(alert.clone());
         }
         Some(alerts)

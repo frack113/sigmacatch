@@ -21,8 +21,17 @@ use anyhow::Result;
 use sigmacatch::config::parse_args;
 use sigmacatch::output_factory::regression_sink_factory;
 
-#[tokio::main]
-async fn main() -> Result<()> {
+fn main() -> Result<()> {
+    // Before the runtime starts any thread: on Unix the local UTC offset is
+    // only readable from a single-threaded process (dateless syslog times).
+    sigmacatch_core::event_time::init_local_offset();
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?
+        .block_on(async_main())
+}
+
+async fn async_main() -> Result<()> {
     // Diagnostics first: the subcommands must work on machines with no local
     // log source; only the collection loop requires one.
     if let Some(code) = sigmacatch::cli::dispatch() {

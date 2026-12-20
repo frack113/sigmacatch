@@ -231,6 +231,8 @@ fn source_digest(content: &str) -> String {
 /// Why a correlation rule cannot be captured live.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum CorrelationSkip {
+    /// No valid UUID `id`: the capture cannot be keyed, named or retired.
+    MissingId,
     /// Deadman absence form: there is no positive event to sample.
     Deadman,
     /// `timespan` exceeds the configured maximum (actual seconds, max seconds).
@@ -247,6 +249,14 @@ fn classify_correlation(
     correlation: &CorrelationRule,
     config: &CorrelationLoadConfig,
 ) -> std::result::Result<(), CorrelationSkip> {
+    if correlation
+        .id
+        .as_deref()
+        .and_then(|id| Uuid::parse_str(id).ok())
+        .is_none_or(|id| id.is_nil())
+    {
+        return Err(CorrelationSkip::MissingId);
+    }
     match analyze_absence(correlation) {
         Ok(Some(shape)) if shape.kind == AbsenceKind::Deadman => {
             return Err(CorrelationSkip::Deadman);
@@ -431,6 +441,15 @@ impl SigmahqRules {
                                                 Ok(()) => {
                                                     kept_correlations += 1;
                                                     kept_in_file.push(correlation.clone());
+                                                }
+                                                Err(CorrelationSkip::MissingId) => {
+                                                    skipped_unsupported += 1;
+                                                    tracing::warn!(
+                                                        "Correlation rule {:?} at {path:?} \
+                                                         skipped — it has no valid UUID `id`, so \
+                                                         its capture cannot be keyed or retired",
+                                                        correlation.title
+                                                    );
                                                 }
                                                 Err(CorrelationSkip::Deadman) => {
                                                     skipped_deadman += 1;
@@ -619,7 +638,7 @@ impl SigmahqRules {
             tracing::warn!(
                 "{skipped_correlations} correlation rule(s) skipped — {skipped_deadman} deadman, \
                  {skipped_timespan} over correlation_max_timespan, {skipped_event_count} over \
-                 event_count_max, {skipped_unsupported} unsupported absence shape"
+                 event_count_max, {skipped_unsupported} unsupported (absence shape or no id)"
             );
         }
         if dropped_filters > 0 {
@@ -702,7 +721,7 @@ impl SigmahqRules {
             rules.push(rule);
         }
 
-        let mut rule_paths = HashMap::new();
+        let mut rule_paths: HashMap<Uuid, PathBuf> = HashMap::new();
         for id in &kept_ids {
             if let Some(path) = self.rule_paths.get(id) {
                 rule_paths.insert(*id, path.clone());
@@ -742,13 +761,37 @@ impl SigmahqRules {
             .filter(|(id, _)| kept_correlation_ids.contains(&id.to_string()))
             .collect();
 
+        // An internal base rule only exists to feed its correlation. When no
+        // kept correlation references it any more, it can neither fire a
+        // correlation nor write an entry of its own: drop it.
+        let referenced = Self::referenced_base_rule_ids(&rules, &correlations);
+        let mut internal_rule_ids = self.internal_rule_ids;
+        let orphans: HashSet<Uuid> = internal_rule_ids
+            .iter()
+            .filter(|id| !referenced.contains(id))
+            .copied()
+            .collect();
+        if !orphans.is_empty() {
+            tracing::info!(
+                "{} internal base rule(s) dropped — the correlation they feed is not loaded",
+                orphans.len()
+            );
+            rules.retain(|r| {
+                r.id.as_deref()
+                    .and_then(|id| Uuid::parse_str(id).ok())
+                    .is_none_or(|id| !orphans.contains(&id))
+            });
+            rule_paths.retain(|id, _| !orphans.contains(id));
+            internal_rule_ids.retain(|id| !orphans.contains(id));
+        }
+
         let rules_loaded = rules.len() as u64;
         Self {
             rules,
             rule_paths,
             correlations,
             correlation_paths,
-            internal_rule_ids: self.internal_rule_ids,
+            internal_rule_ids,
             source_digests: self.source_digests,
             stats: LoadStats {
                 rules_loaded,
@@ -884,15 +927,64 @@ impl SigmahqRules {
         self.rules.len() != before || correlation_removed
     }
 
+    /// UUIDs of the loaded rules that `correlations` reference, resolved by
+    /// id, `name` or title as rsigma resolves `rules:` entries.
+    fn referenced_base_rule_ids<'a>(
+        rules: &[SigmaRule],
+        correlations: impl IntoIterator<Item = &'a CorrelationRule>,
+    ) -> HashSet<Uuid> {
+        let mut ref_to_id: HashMap<&str, Uuid> = HashMap::new();
+        for rule in rules {
+            let Some(uuid) = rule.id.as_deref().and_then(|id| Uuid::parse_str(id).ok()) else {
+                continue;
+            };
+            if let Some(id) = rule.id.as_deref() {
+                ref_to_id.insert(id, uuid);
+            }
+            if let Some(name) = rule.name.as_deref() {
+                ref_to_id.insert(name, uuid);
+            }
+            if !rule.title.is_empty() {
+                ref_to_id.entry(rule.title.as_str()).or_insert(uuid);
+            }
+        }
+        correlations
+            .into_iter()
+            .flat_map(|c| c.rules.iter())
+            .filter_map(|reference| ref_to_id.get(reference.as_str()).copied())
+            .collect()
+    }
+
     /// Drop all rules whose UUIDs are in `ids`; more efficient than calling
     /// [`Self::remove_id`] in a loop when removing many rules. Correlations
     /// with a matching id are dropped too, so an already-covered correlation
     /// is skipped like an already-covered rule.
+    ///
+    /// A base rule of a correlation that stays loaded is not dropped: its own
+    /// data already exists, so it is marked internal instead (it feeds the
+    /// correlation, never writes an entry of its own, and is retired once the
+    /// correlation is captured).
     pub fn remove_ids(&mut self, ids: &std::collections::HashSet<Uuid>) {
         if ids.is_empty() {
             return;
         }
-        let ids: std::collections::HashSet<String> = ids.iter().map(Uuid::to_string).collect();
+        let surviving: Vec<&CorrelationRule> = self
+            .correlations
+            .iter()
+            .filter(|c| {
+                c.id.as_deref()
+                    .and_then(|id| Uuid::parse_str(id).ok())
+                    .is_none_or(|id| !ids.contains(&id))
+            })
+            .collect();
+        let protected = Self::referenced_base_rule_ids(&self.rules, surviving);
+        let covered_base_rules: Vec<Uuid> = ids.intersection(&protected).copied().collect();
+        let ids: std::collections::HashSet<String> = ids
+            .iter()
+            .filter(|id| !protected.contains(id))
+            .map(Uuid::to_string)
+            .collect();
+        self.internal_rule_ids.extend(covered_base_rules);
         self.rules
             .retain(|r| r.id.as_deref().is_none_or(|id| !ids.contains(id)));
         self.correlations
@@ -1326,6 +1418,101 @@ correlation:
         assert!(set.get_correlation_path(&corr_id).is_none());
         assert_eq!(set.stats().correlations_loaded, 0);
         assert!(set.rules().is_empty());
+    }
+
+    /// The runner removes every rule that already has regression data before
+    /// filtering. A base rule of a still-loaded correlation must survive that
+    /// (as an internal rule), or `filter` drops the correlation with it.
+    #[test]
+    fn remove_ids_keeps_covered_base_rule_of_a_loaded_correlation() {
+        let tmp = tempfile::tempdir().unwrap();
+        let rules_dir = tmp.path().join("sigma").join("rules");
+        fs::create_dir_all(&rules_dir).unwrap();
+        write_rules(
+            &rules_dir,
+            &[("good.yml", MINIMAL_RULE), ("corr.yml", CORRELATION_RULE)],
+        );
+        let mut set = SigmahqRules::new_from_path_with_correlations(
+            &tmp.path().join("sigma"),
+            enabled_correlations(),
+        )
+        .unwrap();
+        let base_id = Uuid::parse_str("11111111-1111-1111-1111-111111111111").unwrap();
+        assert!(!set.is_internal_rule(&base_id));
+
+        set.remove_ids(&std::iter::once(base_id).collect());
+        assert_eq!(set.rules().len(), 1, "base rule kept for its correlation");
+        assert!(
+            set.is_internal_rule(&base_id),
+            "covered base rule writes no entry of its own"
+        );
+
+        let filtered = set.filter(SigmaFilterConfig::default());
+        assert_eq!(filtered.correlations().len(), 1);
+        assert_eq!(filtered.stats().correlation_rules_filtered, 0);
+        assert!(filtered.is_internal_rule(&base_id));
+    }
+
+    /// An internal base rule whose correlation is filtered out has nothing
+    /// left to feed: it is dropped instead of staying silenced forever.
+    #[test]
+    fn filter_drops_internal_rules_whose_correlation_is_gone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let rules_dir = tmp.path().join("sigma").join("rules");
+        fs::create_dir_all(&rules_dir).unwrap();
+        let linux_rule = MINIMAL_RULE
+            .replace(
+                "11111111-1111-1111-1111-111111111111",
+                "22222222-2222-2222-2222-222222222222",
+            )
+            .replace("product: windows", "product: linux");
+        let correlation = CORRELATION_RULE.replace(
+            "    - 11111111-1111-1111-1111-111111111111\n",
+            "    - 11111111-1111-1111-1111-111111111111\n    - 22222222-2222-2222-2222-222222222222\n",
+        );
+        let multi = format!("{MINIMAL_RULE}\n---\n{correlation}");
+        write_rules(
+            &rules_dir,
+            &[("combo.yml", &multi), ("linux.yml", &linux_rule)],
+        );
+        let set = SigmahqRules::new_from_path_with_correlations(
+            &tmp.path().join("sigma"),
+            enabled_correlations(),
+        )
+        .unwrap();
+        let internal = Uuid::parse_str("11111111-1111-1111-1111-111111111111").unwrap();
+        assert!(set.is_internal_rule(&internal));
+
+        let filtered = set.filter(SigmaFilterConfig {
+            product: "windows".to_string(),
+            ..SigmaFilterConfig::default()
+        });
+        assert!(filtered.correlations().is_empty());
+        assert!(
+            filtered.get(&internal).is_none(),
+            "orphan internal rule dropped"
+        );
+        assert!(!filtered.is_internal_rule(&internal));
+        assert!(filtered.get_rule_path(&internal).is_none());
+    }
+
+    #[test]
+    fn correlation_without_uuid_id_is_skipped() {
+        let tmp = tempfile::tempdir().unwrap();
+        let rules_dir = tmp.path().join("sigma").join("rules");
+        fs::create_dir_all(&rules_dir).unwrap();
+        let no_id = CORRELATION_RULE.replace("id: 55555555-5555-5555-5555-555555555555\n", "");
+        write_rules(
+            &rules_dir,
+            &[("good.yml", MINIMAL_RULE), ("corr.yml", &no_id)],
+        );
+        let set = SigmahqRules::new_from_path_with_correlations(
+            &tmp.path().join("sigma"),
+            enabled_correlations(),
+        )
+        .unwrap();
+        assert!(set.correlations().is_empty());
+        assert_eq!(set.stats().correlation_rules_skipped_unsupported, 1);
     }
 
     #[test]
