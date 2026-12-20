@@ -42,9 +42,9 @@ use sigmacatch::regression::DataFormat;
 use sigmacatch::regression::SigmahqRegression;
 use sigmacatch::regression::info::InfoYml;
 use sigmacatch::regression::logtype::{LogType, SIGMA_SPEC_TYPES, is_sigma_spec_type};
-use sigmacatch::rule::SigmahqRules;
+use sigmacatch::rule::{SigmaRule, SigmahqRules};
 use sigmacatch::types::{Alert, Event};
-use sigmacatch_detection::DetectionEngine;
+use sigmacatch_detection::{DetectionEngine, NamedYaml, count_raw_json_matches};
 use uuid::Uuid;
 
 /// The version a run reports, so a remote CI log names the checker it ran.
@@ -105,6 +105,7 @@ fn entry_status(r: &EntryResult) -> &'static str {
 fn check_entry(
     idx: usize,
     regression: &SigmahqRegression,
+    rules: &SigmahqRules,
     engine: &DetectionEngine,
     loaded: &HashSet<Uuid>,
     correlation_ids: &HashSet<Uuid>,
@@ -244,6 +245,9 @@ fn check_entry(
         }
 
         let mut events = Vec::new();
+        // The JSON documents as they are on disk, for a case replayed with its
+        // own pipelines/filters.
+        let mut documents: Vec<JsonValue> = Vec::new();
         let mut case_logtype: Option<LogType> = None;
         let mut sample_failed = false;
         let mut raw_skipped = false;
@@ -319,7 +323,12 @@ fn check_entry(
                     }
                 },
                 LogType::Log => parse_log_sample(&raw, data_path, &case.provider),
-                LogType::Json => parse_json_events(&raw, &case.provider),
+                LogType::Json => {
+                    let values = parse_json_values(&raw);
+                    let parsed = json_values_to_events(&values, &case.provider);
+                    documents.extend(values);
+                    parsed
+                }
                 LogType::Raw => {
                     r.skipped += 1;
                     r.total += 1;
@@ -345,6 +354,67 @@ fn check_entry(
             events.extend(parsed);
         }
         if sample_failed || raw_skipped {
+            continue;
+        }
+
+        // A JSON case that declares pipelines or filters is replayed the way
+        // the upstream JSON test runs it: raw documents, the rule compiled with
+        // exactly those pipelines and filters.
+        let transforms = declared_transforms(info, case);
+        if case_logtype == Some(LogType::Json) && !transforms.is_empty() {
+            let named: Vec<&SigmaRule> = info
+                .rules
+                .iter()
+                .filter(|rule| loaded.contains(&rule.id))
+                .filter_map(|rule| rules.get(&rule.id))
+                .collect();
+            let counts = if info.rules.iter().any(|r| correlation_ids.contains(&r.id)) {
+                Err(format!(
+                    "{label}: pipelines/filters on a correlation test are not supported"
+                ))
+            } else {
+                replay_raw_json(info_dir, &transforms, &named, &documents)
+                    .map_err(|e| format!("{label}: {e}"))
+            };
+            let counts = match counts {
+                Ok(counts) => counts,
+                Err(error) => {
+                    r.total += 1;
+                    r.failed.push(CheckFail {
+                        rule_name: entry.rule_name.clone(),
+                        error,
+                    });
+                    continue;
+                }
+            };
+            let produced: usize = counts.values().sum();
+            let mut matched: Vec<&str> = counts
+                .iter()
+                .filter(|(_, n)| **n > 0)
+                .map(|(id, _)| id.as_str())
+                .collect();
+            matched.sort_unstable();
+            for rule in &info.rules {
+                if !loaded.contains(&rule.id) {
+                    continue;
+                }
+                r.total += 1;
+                let hits = counts.get(&rule.id.to_string()).copied().unwrap_or(0);
+                match verdict(
+                    &label,
+                    rule.id,
+                    hits,
+                    case.match_count,
+                    produced,
+                    &matched.join(", "),
+                ) {
+                    None => r.passed += 1,
+                    Some(error) => r.failed.push(CheckFail {
+                        rule_name: entry.rule_name.clone(),
+                        error,
+                    }),
+                }
+            }
             continue;
         }
 
@@ -394,39 +464,112 @@ fn check_entry(
             }
             r.total += 1;
             let hits = alerts.iter().filter(|a| a.rule_id == rule.id).count();
-            // An omitted `match_count` means "at least one match"; a declared
-            // one must be exact — any divergence fails, as upstream does.
-            let expected = case.match_count;
-            if expected.map_or(hits > 0, |n| hits == n) {
-                r.passed += 1;
-                continue;
+            match verdict(
+                &label,
+                rule.id,
+                hits,
+                case.match_count,
+                alerts.len(),
+                &matched_ids(&alerts),
+            ) {
+                None => r.passed += 1,
+                Some(error) => r.failed.push(CheckFail {
+                    rule_name: entry.rule_name.clone(),
+                    error,
+                }),
             }
-            let error = if hits == 0 {
-                let others = matched_ids(&alerts);
-                let others = if others.is_empty() {
-                    String::new()
-                } else {
-                    format!(" (matched: {others})")
-                };
-                format!(
-                    "{label}: RULE NOT MATCHED — expected '{}', {} alert(s) produced{others}",
-                    rule.id,
-                    alerts.len()
-                )
-            } else {
-                format!(
-                    "{label}: MATCH COUNT MISMATCH — expected {} hit(s), got {hits}",
-                    expected.unwrap_or(1)
-                )
-            };
-            r.failed.push(CheckFail {
-                rule_name: entry.rule_name.clone(),
-                error,
-            });
         }
     }
 
     r
+}
+
+/// The failure of one (test case, rule) check, or `None` when it passes.
+///
+/// An omitted `match_count` means "at least one match"; a declared one must be
+/// exact — any divergence fails, as upstream does.
+fn verdict(
+    label: &str,
+    rule_id: Uuid,
+    hits: usize,
+    expected: Option<usize>,
+    produced: usize,
+    matched: &str,
+) -> Option<String> {
+    if expected.map_or(hits > 0, |n| hits == n) {
+        return None;
+    }
+    Some(if hits == 0 {
+        let others = if matched.is_empty() {
+            String::new()
+        } else {
+            format!(" (matched: {matched})")
+        };
+        format!(
+            "{label}: RULE NOT MATCHED — expected '{rule_id}', {produced} alert(s) produced{others}"
+        )
+    } else {
+        format!(
+            "{label}: MATCH COUNT MISMATCH — expected {} hit(s), got {hits}",
+            expected.unwrap_or(1)
+        )
+    })
+}
+
+/// The pipelines and filters one test case declares: its own `pipelines`, or
+/// the document-level list when it has none, and its `filters`.
+struct Transforms<'a> {
+    pipelines: &'a [String],
+    filters: &'a [String],
+}
+
+impl Transforms<'_> {
+    fn is_empty(&self) -> bool {
+        self.pipelines.is_empty() && self.filters.is_empty()
+    }
+}
+
+fn declared_transforms<'a>(
+    info: &'a InfoYml,
+    case: &'a sigmacatch::regression::info::TestCase,
+) -> Transforms<'a> {
+    Transforms {
+        pipelines: case.pipelines.as_deref().unwrap_or(&info.pipelines),
+        filters: case.filters.as_deref().unwrap_or(&[]),
+    }
+}
+
+/// Count the matches of `rules` over the raw `documents`, compiled with only
+/// the declared pipelines and filters, read from the repository.
+fn replay_raw_json(
+    info_dir: &Path,
+    transforms: &Transforms<'_>,
+    rules: &[&SigmaRule],
+    documents: &[JsonValue],
+) -> Result<std::collections::HashMap<String, usize>, String> {
+    let read = |kind: &str, declared: &String| -> Result<String, String> {
+        let path = sigmacatch::regression::resolve_declared_path(info_dir, declared)
+            .ok_or_else(|| format!("{kind} not found: {declared}"))?;
+        std::fs::read_to_string(&path).map_err(|e| format!("cannot read {kind} {declared}: {e}"))
+    };
+    let pipelines: Vec<String> = transforms
+        .pipelines
+        .iter()
+        .map(|p| read("pipeline", p))
+        .collect::<Result<_, _>>()?;
+    let filters: Vec<String> = transforms
+        .filters
+        .iter()
+        .map(|f| read("filter", f))
+        .collect::<Result<_, _>>()?;
+    let rules: Vec<SigmaRule> = rules.iter().map(|r| (*r).clone()).collect();
+    count_raw_json_matches(
+        &rules,
+        &named_yaml(transforms.pipelines, &pipelines),
+        &named_yaml(transforms.filters, &filters),
+        documents,
+    )
+    .map_err(|e| e.to_string())
 }
 
 /// Why a sample cannot be replayed, judged without reading it whole.
@@ -683,6 +826,7 @@ fn main() -> anyhow::Result<()> {
             let r = check_entry(
                 idx,
                 &regression,
+                &rules,
                 &engine,
                 &loaded,
                 &correlation_ids,
@@ -1028,6 +1172,15 @@ fn validate_declared_tests(info: &InfoYml, info_dir: &Path) -> Vec<String> {
     errors
 }
 
+/// Pair each declared path with the content read from it.
+fn named_yaml<'a>(labels: &'a [String], texts: &'a [String]) -> Vec<NamedYaml<'a>> {
+    labels
+        .iter()
+        .zip(texts)
+        .map(|(label, yaml)| NamedYaml { label, yaml })
+        .collect()
+}
+
 /// Read a `.log` sample: syslog lines (plain or Sysmon-for-Linux) as the
 /// syslog collectors emitted them, otherwise auditd records.
 ///
@@ -1051,18 +1204,26 @@ fn parse_auditd_lines(raw: &[u8]) -> (Vec<Event>, usize) {
     sigmacatch_core::audit_reader::parse_auditd_lines(raw)
 }
 
+#[cfg(test)]
 fn parse_json_events(raw: &[u8], provider: &str) -> Vec<Event> {
-    // Accept one pretty-printed document and NDJSON: the stream deserializer
-    // walks concatenated JSON values without depending on line boundaries.
-    let values: Vec<JsonValue> = match serde_json::Deserializer::from_slice(raw)
+    json_values_to_events(&parse_json_values(raw), provider)
+}
+
+/// The JSON documents of a sample: one pretty-printed document or NDJSON — the
+/// stream deserializer walks concatenated values without depending on line
+/// boundaries. A malformed sample yields none.
+fn parse_json_values(raw: &[u8]) -> Vec<JsonValue> {
+    serde_json::Deserializer::from_slice(raw)
         .into_iter::<JsonValue>()
         .collect::<Result<Vec<_>, _>>()
-    {
-        Ok(values) => values,
-        Err(_) => return Vec::new(),
-    };
+        .unwrap_or_default()
+}
+
+/// Turn JSON documents into replayable events.
+fn json_values_to_events(values: &[JsonValue], provider: &str) -> Vec<Event> {
     values
-        .into_iter()
+        .iter()
+        .cloned()
         .map(|value| {
             let raw_bytes = serde_json::to_vec(&value).unwrap_or_default();
             // The declared provider wins; without one, classify the document
@@ -1383,7 +1544,15 @@ mod tests {
             .iter()
             .filter_map(|rule| rule.id.as_deref().and_then(|id| Uuid::parse_str(id).ok()))
             .collect();
-        check_entry(0, regression, &engine, &loaded, &HashSet::new(), false)
+        check_entry(
+            0,
+            regression,
+            rules,
+            &engine,
+            &loaded,
+            &HashSet::new(),
+            false,
+        )
     }
 
     /// The sample decides when the spelling is ambiguous: `ndjson` over an
@@ -1496,7 +1665,15 @@ mod tests {
             .filter_map(|rule| rule.id.as_deref().and_then(|id| Uuid::parse_str(id).ok()))
             .collect();
         loaded.extend(correlation_ids.iter().copied());
-        check_entry(0, regression, &engine, &loaded, &correlation_ids, false)
+        check_entry(
+            0,
+            regression,
+            rules,
+            &engine,
+            &loaded,
+            &correlation_ids,
+            false,
+        )
     }
 
     /// The sample files are replayed by event time, not in `path` order: an
@@ -1725,7 +1902,15 @@ mod tests {
         loaded.insert(corr_id);
         let correlation_ids: HashSet<Uuid> = [corr_id].into_iter().collect();
 
-        let r = check_entry(0, &regression, &engine, &loaded, &correlation_ids, false);
+        let r = check_entry(
+            0,
+            &regression,
+            &rules,
+            &engine,
+            &loaded,
+            &correlation_ids,
+            false,
+        );
         assert_eq!((r.total, r.passed), (1, 1), "failed: {:?}", r.failed);
 
         fs::remove_dir_all(&tmp).unwrap();
@@ -1788,7 +1973,15 @@ mod tests {
         let loaded: HashSet<Uuid> = std::iter::once(corr_id).collect();
         let correlation_ids = loaded.clone();
 
-        let r = check_entry(0, &regression, &engine, &loaded, &correlation_ids, false);
+        let r = check_entry(
+            0,
+            &regression,
+            &rules,
+            &engine,
+            &loaded,
+            &correlation_ids,
+            false,
+        );
         assert_eq!((r.total, r.passed), (1, 1), "failed: {:?}", r.failed);
 
         fs::remove_dir_all(&tmp).unwrap();
@@ -1964,6 +2157,80 @@ mod tests {
              \x20     match_count: 1\n      pipelines:\n{pad}- {pipeline}\n\
              \x20     filters:\n{pad}- {filter}\n      path: {ENTRY_REL}/{ENTRY_ID}.json\n"
         )
+    }
+
+    /// A JSON case that declares pipelines/filters (#193) is replayed on the raw
+    /// documents with exactly those: the declared mapping decides the match,
+    /// a broken one fails, and a filter removes the events it excludes.
+    #[test]
+    fn json_case_is_replayed_with_its_declared_pipelines_and_filters() {
+        const RULE: &str = "title: Amsi\nid: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\nstatus: test\n\
+            level: high\nlogsource:\n  category: process_creation\n  product: windows\n\
+            detection:\n  selection:\n    CommandLine|contains: amsi\n  condition: selection\n";
+        const FILTER: &str = "title: Not svc\nid: bbbbbbbb-bbbb-4bbb-9bbb-bbbbbbbbbbbb\n\
+            logsource:\n  category: process_creation\n  product: windows\n\
+            filter:\n  rules:\n    - aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\n\
+            \x20 selection:\n    Event.EventData.User: svc\n  condition: not selection\n";
+        let pipeline = |target: &str| {
+            format!(
+                "name: map\npriority: 100\ntransformations:\n    - id: map\n\
+                 \x20     type: field_name_mapping\n      mapping:\n\
+                 \x20         CommandLine: {target}\n"
+            )
+        };
+        let info = |match_count: usize, filter: bool| {
+            let filters = if filter {
+                "      filters:\n          - regression_data/filters/not_svc.yml\n"
+            } else {
+                ""
+            };
+            format!(
+                "id: {ROOT_ID}\ndescription: N/A\ndate: 2025-12-25\nauthor: t\n\
+                 rules:\n    - id: {ENTRY_ID}\n\
+                 test_cases:\n    - name: Positive Detection Test\n      type: json\n\
+                 \x20     match_count: {match_count}\n      pipelines:\n\
+                 \x20         - regression_data/pipelines/map.yml\n{filters}\
+                 \x20     path: {ENTRY_REL}/{ENTRY_ID}.json\n"
+            )
+        };
+        let run = |name: &str, target: &str, match_count: usize, filter: bool| {
+            let tmp = fresh_tmp(name);
+            let (_, sigma_root, dir) = setup_entry(&tmp, &info(match_count, filter), &[]);
+            write_file(&sigma_root.join("rules").join("amsi.yml"), RULE);
+            write_file(
+                &sigma_root.join("regression_data/pipelines/map.yml"),
+                &pipeline(target),
+            );
+            write_file(
+                &sigma_root.join("regression_data/filters/not_svc.yml"),
+                FILTER,
+            );
+            write_file(
+                &dir.join(format!("{ENTRY_ID}.json")),
+                "{\"Event\":{\"EventData\":{\"CommandLine\":\"amsi\",\"User\":\"alice\"}}}\n\
+                 {\"Event\":{\"EventData\":{\"CommandLine\":\"amsi\",\"User\":\"svc\"}}}\n",
+            );
+            let rules = SigmahqRules::new_from_path(&sigma_root).unwrap();
+            let regression =
+                SigmahqRegression::new_from_path(&sigma_root.join("regression_data")).unwrap();
+            let r = run_entry_check(&rules, &regression);
+            fs::remove_dir_all(&tmp).unwrap();
+            r
+        };
+
+        let r = run("rdc-193-mapped", "Event.EventData.CommandLine", 2, false);
+        assert_eq!((r.passed, r.failed.len()), (1, 0), "{:?}", r.failed);
+
+        let r = run("rdc-193-broken", "Event.EventData.Nope", 2, false);
+        assert_eq!(r.failed.len(), 1);
+        assert!(
+            r.failed[0].error.contains("RULE NOT MATCHED"),
+            "{:?}",
+            r.failed
+        );
+
+        let r = run("rdc-193-filtered", "Event.EventData.CommandLine", 1, true);
+        assert_eq!((r.passed, r.failed.len()), (1, 0), "{:?}", r.failed);
     }
 
     /// A correlation test lists one file per Path under `path`. Validation
