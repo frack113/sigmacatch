@@ -173,27 +173,20 @@ jobs:
       # Unsigned on purpose: the project does not sign the driver (no EV
       # certificate). Users test-sign it themselves, see
       # docs/dev/windows/driver.md#distribution.
-      - name: Package the driver release archive
+      - name: Name the driver release image
         if: ${{ inputs.release }}
         shell: pwsh
         run: |
-          $dist = "dist"
-          New-Item -ItemType Directory -Force -Path $dist | Out-Null
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item sensor/windows/target/x86_64-pc-windows-msvc/release/sigmacatch_driver.dll `
-            "$dist/sigmacatch_driver.sys"
-          Get-FileHash -Algorithm SHA256 -Path "$dist/*" | ForEach-Object {
-            "{0}  {1}" -f $_.Hash.ToLower(), (Split-Path $_.Path -Leaf)
-          } | Set-Content -Encoding ascii SHA256SUMS.driver
-          Compress-Archive -Path "$dist/*" -DestinationPath sigmacatch-driver-x86_64-unsigned.zip -Force
+            dist/sigmacatch_driver.sys
 
-      - name: Upload the driver release archive
+      - name: Upload the driver release image
         if: ${{ inputs.release }}
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: sigmacatch-driver-x86_64-unsigned
-          path: |
-            sigmacatch-driver-x86_64-unsigned.zip
-            SHA256SUMS.driver
+          name: sigmacatch-driver-x86_64
+          path: dist/sigmacatch_driver.sys
           if-no-files-found: error
 
       # Stage the authoritative fltkernel.h: wdk-sys does not bind fltmgr, so

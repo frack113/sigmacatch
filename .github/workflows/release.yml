@@ -61,20 +61,16 @@ jobs:
           --features auditd,builtin,ebpf
       - name: Rename ebpf flavour
         run: cp target/release/sigmacatch target/release/sigmacatch-linux-ebpf
-      - name: Package Linux distribution archive
-        run: |
-          set -euo pipefail
-          mkdir -p dist
-          cp target/release/sigmacatch-linux-sysmon target/release/sigmacatch-linux-ebpf \
-             target/release/regressiondata-check dist/
-          (cd dist && sha256sum *) > SHA256SUMS.linux
-          tar -czf sigmacatch-linux-x86_64.tar.gz -C dist .
+      # Bare binaries: the release job adds a `.sha256` and a Sigstore
+      # `.bundle` next to each one.
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: sigmacatch-linux-x86_64
           path: |
-            sigmacatch-linux-x86_64.tar.gz
-            SHA256SUMS.linux
+            target/release/sigmacatch-linux-sysmon
+            target/release/sigmacatch-linux-ebpf
+            target/release/regressiondata-check
+          if-no-files-found: error
 
   build-windows:
     name: Build Windows executables
@@ -91,10 +87,11 @@ jobs:
       # Two Windows binaries: the Event Log (Sysmon channel) build and the
       # native ETW/driver build. Both include the one-shot evtx writer; explicit
       # features keep the macOS/Linux event models out of the artefacts.
-      - name: Build sigmacatch (winevt + evtx) + regressiondata-check
+      # regressiondata-check ships for Linux only (the CI replay runner).
+      - name: Build sigmacatch (winevt + evtx)
         run: >
           cargo build --release --locked --target x86_64-pc-windows-msvc
-          -p sigmacatch --no-default-features --features winevt,evtx --all-targets
+          -p sigmacatch --no-default-features --features winevt,evtx --bin sigmacatch
       - name: Rename sysmon flavour
         shell: pwsh
         run: |
@@ -103,30 +100,19 @@ jobs:
       - name: Build sigmacatch (winevt + evtx + etw + driver)
         run: >
           cargo build --release --locked --target x86_64-pc-windows-msvc
-          -p sigmacatch --no-default-features --features winevt,evtx,etw,driver
+          -p sigmacatch --no-default-features --features winevt,evtx,etw,driver --bin sigmacatch
       - name: Rename etw flavour
         shell: pwsh
         run: |
           Copy-Item target/x86_64-pc-windows-msvc/release/sigmacatch.exe `
             target/x86_64-pc-windows-msvc/release/sigmacatch-windows-etw.exe -Force
-      - name: Package Windows distribution zip
-        shell: pwsh
-        run: |
-          $dist = "dist"
-          New-Item -ItemType Directory -Force -Path $dist | Out-Null
-          Copy-Item target/x86_64-pc-windows-msvc/release/sigmacatch-windows-sysmon.exe $dist
-          Copy-Item target/x86_64-pc-windows-msvc/release/sigmacatch-windows-etw.exe $dist
-          Copy-Item target/x86_64-pc-windows-msvc/release/regressiondata-check.exe $dist
-          Get-FileHash -Algorithm SHA256 -Path "$dist/*" | ForEach-Object {
-            "{0}  {1}" -f $_.Hash.ToLower(), (Split-Path $_.Path -Leaf)
-          } | Set-Content -Encoding ascii SHA256SUMS.windows
-          Compress-Archive -Path "$dist/*" -DestinationPath sigmacatch-x86_64-pc-windows-msvc.zip -Force
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: sigmacatch-x86_64-pc-windows-msvc
           path: |
-            sigmacatch-x86_64-pc-windows-msvc.zip
-            SHA256SUMS.windows
+            target/x86_64-pc-windows-msvc/release/sigmacatch-windows-sysmon.exe
+            target/x86_64-pc-windows-msvc/release/sigmacatch-windows-etw.exe
+          if-no-files-found: error
 
   # No macOS SDK on the Linux runners: the ES binary is built natively on both
   # macOS architectures, like the build/test/clippy gates.
@@ -149,24 +135,17 @@ jobs:
       - uses: dtolnay/rust-toolchain@v1
         with:
           toolchain: stable
-      - name: Build sigmacatch (Endpoint Security + evtx) + regressiondata-check
+      - name: Build sigmacatch (Endpoint Security + evtx)
         run: >
           cargo build --release --locked -p sigmacatch
-          --no-default-features --features macos,evtx --all-targets
-      - name: Package macOS distribution archive
-        run: |
-          set -euo pipefail
-          mkdir -p dist
-          cp target/release/sigmacatch dist/sigmacatch-macos-${{ matrix.name }}
-          cp target/release/regressiondata-check dist/
-          (cd dist && shasum -a 256 *) > SHA256SUMS.macos-${{ matrix.name }}
-          tar -czf sigmacatch-macos-${{ matrix.name }}.tar.gz -C dist .
+          --no-default-features --features macos,evtx --bin sigmacatch
+      - name: Rename macOS binary
+        run: cp target/release/sigmacatch target/release/sigmacatch-macos-${{ matrix.name }}
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: sigmacatch-macos-${{ matrix.name }}
-          path: |
-            sigmacatch-macos-${{ matrix.name }}.tar.gz
-            SHA256SUMS.macos-${{ matrix.name }}
+          path: target/release/sigmacatch-macos-${{ matrix.name }}
+          if-no-files-found: error
 
   # The kernel driver image, built by the Driver workflow with its pinned WDK
   # and LLVM, without any cache. It ships unsigned: see
@@ -210,15 +189,17 @@ jobs:
           pattern: sigmacatch-*
           path: artifacts
           merge-multiple: true
-      # Keyless provenance via Sigstore on the distribution archives: each
-      # `.bundle` (signature + certificate + Rekor timestamp) is published
-      # next to its archive so users can verify with
-      # `cosign verify-blob --bundle <archive>.bundle <archive>`.
+      # Every binary is published as is, next to `<binary>.sha256`
+      # (`sha256sum -c` format) and a keyless Sigstore `<binary>.bundle`
+      # (signature + certificate + Rekor timestamp), verified with
+      # `cosign verify-blob --bundle <binary>.bundle <binary>`.
       - uses: sigstore/cosign-installer@v4.1.4
-      - name: Sign release archives (Sigstore keyless)
+      - name: Hash and sign release binaries (Sigstore keyless)
+        working-directory: artifacts
         run: |
           set -euo pipefail
-          for f in artifacts/*.tar.gz artifacts/*.zip; do
+          for f in *; do
+            sha256sum "$f" > "$f.sha256"
             cosign sign-blob --yes --bundle "$f.bundle" "$f"
           done
       - name: Create GitHub release
