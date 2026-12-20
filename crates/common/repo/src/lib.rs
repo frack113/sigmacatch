@@ -985,6 +985,16 @@ impl SigmaRepo {
         Ok(())
     }
 
+    /// Fetch the full history now when a push will need it (contrib mode on a
+    /// shallow clone), so the first push does not unshallow from inside the
+    /// capture loop. No-op otherwise, and once the history is complete.
+    pub fn unshallow_for_push(&self) -> Result<()> {
+        if self.offline || !self.contrib || !self.shallow_clone {
+            return Ok(());
+        }
+        self.ensure_unshallowed()
+    }
+
     /// Ensure repository is unshallowed (fetch full history) if it was cloned shallow.
     fn ensure_unshallowed(&self) -> Result<()> {
         let git_dir = self.repo_path.join(".git");

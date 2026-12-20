@@ -138,6 +138,12 @@ pub async fn bootstrap_repo_regression(
         .await?;
     sigma_repo.set_working_branch(branch_name.clone())?;
     sigma_repo.check_remote_working_branch()?;
+    // Before the capture starts: a push needs the full history, and fetching
+    // it at the first push would stall the drive loop. A failure here is not
+    // fatal: the first push tries again.
+    if let Err(e) = sigma_repo.unshallow_for_push() {
+        warn!("Could not fetch the full history before the capture: {e}");
+    }
 
     let regression = factory
         .build(&sigma_repo_path.join("regression_data"))
