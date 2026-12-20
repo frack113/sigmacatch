@@ -1,4 +1,4 @@
-# Correlation rule test lot
+# Correlation and placeholder rule test lot
 
 One self-contained Sigma root for validating every correlation type sigmacatch
 supports on the three test platforms — the seven types of Sigma Correlation
@@ -6,6 +6,8 @@ Rules Specification v2.1.0 (`event_count`, `value_count`, `temporal`,
 `temporal_ordered`, `value_sum`, `value_avg`, `value_percentile`) plus the
 rsigma-only `value_median` — and five multi-source correlations whose sample
 spans several files (see [Multi-file correlations](#multi-file-correlations)).
+Four detection rules resolve `|expand` placeholders from the `placeholders:`
+block of `config.yaml` (see [Placeholder rules](#placeholder-rules)).
 
 | Platform | Rules | Log source |
 | --- | --- | --- |
@@ -15,8 +17,8 @@ spans several files (see [Multi-file correlations](#multi-file-correlations)).
 
 `config.yaml` sets `regression.correlation: true` and leaves `filter.product`
 empty, so the collector applies its own platform default (`linux`, `windows`
-or `macos`) and only that platform's rules load: 16 base rules and 11
-correlations on Linux, 14 and 10 on Windows, 10 and 8 on macOS.
+or `macos`) and only that platform's rules load: 18 base rules and 11
+correlations on Linux, 16 and 10 on Windows, 10 and 8 on macOS.
 
 ## Linux (AlmaLinux VM)
 
@@ -36,9 +38,10 @@ so the value aggregations run on auditd `EXECVE` records (`argc`).
 | `auditd/execve/mr_ssh_exec_argc_value_median.yml` | `value_median` (`argc`, `gte: 3`) | `/bin/echo mr_med_probe` then `... x y mr_med_probe` |
 
 Offline replay (no collector): `regressiondata-check --path ./sigma_rules_test`
-replays the 21 stored samples — eleven Linux `.log` samples under
-`regression_data/rules/linux/` and ten Windows `.evtx` samples under
-`regression_data/rules/windows/`. The multi-source samples (three Linux, two
+replays the 25 stored samples — thirteen Linux `.log` samples under
+`regression_data/rules/linux/` and twelve Windows `.evtx` samples under
+`regression_data/rules/windows/`; it reads the placeholder values from this
+directory's `config.yaml`. The multi-source samples (three Linux, two
 Windows) were captured live on the VMs on 2026-12-20, the Linux ones with the
 VM on UTC. The replay is not bound by the host clock: a sample whose events
 are ahead of it (a fresh capture east of UTC) still replays.
@@ -56,7 +59,7 @@ Run the collector from `~/corr_live` as `frack113` (member of `adm`, can read
 `/var/log/secure` and `/var/log/audit/audit.log`) with `--inputs auditd,syslog`,
 then from the host run `SSH_HOST=127.0.0.1 SSH_PORT=2222 SSH_USER=frack113
 SSH_PASS=azerty ./probe_ssh.sh`. Wait one 30 s cycle, stop with
-`touch .sigmacatch.stop`, and check the eleven `info.yml` files under
+`touch .sigmacatch.stop`, and check the thirteen `info.yml` files under
 `regression_data/`.
 
 ## Windows (Win11 VM)
@@ -155,6 +158,32 @@ replay reads dateless lines in UTC, so the capture refuses such a sample (an
 `error` naming the host UTC offset) when the VM is not on UTC: check
 `timedatectl` first, or keep a non-UTC run to verify the refusal. The probe
 fails `frack113` twice only, under the usual `pam_faillock` threshold of three.
+
+## Placeholder rules
+
+Four detection rules under `rules/<platform>/placeholder/` use `|expand`; their
+values come from the `placeholders:` block of `config.yaml`, which the
+collector and `regressiondata-check` both read. Each platform has one positive
+rule and one where the placeholder sits in a negated filter — the case an
+unresolved placeholder used to break silently (#129).
+
+| File | Placeholder | Trigger |
+| --- | --- | --- |
+| `rules/linux/placeholder/mr_lnx_exec_probe_expand.yml` | `%LinuxProbes%` (custom name; one exact value, one wildcard) | `/bin/echo mr_ph_echo_probe` and `/bin/echo mr_ph_alt_one`, not `/bin/echo mr_ph_unlisted` |
+| `rules/linux/placeholder/mr_lnx_sshd_invalid_user_not_allowed_expand.yml` | `%SshAllowedProbes%` (wildcard) in `not filter_allowed` | Failed login for `mr_ph_blocked`; `mr_ph_allowed` is filtered |
+| `rules/windows/placeholder/mr_win_failed_logon_admin_expand.yml` | `%Administrators%` (CSV string, two values) | Failed logons for `mr_win_ph_admin` and `mr_win_ph_root` |
+| `rules/windows/placeholder/mr_win_failed_logon_not_service_expand.yml` | `%ServiceAccounts%` (wildcard) in `not filter_service` | Failed logon for any `mr_win_ph_` account but `mr_win_ph_svc1` |
+
+The probes are the last section of `probe_ssh.sh` and `probe_windows.py`. The
+samples were captured live on the VMs on 2026-12-20 (the Linux one on UTC),
+from a fresh directory holding only the `placeholder/` rules and
+`config.yaml`: one cycle counted 3 alerts on Linux (two probes, one account)
+and 5 on Windows (two accounts for the administrator rule, three for the
+not-service rule), so the wildcard values matched and both filters held. The
+writer keeps the first matching event, so each sample holds one event.
+
+Without the `placeholders:` block the four rules are rejected at load time and
+their entries fail as `RULE NOT MATCHED`.
 
 ## Layout
 

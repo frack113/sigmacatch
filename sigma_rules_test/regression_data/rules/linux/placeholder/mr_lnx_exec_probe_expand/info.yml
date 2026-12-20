@@ -1,0 +1,12 @@
+id: e9d6fd74-c71f-4904-831f-5f930a6d1efc
+description: N/A
+date: 2026-12-20
+author: sigmacatch
+rules:
+    - id: 41c761c4-8bfe-4d85-aef8-aff3f6ca0cd4
+test_cases:
+    - name: Positive Detection Test
+      type: log
+      provider: auditd
+      match_count: 1
+      path: regression_data/rules/linux/placeholder/mr_lnx_exec_probe_expand/41c761c4-8bfe-4d85-aef8-aff3f6ca0cd4.log

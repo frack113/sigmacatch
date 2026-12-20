@@ -1,0 +1,21 @@
+title: Placeholder - SSH Failed Login For An Unknown Account Outside The Allowed Probes
+id: 5970e7da-270d-42d0-8cff-751909e1fc94
+status: experimental
+description: |
+    Matches an sshd failed password line for an unknown mr_ph_ account,
+    unless the line matches the %SshAllowedProbes% placeholder (a wildcard
+    value) in a negated filter.
+author: sigmacatch
+date: 2026-12-20
+logsource:
+    product: linux
+    service: sshd
+detection:
+    selection:
+        message|contains: 'Failed password for invalid user mr_ph_'
+    filter_allowed:
+        message|expand: '%SshAllowedProbes%'
+    condition: selection and not filter_allowed
+falsepositives:
+    - A user mistyping an account name
+level: low

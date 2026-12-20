@@ -1,0 +1,21 @@
+title: Placeholder - Windows Failed Logon For An Administrator Account
+id: e726b7db-23e5-4fcf-bd23-9560189d1170
+status: experimental
+description: |
+    Matches a failed logon (4625) for an account listed in the
+    %Administrators% placeholder. config.yaml gives it as a CSV string
+    (mr_win_ph_admin,mr_win_ph_root), so the value is split into two
+    alternatives.
+author: sigmacatch
+date: 2026-12-20
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 4625
+        TargetUserName|expand: '%Administrators%'
+    condition: selection
+falsepositives:
+    - An administrator mistyping a password
+level: medium

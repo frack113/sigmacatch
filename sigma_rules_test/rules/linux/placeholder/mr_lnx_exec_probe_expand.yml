@@ -1,0 +1,21 @@
+title: Placeholder - Linux Execution Of A Listed Probe
+id: 41c761c4-8bfe-4d85-aef8-aff3f6ca0cd4
+status: experimental
+description: |
+    Matches the auditd EXECVE record of /bin/echo whose first argument is
+    listed in the custom %LinuxProbes% placeholder (one exact value, one
+    wildcard value).
+author: sigmacatch
+date: 2026-12-20
+logsource:
+    product: linux
+    service: auditd
+detection:
+    selection:
+        type: EXECVE
+        a0: '/bin/echo'
+        a1|expand: '%LinuxProbes%'
+    condition: selection
+falsepositives:
+    - Legitimate /bin/echo usage carrying the probe marker
+level: low

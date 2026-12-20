@@ -149,13 +149,14 @@ jobs:
           out=$(./target/debug/regressiondata-check --json --path sigmacatch/tests/fixtures/sigma)
           printf '%s\n' "$out"
           jq -e '.total == 2 and .failed_count == 0' <<<"$out"
-      # The correlation test lot: rules plus samples captured live on the test
-      # VMs, several of them split across channels or sources.
-      - name: Replay the correlation test lot
+      # The correlation and placeholder test lot: rules plus samples captured
+      # live on the test VMs, several of them split across channels or
+      # sources; its config.yaml supplies the |expand placeholder values.
+      - name: Replay the correlation and placeholder test lot
         run: |
           out=$(./target/debug/regressiondata-check --json --path sigma_rules_test)
           printf '%s\n' "$out"
-          jq -e '.total == 21 and .failed_count == 0' <<<"$out"
+          jq -e '.total == 25 and .failed_count == 0' <<<"$out"
       # The regression-check action's script against a local release server:
       # the verified path passes, every tampered or unverifiable one fails.
       # It also proves the action's default version is this build's version.
