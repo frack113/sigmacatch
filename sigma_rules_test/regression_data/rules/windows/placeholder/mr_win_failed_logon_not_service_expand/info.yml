@@ -1,0 +1,12 @@
+id: 23e68200-ae3e-46b8-8638-214455241a25
+description: N/A
+date: 2026-12-20
+author: sigmacatch
+rules:
+    - id: bf609dde-4502-4ded-9120-3d795108997b
+test_cases:
+    - name: Positive Detection Test
+      type: evtx
+      provider: Microsoft-Windows-Security-Auditing
+      match_count: 1
+      path: regression_data/rules/windows/placeholder/mr_win_failed_logon_not_service_expand/bf609dde-4502-4ded-9120-3d795108997b.evtx

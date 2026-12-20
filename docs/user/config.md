@@ -46,6 +46,7 @@ engine:
 placeholders: {}                # Sigma |expand variables (empty = unresolved placeholders still reject their rules)
   # Servers: "srv-01,srv-02"   # name without %...%; CSV, one string, or a non-empty list
   # Administrators: ['*\Administrator']
+  # DomainControllers: {file: lookups/dcs.csv, column: host}  # CSV lookup table
 hir_cache: null                 # path to a persistent HIR cache file (warm-start engine);
                                 # unset = compile every run
 stop_file: ".sigmacatch.stop"   # create this file to gracefully stop a continuous (-r 0) run
@@ -130,13 +131,22 @@ a comma-separated list (the common form: `Servers: "srv-01,srv-02,srv-03"`),
 split on commas with each item trimmed. Use the list form when a replacement
 must contain a literal comma.
 
+A `file:` mapping reads the values from a CSV lookup table instead, relative to
+the directory of `config.yaml`. The first row is the header; the values are the
+non-empty cells of the column `column:` names, or of the first column when it
+is omitted. Cells follow RFC 4180 (quote a cell that holds a comma, double a
+quote inside it) and are trimmed. A missing file or column, or a column with no
+value, fails the load and names the placeholder.
+
 ```yaml
 placeholders:
   Administrators: ['*\Administrator', 'Administrator']
   JumpServers: ["jump*"]
   Workstations: "ws-01,ws-02"
   Servers: ["srv-*"]
-  DomainControllers: ["dc-*"]
+  DomainControllers:
+    file: lookups/domain_controllers.csv   # header row: host,site
+    column: host
 ```
 
 The five standard placeholders of the Sigma specification are
@@ -150,7 +160,10 @@ and skipped with a warning. The specification requires a tool that cannot
 resolve a placeholder to reject the rule: left to rsigma-eval, a missing field
 would be filled at match time as `""` and `contains ""` would match everything.
 Configure every placeholder the rules use to keep those rules in the evaluated
-set. Changing a value invalidates the HIR cache (the compiled rules embed the
+set. `regressiondata-check` reads this block from `<root>/config.yaml` when the
+Sigma root it replays holds one, so samples captured from a self-contained root
+replay with the same values. Changing a value — in `config.yaml` or in a
+lookup table — invalidates the HIR cache (the compiled rules embed the
 expanded values).
 
 ## hir_cache

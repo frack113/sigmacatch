@@ -345,3 +345,79 @@ fn github_mode_annotates_the_info_yml_and_writes_the_summary() {
     assert!(md.contains("### Failures"), "{md}");
     let _ = fs::remove_dir_all(&tmp);
 }
+
+/// A self-contained root carries the `config.yaml` it was captured with: its
+/// `placeholders:` resolve the `|expand` rules on replay. Without it the rule
+/// is rejected (an unresolved placeholder) and its entry fails; a malformed
+/// block fails the run and names the file. The values come from a CSV lookup
+/// table, relative to `config.yaml`.
+#[test]
+fn placeholders_come_from_the_root_config_yaml() {
+    let tmp = std::env::temp_dir().join("regressiondata-check-cli-placeholders");
+    let _ = fs::remove_dir_all(&tmp);
+    let sigma = tmp.join("sigma");
+    fs::create_dir_all(sigma.join("rules")).unwrap();
+    fs::write(
+        sigma.join("rules").join("expand.yml"),
+        "title: Expand\nid: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\nstatus: test\nlevel: low\n\
+         logsource:\n  product: windows\ndetection:\n  selection:\n    event_id: 1\n\
+         \x20   user|expand: '%Administrators%'\n  condition: selection\n",
+    )
+    .unwrap();
+    let info_dir = sigma.join("regression_data").join("rules").join("fixture");
+    fs::create_dir_all(&info_dir).unwrap();
+    fs::write(
+        info_dir.join("info.yml"),
+        "id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\ndescription: test\ndate: 2026-01-01\nauthor: test\n\
+         rules:\n    - id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\ntest_cases:\n    - name: test\n\
+         \x20     type: json\n      path: fixture.json\n",
+    )
+    .unwrap();
+    fs::write(
+        info_dir.join("fixture.json"),
+        "{\"event_id\": 1, \"user\": \"root\"}\n",
+    )
+    .unwrap();
+    let root = sigma.to_str().unwrap();
+
+    let out = run(&["--path", root]);
+    assert!(
+        !out.status.success(),
+        "an unresolved placeholder must fail the entry: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+
+    fs::create_dir_all(sigma.join("lookups")).unwrap();
+    fs::write(
+        sigma.join("lookups").join("administrators.csv"),
+        "account\nadmin\nroot\n",
+    )
+    .unwrap();
+    fs::write(
+        sigma.join("config.yaml"),
+        "git:\n  offline: true\nplaceholders:\n  Administrators:\n    file: lookups/administrators.csv\n",
+    )
+    .unwrap();
+    let out = run(&["--path", root]);
+    assert!(
+        out.status.success(),
+        "the configured placeholder must resolve: {}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stderr).contains("1 placeholder variable(s)"));
+
+    fs::write(
+        sigma.join("config.yaml"),
+        "placeholders:\n  Administrators: []\n",
+    )
+    .unwrap();
+    let out = run(&["--path", root]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("config.yaml") && stderr.contains("lists no values"),
+        "{stderr}"
+    );
+    let _ = fs::remove_dir_all(&tmp);
+}

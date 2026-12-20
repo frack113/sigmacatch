@@ -601,8 +601,18 @@ impl DetectionEngine {
     pub fn new_lenient(
         rules: &dyn RuleProvider,
     ) -> Result<(Self, Vec<(usize, DetectionError)>), DetectionError> {
+        Self::new_lenient_with_placeholders(rules, &BTreeMap::new())
+    }
+
+    /// [`Self::new_lenient`] with the placeholder variables (`placeholders:`
+    /// block of `config.yaml`) substituted for `|expand` placeholders, as the
+    /// collector does.
+    pub fn new_lenient_with_placeholders(
+        rules: &dyn RuleProvider,
+        placeholders: &BTreeMap<String, Vec<String>>,
+    ) -> Result<(Self, Vec<(usize, DetectionError)>), DetectionError> {
         let engine_config = EngineConfig::default();
-        let pipelines = Pipelines::parse(&BTreeMap::new())?;
+        let pipelines = Pipelines::parse(placeholders)?;
         let mut engine = Self::create_engine(&pipelines, &engine_config);
 
         let errors = add_rules_parallel(&mut engine, &pipelines, rules.rules());

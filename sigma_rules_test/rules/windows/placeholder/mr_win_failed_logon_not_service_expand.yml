@@ -1,0 +1,23 @@
+title: Placeholder - Windows Failed Logon Outside The Service Accounts
+id: bf609dde-4502-4ded-9120-3d795108997b
+status: experimental
+description: |
+    Matches a failed logon (4625) for an mr_win_ph_ account that is not
+    listed in the %ServiceAccounts% placeholder (a wildcard value). The
+    placeholder sits in a negated filter: left unresolved it would expand to
+    an empty string, match every event and hide every hit (#129).
+author: sigmacatch
+date: 2026-12-20
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 4625
+        TargetUserName|startswith: 'mr_win_ph_'
+    filter_service:
+        TargetUserName|expand: '%ServiceAccounts%'
+    condition: selection and not filter_service
+falsepositives:
+    - A user mistyping a password
+level: low

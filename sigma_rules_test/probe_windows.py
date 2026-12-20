@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 sigmacatch contributors
-"""Trigger the Windows correlation rules of this lot on the Win11 VM.
+"""Trigger the Windows correlation and placeholder rules of this lot on the Win11 VM.
 
 Run from the host while sigmacatch is capturing on the VM:
 
@@ -77,6 +77,14 @@ def main() -> None:
         f" & {MULTI_PROBE}"
         f" & {MULTI_PROBE}"
     )
+
+    # Last, so these failures stay out of the windows above.
+    print("== placeholders: service, administrator and other mr_win_ph_ accounts ==")
+    # %ServiceAccounts% filters the first out of the not-service rule; the
+    # %Administrators% CSV lists the next two; the last matches only the
+    # not-service rule.
+    for user in ("mr_win_ph_svc1", "mr_win_ph_admin", "mr_win_ph_root", "mr_win_ph_other"):
+        failed_logon(user)
 
     print("== probes sent; wait one capture cycle before stopping the collector ==")
 

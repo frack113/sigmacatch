@@ -1,0 +1,12 @@
+id: adc9e9c4-1437-43d3-bc39-bf986f9b7a44
+description: N/A
+date: 2026-12-20
+author: sigmacatch
+rules:
+    - id: 5970e7da-270d-42d0-8cff-751909e1fc94
+test_cases:
+    - name: Positive Detection Test
+      type: log
+      provider: sshd
+      match_count: 1
+      path: regression_data/rules/linux/placeholder/mr_lnx_sshd_invalid_user_not_allowed_expand/5970e7da-270d-42d0-8cff-751909e1fc94.log

@@ -38,6 +38,7 @@ use rayon::prelude::*;
 use serde::Serialize;
 use serde_json::Value as JsonValue;
 use sigma_regression::indent::{canonical_indent, yaml_lines};
+use sigmacatch::config::Config;
 use sigmacatch::regression::DataFormat;
 use sigmacatch::regression::SigmahqRegression;
 use sigmacatch::regression::info::InfoYml;
@@ -772,7 +773,26 @@ fn main() -> anyhow::Result<()> {
         warnings.push(msg);
     }
 
-    let (engine, failed_rules) = DetectionEngine::new_lenient(&rules)?;
+    // A self-contained root (sigmacatch's `sigma_rules_test`) carries the
+    // `config.yaml` it was captured with: its `placeholders:` resolve the
+    // `|expand` rules the way the collector did. SigmaHQ has none.
+    let config_path = sigma_path.join("config.yaml");
+    let placeholders = if config_path.is_file() {
+        let placeholders = Config::load_placeholders(&config_path)
+            .map_err(|e| anyhow::anyhow!("{}: {e}", display_path(&config_path)))?;
+        if !placeholders.is_empty() {
+            eprintln!(
+                "[INFO] {} placeholder variable(s) from {}",
+                placeholders.len(),
+                display_path(&config_path)
+            );
+        }
+        placeholders.into_inner()
+    } else {
+        BTreeMap::new()
+    };
+    let (engine, failed_rules) =
+        DetectionEngine::new_lenient_with_placeholders(&rules, &placeholders)?;
 
     if !failed_rules.is_empty() {
         let msg = format!(
