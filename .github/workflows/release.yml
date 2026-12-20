@@ -168,11 +168,22 @@ jobs:
             sigmacatch-macos-${{ matrix.name }}.tar.gz
             SHA256SUMS.macos-${{ matrix.name }}
 
+  # The kernel driver image, built by the Driver workflow with its pinned WDK
+  # and LLVM, without any cache. It ships unsigned: see
+  # docs/dev/windows/driver.md#distribution.
+  build-driver:
+    name: Build kernel driver image
+    uses: $/.github/workflows/driver.yml
+    with:
+      release: true
+    permissions:
+      contents: read
+
   github:
     name: Create GitHub release
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    needs: [build-linux, build-windows, build-macos]
+    needs: [build-linux, build-windows, build-macos, build-driver]
     permissions:
       contents: write
       id-token: write # Sigstore keyless signing (cosign sign-blob)
