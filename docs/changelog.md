@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-20
+
 ### Added
 
 - `regressiondata-check`: when the Sigma root holds a `config.yaml`, its `placeholders:` block resolves the `|expand` rules on replay, as the collector did at capture; every other key is ignored, a malformed block fails the run. A SigmaHQ clone has none and is unchanged.

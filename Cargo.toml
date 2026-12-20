@@ -32,7 +32,7 @@ members = [
 
 # The ebpf probe (sensor/ebpf) is excluded: built separately by build.rs.
 [workspace.package]
-version = "0.10.1"
+version = "0.10.2"
 edition = "2024"
 # Floor set by rsigma-eval 0.31.0 / rsigma-parser 0.31.0 (crates.io declares
 # 1.97.1); our own code uses nothing newer (`clippy::incompatible_msrv` is
