@@ -178,6 +178,13 @@ fn rolled_out(channel: &str, ids: &[u64]) -> Option<String> {
     let first = *ids.iter().min()?;
     let oldest = oldest_record_id(channel)?;
     let gone = ids.iter().filter(|id| **id < oldest).count();
+    tracing::debug!(
+        channel,
+        oldest,
+        first,
+        gone,
+        "oldest record left in the channel"
+    );
     (gone > 0).then(|| {
         format!(
             "{gone} of {} record(s) were overwritten in the circular {channel} log \
@@ -761,5 +768,44 @@ mod tests {
         assert!(report.contains("1 of 2 record(s)"), "{report}");
         assert!(rolled_out("Application", &[oldest, u64::MAX]).is_none());
         assert!(oldest_record_id("sigmacatch-no-such-channel").is_none());
+    }
+
+    /// The real overwritten-record path (#208), against a live circular
+    /// Security log whose oldest record is past 100 (a long-running host;
+    /// needs read access to Security): a correlation sample is written from
+    /// its XML without any export retry, a single record is refused at once.
+    /// Run on the Windows test VM with `--ignored`.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "needs a full, circular Security log readable by the user"]
+    fn overwritten_security_records_skip_the_export() {
+        let oldest = oldest_record_id("Security").expect("Security channel readable");
+        assert!(
+            oldest > 100,
+            "Security has not wrapped yet (oldest record {oldest})"
+        );
+        let tmp = tempfile::tempdir().unwrap();
+
+        let started = std::time::Instant::now();
+        let path = tmp.path().join("multi.evtx");
+        let events = [99, 100].map(|record_id| EvtxEvent {
+            xml: SAMPLE_XML,
+            channel: "Security",
+            record_id: Some(record_id),
+        });
+        write_evtx_events(&events, &path).unwrap();
+        assert_eq!(exported_record_count(&path).unwrap(), 2);
+
+        let single = tmp.path().join("single.evtx");
+        let err = write_evtx(SAMPLE_XML, "Security", Some(100), &single)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("overwritten in the circular Security log"),
+            "{err}"
+        );
+        assert!(!single.exists());
+        // No EvtExportLog retry backoff (2 + 5 + 10 s) on either path.
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
     }
 }
