@@ -24,6 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Event time: auditd `stamp.timestamp` is the `linux-audit-parser` event id timestamp in integer milliseconds, not seconds; `Event::event_time` now divides it by 1000 (a fractional value is still read as seconds). Every auditd event time was 1000× too large, so the live clamp pinned auditd events to the wall clock and auditd correlations could not be replayed. (#196)
+- `regressiondata-check`: a `.log` sample made only of RFC3164 syslog lines is replayed with the syslog reader (plain lines, or Sysmon-for-Linux XML bodies) instead of the auditd parser, which read no event from it. The RFC3164 parser and the syslog/Sysmon event builders moved to `sigmacatch-core` (`syslog_reader`) and the syslog and Sysmon-tail collectors use them, so replay and capture build the same events. A syslog line's `info.yml` provider is now its Sigma service (`sshd`, `auth`, …) instead of `auditd`, and the replay restores the `auth`/`cron` fallback service from it (or from a correlation's `auth.log`/`cron.log` file name). (#196)
+- Correlation replay reads a dateless RFC3164 line in UTC on every host (`Event::replay_event_time`), and the capture refuses a correlation sample that mixes dateless lines with timed events on a host whose UTC offset is not zero — its replay would depend on the time zone. (#196)
 - eBPF: the `sys_enter_init_module` and `sys_exit_init_module` tracepoints are attached again. Legacy `init_module` loads (no fd; `ImageLoaded` is `-`) are captured as EID 6 `driver_load` again alongside `finit_module`. Both probes attach cleanly on the AlmaLinux 10 VM (kernel 6.12.0-211.55.1.el10_2, aya 0.16, 99 tracepoints) and a failed `init_module` syscall exercises both handlers without a crash. (#189)
 
 ## [0.9.1] - 2026-12-18

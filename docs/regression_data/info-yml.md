@@ -110,6 +110,21 @@ test_cases:
       path: regression_data/rules/linux/auditd/execve/lnx_auditd_susp_cmds/1543ae20-cbdf-4ec1-8d12-7664d667a825.log
 ```
 
+### Linux syslog (`type: log`)
+
+A syslog line has no provider: its Sigma service is recorded instead (`sshd`,
+`cron`, `auth`, …). `regressiondata-check` reads that value back to restore
+the `auth`/`cron` service of a program that has no mapping of its own:
+
+```yaml
+test_cases:
+    - name: Positive Detection Test
+      type: log
+      provider: auth
+      match_count: 1
+      path: regression_data/rules/linux/builtin/auth/<rule_file>/<rule_id>.log
+```
+
 ### Linux Sysmon-for-Linux (`type: log`)
 
 Provider extracted from the event XML:
