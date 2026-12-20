@@ -10,7 +10,7 @@
 //! The shared data model and configuration live in [`sigmacatch_core`], the
 //! Sigma engine in `sigmacatch-detection`, and the collection → detection →
 //! regression orchestration in `sigmacatch-runner`, all re-exported here. Only
-//! the input adapters and the eBPF probe code are gated by features.
+//! the input adapters are gated by features, inside their own crates.
 
 pub use sigmacatch_core::{
     DataFormat, RegressionSink, RegressionSinkFactory, cli, config, evtx_reader, logging, repo,
@@ -36,11 +36,6 @@ pub mod regression {
 /// Output factory. The binary builds the sink and injects it into the runner,
 /// mirroring how each input crate builds its event producer.
 pub mod output_factory;
-
-// Wire-format types for the eBPF ring buffer. The probe crate includes the
-// source directly via `#[path]`; the host adapter owns it.
-#[cfg(feature = "ebpf")]
-pub use sigmacatch_input_ebpf::ebpf_common;
 
 // Input orchestrators. Each real input crate owns its gates; this module only
 // aliases them and hosts the OS-specific fan-in/fan-out glue.
