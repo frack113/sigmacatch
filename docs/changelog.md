@@ -20,11 +20,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The sigma clone's git index matches its HEAD again. Each regression commit left `.git/index` with only that commit's files, and a clone made by sigmacatch had no index at all, so `git status` in the clone listed every other file as deleted (and a manual `git commit` there would have removed them). The index is now rewritten from HEAD's tree after every checkout and every commit; the commits themselves were always complete. (#226)
 - auditd: the capture and the `.log` replay build their events with one builder, `sigmacatch_core::audit_reader::EventGrouper`. A replayed record now carries `node=` in its detection fields, like the capture, and the same raw view and audit event lines. The raw view (`event_json_raw`, used by the JSON regression output) of a record whose type repeats in its audit event, such as the second `PATH`, held the fields of the first one; each record now has its own. (#221)
-- Release notes are the tag's hand-written section of `docs/changelog.md`; they were a `git-cliff` list of commit subjects. A tag without a changelog section, or with a version that does not match `Cargo.toml`, now fails the release in a first job, before any build or signing request runs. (#200)
+- Release notes are the tag's hand-written section of `docs/changelog.md`; they were a `git-cliff` list of commit subjects. A tag without a changelog section, or with a version that does not match `Cargo.toml`, now fails the release in a first job, before any build runs. (#200)
 - `sigmacatch-input-etw-common` declares the `Win32_System_IO` feature of `windows`: a build of the ETW input alone (`--features etw`, without `driver`) failed to compile.
 
 ### Removed
 
+- SignPath code signing: the Foundation declined the application ([#212](https://github.com/frack113/sigmacatch/issues/212)) for lack of public visibility. The dormant `sign-windows` release job, its intermediate `unsigned-*` artifact, the `signpath` action pin and the setup steps in the docs are removed; the Windows executables ship unsigned, as before, and the release job hashes, Sigstore-signs and attests them directly. The `VERSIONINFO` version resource stays. (#212)
 - The background unshallow after a shallow clone: it ran a checkout on a runtime worker while the capture continued. In contrib mode the full history is now fetched at startup, before the capture begins (the first push retries it if that fetch failed). (#200)
 - Dead code: the ETW file and classic kernel-logger session modes (the collector only runs real-time sessions), the SSH-mode plumbing of `sigmacatch-repo`, and public items nothing referenced. (#200)
 

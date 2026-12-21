@@ -106,12 +106,12 @@ be spec-complete.
 
 ## Distribution
 
-- Authenticode-sign the Windows release executables, so SmartScreen does not
-  block a first run ([#212](https://github.com/frack113/sigmacatch/issues/212)).
-  The release workflow and the version resource are ready
-  ([Code signing](dev/build.md#code-signing)); signing starts once SignPath
-  Foundation accepts the project. The kernel driver stays unsigned and
-  lab-only.
+- The Windows release executables stay unsigned
+  ([#212](https://github.com/frack113/sigmacatch/issues/212)): SignPath
+  Foundation declined the application for lack of public visibility and no
+  paid certificate is used. Document the SmartScreen prompt in the download
+  path ([Code signing](dev/build.md#code-signing)); reapply once the project
+  has more adoption. The kernel driver stays unsigned and lab-only.
 
 ## Codebase organization
 
