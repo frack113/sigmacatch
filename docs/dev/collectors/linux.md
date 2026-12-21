@@ -5,7 +5,10 @@ bails at startup.
 
 - **auditd** — when `/var/log/audit/audit.log` exists: tail,
   linux-audit-parser parsing, grouping by event id `timestamp:sequence`,
-  logsource `product:linux, service:auditd`.
+  logsource `product:linux, service:auditd`. The events are built by
+  `sigmacatch_core::audit_reader::EventGrouper`, the builder `regressiondata-check`
+  replays `.log` entries with, so a replayed record carries the same fields
+  (`node` included), the same raw view and every line of its audit event.
 - **builtin syslog** — tails every existing file among central
   (`/var/log/messages`, `/var/log/syslog`), authpriv (`/var/log/secure`,
   `/var/log/auth.log`) and cron (`/var/log/cron`, `/var/log/cron.log`):
