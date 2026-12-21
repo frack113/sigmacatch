@@ -435,280 +435,161 @@ impl EventProducer for EventCollector {
         while !*stop.borrow() {
             tokio::time::sleep(std::time::Duration::from_millis(RING_POLL_MS)).await;
             while let Some(item) = ring.next() {
-                let bytes: &[u8] = &item;
-                let Some([t0, t1, t2, t3]) = bytes.first_chunk::<4>() else {
-                    tracing::warn!(size = bytes.len(), "short ring buffer record");
-                    continue;
-                };
-                match u32::from_le_bytes([*t0, *t1, *t2, *t3]) {
-                    EVENT_EXEC => match ExecEvent::from_bytes(bytes) {
-                        Some(ev) => {
-                            let event = self.builder.exec_event(&ev);
-                            if tx.send(event).await.is_err() {
-                                return Ok(());
-                            }
-                        }
-                        None => tracing::warn!(
-                            size = bytes.len(),
-                            "exec record with unexpected size — skipped"
-                        ),
-                    },
-                    EVENT_EXIT => match ExitEvent::from_bytes(bytes) {
-                        Some(ev) => {
-                            if let Some(event) = self.builder.exit_event(&ev)
-                                && tx.send(event).await.is_err()
-                            {
-                                return Ok(());
-                            }
-                        }
-                        None => tracing::warn!(
-                            size = bytes.len(),
-                            "exit record with unexpected size — skipped"
-                        ),
-                    },
-                    EVENT_FORK => match ForkEvent::from_bytes(bytes) {
-                        Some(ev) => self.builder.fork_event(&ev),
-                        None => tracing::warn!(
-                            size = bytes.len(),
-                            "fork record with unexpected size — skipped"
-                        ),
-                    },
-                    EVENT_FILE => match FileCreateEvent::from_bytes(bytes) {
-                        Some(ev) => {
-                            let event = self.builder.file_create_event(&ev);
-                            if tx.send(event).await.is_err() {
-                                return Ok(());
-                            }
-                        }
-                        None => tracing::warn!(
-                            size = bytes.len(),
-                            "file record with unexpected size — skipped"
-                        ),
-                    },
-                    EVENT_DNS => match DnsEvent::from_bytes(bytes) {
-                        Some(ev) => {
-                            if let Some(event) = self.builder.dns_event(&ev)
-                                && tx.send(event).await.is_err()
-                            {
-                                return Ok(());
-                            }
-                        }
-                        None => tracing::warn!(
-                            size = bytes.len(),
-                            "dns record with unexpected size — skipped"
-                        ),
-                    },
-                    EVENT_NET => match NetEvent::from_bytes(bytes) {
-                        Some(ev) => {
-                            let event = self.builder.net_event(&ev);
-                            if tx.send(event).await.is_err() {
-                                return Ok(());
-                            }
-                        }
-                        None => tracing::warn!(
-                            size = bytes.len(),
-                            "net record with unexpected size — skipped"
-                        ),
-                    },
-                    EVENT_FILE_DELETE => match FileDeleteEvent::from_bytes(bytes) {
-                        Some(ev) => {
-                            let event = self.builder.file_delete_event(&ev);
-                            if tx.send(event).await.is_err() {
-                                return Ok(());
-                            }
-                        }
-                        None => tracing::warn!(
-                            size = bytes.len(),
-                            "file-delete record with unexpected size — skipped"
-                        ),
-                    },
-                    EVENT_PROCESS_ACCESS => match ProcessAccessEvent::from_bytes(bytes) {
-                        Some(ev) => {
-                            let event = self.builder.process_access_event(&ev);
-                            if tx.send(event).await.is_err() {
-                                return Ok(());
-                            }
-                        }
-                        None => tracing::warn!(
-                            size = bytes.len(),
-                            "process-access record with unexpected size — skipped"
-                        ),
-                    },
-                    EVENT_DRIVER_LOAD => match DriverLoadEvent::from_bytes(bytes) {
-                        Some(ev) => {
-                            let event = self.builder.driver_load_event(&ev);
-                            if tx.send(event).await.is_err() {
-                                return Ok(());
-                            }
-                        }
-                        None => tracing::warn!(
-                            size = bytes.len(),
-                            "driver-load record with unexpected size — skipped"
-                        ),
-                    },
-                    EVENT_RAW_ACCESS => match RawAccessEvent::from_bytes(bytes) {
-                        Some(ev) => {
-                            let event = self.builder.raw_access_event(&ev);
-                            if tx.send(event).await.is_err() {
-                                return Ok(());
-                            }
-                        }
-                        None => tracing::warn!(
-                            size = bytes.len(),
-                            "raw-access record with unexpected size — skipped"
-                        ),
-                    },
-                    EVENT_PIPE_CREATE => match PipeCreateEvent::from_bytes(bytes) {
-                        Some(ev) => {
-                            let event = self.builder.pipe_create_event(&ev);
-                            if tx.send(event).await.is_err() {
-                                return Ok(());
-                            }
-                        }
-                        None => tracing::warn!(
-                            size = bytes.len(),
-                            "pipe-create record with unexpected size — skipped"
-                        ),
-                    },
-                    EVENT_PROCESS_TAMPERING => match ProcessTamperingEvent::from_bytes(bytes) {
-                        Some(ev) => {
-                            let event = self.builder.process_tampering_event(&ev);
-                            if tx.send(event).await.is_err() {
-                                return Ok(());
-                            }
-                        }
-                        None => tracing::warn!(
-                            size = bytes.len(),
-                            "process-tampering record with unexpected size — skipped"
-                        ),
-                    },
-                    EVENT_LISTEN => match ListenEvent::from_bytes(bytes) {
-                        Some(ev) => {
-                            let event = self.builder.listen_event(&ev);
-                            if tx.send(event).await.is_err() {
-                                return Ok(());
-                            }
-                        }
-                        None => tracing::warn!(
-                            size = bytes.len(),
-                            "listen record with unexpected size — skipped"
-                        ),
-                    },
-                    EVENT_CREDENTIAL_CHANGE => match CredentialChangeEvent::from_bytes(bytes) {
-                        Some(ev) => {
-                            let event = self.builder.credential_change_event(&ev);
-                            if tx.send(event).await.is_err() {
-                                return Ok(());
-                            }
-                        }
-                        None => tracing::warn!(
-                            size = bytes.len(),
-                            "credential-change record with unexpected size — skipped"
-                        ),
-                    },
-                    EVENT_CAPABILITY_CHANGE => match CapabilityChangeEvent::from_bytes(bytes) {
-                        Some(ev) => {
-                            let event = self.builder.capability_change_event(&ev);
-                            if tx.send(event).await.is_err() {
-                                return Ok(());
-                            }
-                        }
-                        None => tracing::warn!(
-                            size = bytes.len(),
-                            "capability-change record with unexpected size — skipped"
-                        ),
-                    },
-                    EVENT_FILE_RENAME => match FileRenameEvent::from_bytes(bytes) {
-                        Some(ev) => {
-                            let event = self.builder.file_rename_event(&ev);
-                            if tx.send(event).await.is_err() {
-                                return Ok(());
-                            }
-                        }
-                        None => tracing::warn!(
-                            size = bytes.len(),
-                            "file-rename record with unexpected size — skipped"
-                        ),
-                    },
-                    EVENT_FILE_CHMOD => match FileChmodEvent::from_bytes(bytes) {
-                        Some(ev) => {
-                            let event = self.builder.file_chmod_event(&ev);
-                            if tx.send(event).await.is_err() {
-                                return Ok(());
-                            }
-                        }
-                        None => tracing::warn!(
-                            size = bytes.len(),
-                            "file-chmod record with unexpected size — skipped"
-                        ),
-                    },
-                    EVENT_FILE_CHOWN => match FileChownEvent::from_bytes(bytes) {
-                        Some(ev) => {
-                            let event = self.builder.file_chown_event(&ev);
-                            if tx.send(event).await.is_err() {
-                                return Ok(());
-                            }
-                        }
-                        None => tracing::warn!(
-                            size = bytes.len(),
-                            "file-chown record with unexpected size — skipped"
-                        ),
-                    },
-                    EVENT_FILE_TRUNCATE => match FileTruncateEvent::from_bytes(bytes) {
-                        Some(ev) => {
-                            let event = self.builder.file_truncate_event(&ev);
-                            if tx.send(event).await.is_err() {
-                                return Ok(());
-                            }
-                        }
-                        None => tracing::warn!(
-                            size = bytes.len(),
-                            "file-truncate record with unexpected size — skipped"
-                        ),
-                    },
-                    EVENT_FILE_CHANGE => match FileChangeEvent::from_bytes(bytes) {
-                        Some(ev) => {
-                            if let Some(event) = self.builder.file_change_event(&ev)
-                                && tx.send(event).await.is_err()
-                            {
-                                return Ok(());
-                            }
-                        }
-                        None => tracing::warn!(
-                            size = bytes.len(),
-                            "file-change record with unexpected size — skipped"
-                        ),
-                    },
-                    EVENT_MODULE_UNLOAD => match ModuleUnloadEvent::from_bytes(bytes) {
-                        Some(ev) => {
-                            let event = self.builder.module_unload_event(&ev);
-                            if tx.send(event).await.is_err() {
-                                return Ok(());
-                            }
-                        }
-                        None => tracing::warn!(
-                            size = bytes.len(),
-                            "module-unload record with unexpected size — skipped"
-                        ),
-                    },
-                    EVENT_DNS_RESPONSE => match DnsResponseEvent::from_bytes(bytes) {
-                        Some(ev) => {
-                            if let Some(event) = self.builder.dns_response_event(&ev)
-                                && tx.send(event).await.is_err()
-                            {
-                                return Ok(());
-                            }
-                        }
-                        None => tracing::warn!(
-                            size = bytes.len(),
-                            "dns-response record with unexpected size — skipped"
-                        ),
-                    },
-                    other => tracing::warn!(tag = other, "unknown ring buffer record tag"),
+                if let Some(event) = decode_record(&mut self.builder, &item)
+                    && tx.send(event).await.is_err()
+                {
+                    return Ok(());
                 }
             }
         }
         Ok(())
+    }
+}
+
+/// Decode one ring buffer record into the event it produces, if any. A short
+/// record, a record of the wrong size or an unknown tag is logged and skipped.
+fn decode_record(builder: &mut EventBuilder, bytes: &[u8]) -> Option<Event> {
+    let Some(tag) = bytes.first_chunk::<4>() else {
+        tracing::warn!(size = bytes.len(), "short ring buffer record");
+        return None;
+    };
+    match u32::from_le_bytes(*tag) {
+        EVENT_EXEC => decoded(ExecEvent::from_bytes(bytes), bytes, "exec", |ev| {
+            Some(builder.exec_event(ev))
+        }),
+        EVENT_EXIT => decoded(ExitEvent::from_bytes(bytes), bytes, "exit", |ev| {
+            builder.exit_event(ev)
+        }),
+        EVENT_FORK => decoded(ForkEvent::from_bytes(bytes), bytes, "fork", |ev| {
+            builder.fork_event(ev);
+            None
+        }),
+        EVENT_FILE => decoded(FileCreateEvent::from_bytes(bytes), bytes, "file", |ev| {
+            Some(builder.file_create_event(ev))
+        }),
+        EVENT_DNS => decoded(DnsEvent::from_bytes(bytes), bytes, "dns", |ev| {
+            builder.dns_event(ev)
+        }),
+        EVENT_NET => decoded(NetEvent::from_bytes(bytes), bytes, "net", |ev| {
+            Some(builder.net_event(ev))
+        }),
+        EVENT_FILE_DELETE => decoded(
+            FileDeleteEvent::from_bytes(bytes),
+            bytes,
+            "file-delete",
+            |ev| Some(builder.file_delete_event(ev)),
+        ),
+        EVENT_PROCESS_ACCESS => decoded(
+            ProcessAccessEvent::from_bytes(bytes),
+            bytes,
+            "process-access",
+            |ev| Some(builder.process_access_event(ev)),
+        ),
+        EVENT_DRIVER_LOAD => decoded(
+            DriverLoadEvent::from_bytes(bytes),
+            bytes,
+            "driver-load",
+            |ev| Some(builder.driver_load_event(ev)),
+        ),
+        EVENT_RAW_ACCESS => decoded(
+            RawAccessEvent::from_bytes(bytes),
+            bytes,
+            "raw-access",
+            |ev| Some(builder.raw_access_event(ev)),
+        ),
+        EVENT_PIPE_CREATE => decoded(
+            PipeCreateEvent::from_bytes(bytes),
+            bytes,
+            "pipe-create",
+            |ev| Some(builder.pipe_create_event(ev)),
+        ),
+        EVENT_PROCESS_TAMPERING => decoded(
+            ProcessTamperingEvent::from_bytes(bytes),
+            bytes,
+            "process-tampering",
+            |ev| Some(builder.process_tampering_event(ev)),
+        ),
+        EVENT_LISTEN => decoded(ListenEvent::from_bytes(bytes), bytes, "listen", |ev| {
+            Some(builder.listen_event(ev))
+        }),
+        EVENT_CREDENTIAL_CHANGE => decoded(
+            CredentialChangeEvent::from_bytes(bytes),
+            bytes,
+            "credential-change",
+            |ev| Some(builder.credential_change_event(ev)),
+        ),
+        EVENT_CAPABILITY_CHANGE => decoded(
+            CapabilityChangeEvent::from_bytes(bytes),
+            bytes,
+            "capability-change",
+            |ev| Some(builder.capability_change_event(ev)),
+        ),
+        EVENT_FILE_RENAME => decoded(
+            FileRenameEvent::from_bytes(bytes),
+            bytes,
+            "file-rename",
+            |ev| Some(builder.file_rename_event(ev)),
+        ),
+        EVENT_FILE_CHMOD => decoded(
+            FileChmodEvent::from_bytes(bytes),
+            bytes,
+            "file-chmod",
+            |ev| Some(builder.file_chmod_event(ev)),
+        ),
+        EVENT_FILE_CHOWN => decoded(
+            FileChownEvent::from_bytes(bytes),
+            bytes,
+            "file-chown",
+            |ev| Some(builder.file_chown_event(ev)),
+        ),
+        EVENT_FILE_TRUNCATE => decoded(
+            FileTruncateEvent::from_bytes(bytes),
+            bytes,
+            "file-truncate",
+            |ev| Some(builder.file_truncate_event(ev)),
+        ),
+        EVENT_FILE_CHANGE => decoded(
+            FileChangeEvent::from_bytes(bytes),
+            bytes,
+            "file-change",
+            |ev| builder.file_change_event(ev),
+        ),
+        EVENT_MODULE_UNLOAD => decoded(
+            ModuleUnloadEvent::from_bytes(bytes),
+            bytes,
+            "module-unload",
+            |ev| Some(builder.module_unload_event(ev)),
+        ),
+        EVENT_DNS_RESPONSE => decoded(
+            DnsResponseEvent::from_bytes(bytes),
+            bytes,
+            "dns-response",
+            |ev| builder.dns_response_event(ev),
+        ),
+        other => {
+            tracing::warn!(tag = other, "unknown ring buffer record tag");
+            None
+        }
+    }
+}
+
+/// Build the event of a decoded record; a `None` record had the wrong size for
+/// its `kind` and is logged and skipped.
+fn decoded<T>(
+    record: Option<T>,
+    bytes: &[u8],
+    kind: &str,
+    build: impl FnOnce(&T) -> Option<Event>,
+) -> Option<Event> {
+    match record {
+        Some(record) => build(&record),
+        None => {
+            tracing::warn!(
+                size = bytes.len(),
+                "{kind} record with unexpected size — skipped"
+            );
+            None
+        }
     }
 }
 
@@ -772,5 +653,13 @@ mod tests {
             "CapEff:\tzz\nUid:\t1000\t1000\t1000\t1000\n"
         ));
         assert_eq!(cap_eff("no line"), None);
+    }
+
+    #[test]
+    fn short_unknown_and_missized_records_are_skipped() {
+        let mut builder = EventBuilder::new();
+        assert!(decode_record(&mut builder, &[1, 0]).is_none());
+        assert!(decode_record(&mut builder, &u32::MAX.to_le_bytes()).is_none());
+        assert!(decode_record(&mut builder, &EVENT_EXEC.to_le_bytes()).is_none());
     }
 }
