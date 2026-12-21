@@ -13,7 +13,7 @@ use crate::plumbing::{
     checkout_main_branch, commit_tree, discover_and_fetch, fast_forward_branch,
     fetch_options_for_branches, fetch_options_for_shallow_clone, fetch_options_for_unshallow,
     fetch_remote, init_repo, open_odb, patch_tree, read_remote_url_from_config, resolve_head,
-    set_head_after_fetch, setup_sparse_checkout, symbolic_ref_target, write_index,
+    set_head_after_fetch, setup_sparse_checkout, symbolic_ref_target, write_index_for_tree,
 };
 use crate::transport::https_to_ssh_url;
 
@@ -191,8 +191,14 @@ pub(crate) fn git_pull(git_dir: &Path, timeout: Duration) -> Result<()> {
     Ok(())
 }
 
-/// Stage files under `paths` (relative to `work_tree`) into the git index.
-pub(crate) fn git_add(git_dir: &Path, work_tree: &Path, paths: &[&str]) -> Result<()> {
+/// Stage files under `paths` (relative to `work_tree`): their blobs are
+/// written and the entries returned, for [`git_commit`]. `.git/index` is left
+/// alone until the commit exists.
+pub(crate) fn git_add(
+    git_dir: &Path,
+    work_tree: &Path,
+    paths: &[&str],
+) -> Result<grit_lib::index::Index> {
     let mut index = grit_lib::index::Index::new();
     for path in paths {
         let full_path = work_tree.join(path);
@@ -206,32 +212,20 @@ pub(crate) fn git_add(git_dir: &Path, work_tree: &Path, paths: &[&str]) -> Resul
             add_file_to_index(git_dir, &full_path, work_tree, &mut index)?;
         }
     }
-    write_index(git_dir, &mut index)?;
-    Ok(())
+    Ok(index)
 }
 
-/// Commit whatever is currently staged in the index.
-/// Must be called after `git_add`.
-/// Merges the parent commit's tree with staged changes so existing
-/// files are preserved in the new commit (not just the staged ones).
+/// Commit the `staged` entries on top of HEAD's tree, then rewrite
+/// `.git/index` to the new tree so the clone's index matches its HEAD.
 pub(crate) fn git_commit(
     git_dir: &Path,
-    _work_tree: &Path,
+    staged_index: &grit_lib::index::Index,
     msg: &str,
     author: &str,
     email: &str,
     signing_key: Option<&Path>,
 ) -> Result<()> {
-    let index_path = git_dir.join("index");
-    if !index_path.exists() {
-        return Err(RepoError::State(
-            "No index to commit — call git_add first".to_string(),
-        ));
-    }
     let odb = open_odb(git_dir);
-
-    let staged_index = grit_lib::index::Index::load(&index_path)
-        .map_err(|e| RepoError::Grit(format!("Failed to load index: {}", e)))?;
 
     let parent_oid = resolve_head(git_dir)?;
     let parent_obj = odb
@@ -273,7 +267,8 @@ pub(crate) fn git_commit(
         ));
     }
 
-    commit_tree(git_dir, &odb, tree_oid, msg, author, email, signing_key)
+    commit_tree(git_dir, &odb, tree_oid, msg, author, email, signing_key)?;
+    write_index_for_tree(git_dir, &odb, tree_oid)
 }
 
 #[cfg(test)]
@@ -388,29 +383,70 @@ mod tests {
         );
     }
 
-    #[test]
-    fn git_add_missing_path_is_skipped_but_index_written() {
-        let tmp = tempfile::tempdir().unwrap();
-        let (git_dir, work_tree, _) = setup_repo(tmp.path());
-
-        git_add(&git_dir, &work_tree, &["does-not-exist.txt"]).unwrap();
+    /// Run real git in `dir` and return its stdout.
+    fn git(dir: &std::path::Path, args: &[&str]) -> String {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .expect("git must be available");
         assert!(
-            git_dir.join("index").exists(),
-            "git_add must still write the (empty) index"
+            out.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
         );
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    fn add_and_commit(git_dir: &std::path::Path, work_tree: &std::path::Path, file: &str) {
+        let path = work_tree.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, format!("{file}\n")).unwrap();
+        let staged = git_add(git_dir, work_tree, &[file]).unwrap();
+        git_commit(git_dir, &staged, "m", "a", "e@example.com", None).unwrap();
     }
 
     #[test]
-    fn git_commit_without_index_is_state_error() {
+    fn git_add_skips_a_missing_path_and_leaves_the_index_alone() {
         let tmp = tempfile::tempdir().unwrap();
         let (git_dir, work_tree, _) = setup_repo(tmp.path());
 
-        let err = git_commit(&git_dir, &work_tree, "m", "a", "e@example.com", None)
+        let staged = git_add(&git_dir, &work_tree, &["does-not-exist.txt"]).unwrap();
+        assert!(staged.entries().is_empty());
+        assert!(!git_dir.join("index").exists());
+    }
+
+    /// Issue #226: after each commit the index lists the whole new tree, so
+    /// git sees a clean clone instead of every other file staged for
+    /// deletion.
+    #[test]
+    fn git_commit_leaves_an_index_matching_the_new_head() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (git_dir, work_tree, _) = setup_repo(tmp.path());
+
+        add_and_commit(&git_dir, &work_tree, "regression_data/a/info.yml");
+        add_and_commit(&git_dir, &work_tree, "regression_data/b/info.yml");
+
+        assert_eq!(
+            git(&work_tree, &["ls-files"]),
+            "regression_data/a/info.yml\nregression_data/b/info.yml\n"
+        );
+        assert_eq!(git(&work_tree, &["status", "--porcelain"]), "");
+    }
+
+    #[test]
+    fn git_commit_with_nothing_new_keeps_the_index() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (git_dir, work_tree, _) = setup_repo(tmp.path());
+        add_and_commit(&git_dir, &work_tree, "a.txt");
+        std::fs::write(work_tree.join("b.txt"), "b\n").unwrap();
+        add_and_commit(&git_dir, &work_tree, "b.txt");
+
+        let staged = git_add(&git_dir, &work_tree, &["b.txt"]).unwrap();
+        let err = git_commit(&git_dir, &staged, "m", "a", "e@example.com", None)
             .unwrap_err()
             .to_string();
-        assert!(
-            err.contains("No index to commit"),
-            "unexpected error: {err}"
-        );
+        assert!(err.contains("Nothing to commit"), "unexpected error: {err}");
+        assert_eq!(git(&work_tree, &["ls-files"]), "a.txt\nb.txt\n");
     }
 }

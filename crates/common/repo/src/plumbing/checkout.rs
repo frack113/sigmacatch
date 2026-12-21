@@ -21,7 +21,8 @@ pub(crate) fn open_odb(git_dir: &Path) -> Odb {
 /// present on disk but absent from the tree is removed. `.git` is never
 /// touched. Reconciliation makes the on-disk state deterministic across runs —
 /// stale files from a previous run whose push failed cannot accumulate and
-/// skew the skip-set (`existing info.yml` reads) on later runs.
+/// skew the skip-set (`existing info.yml` reads) on later runs. The index is
+/// rewritten to the same tree.
 pub(crate) fn checkout_main_branch(git_dir: &Path, work_tree: &Path) -> Result<()> {
     let head_path = git_dir.join("HEAD");
     let head_content = std::fs::read_to_string(&head_path)?;
@@ -51,6 +52,7 @@ pub(crate) fn checkout_main_branch(git_dir: &Path, work_tree: &Path) -> Result<(
 
     checkout_tree(&odb, commit.tree, work_tree, "")?;
     reconcile_worktree(&odb, commit.tree, work_tree)?;
+    crate::plumbing::write_index_for_tree(git_dir, &odb, commit.tree)?;
     info!("Checked out working tree at {:?}", work_tree);
     Ok(())
 }
@@ -285,6 +287,34 @@ mod tests {
         std::fs::create_dir_all(git_dir.join("refs/heads")).unwrap();
         std::fs::write(git_dir.join("refs/heads/main"), format!("{cid}\n")).unwrap();
         std::fs::write(git_dir.join("HEAD"), b"ref: refs/heads/main\n").unwrap();
+    }
+
+    /// The index is rewritten to the checked-out tree: real git sees a clean
+    /// clone, whatever index was there before.
+    #[test]
+    fn test_checkout_writes_the_index_of_the_tree() {
+        let tmp = tempfile::tempdir().unwrap();
+        build_committed_repo(&tmp);
+        let git_dir = tmp.path().join(".git");
+        std::fs::write(git_dir.join("index"), b"not an index").unwrap();
+
+        checkout_main_branch(&git_dir, tmp.path()).unwrap();
+
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .args(args)
+                .current_dir(tmp.path())
+                .output()
+                .expect("git must be available");
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8(out.stdout).unwrap()
+        };
+        assert_eq!(git(&["ls-files"]), "keep.txt\nrules/a.yml\n");
+        assert_eq!(git(&["status", "--porcelain"]), "");
     }
 
     /// The worktree must mirror the checked-out tree exactly: stale files from

@@ -93,7 +93,8 @@ pub(crate) fn commit_tree(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plumbing::{init_repo, open_odb, write_index};
+    use crate::plumbing::index::write_index;
+    use crate::plumbing::{init_repo, open_odb};
     use grit_lib::index::write_tree::write_tree_from_index;
     use grit_lib::objects::{CommitData, ObjectKind};
     #[cfg(unix)]

@@ -210,6 +210,18 @@ pub(crate) fn patch_tree(
         .map_err(|e| PatchTreeError::Repo(RepoError::Grit(format!("Failed to write tree: {e}"))))
 }
 
+/// Rewrite `.git/index` so it lists exactly `tree_oid`, like `git read-tree`.
+///
+/// Called whenever sigmacatch moves HEAD's tree (checkout, commit) so a plain
+/// `git status` in the clone sees the commit it is on. The entries carry no
+/// stat data: git re-hashes each file once instead of trusting a stat that
+/// could claim a modified file is clean.
+pub(crate) fn write_index_for_tree(git_dir: &Path, odb: &Odb, tree_oid: ObjectId) -> Result<()> {
+    let mut index = grit_lib::index::Index::new();
+    add_tree_to_index(odb, tree_oid, "", &mut index)?;
+    write_index(git_dir, &mut index)
+}
+
 pub(crate) fn write_index(git_dir: &Path, index: &mut grit_lib::index::Index) -> Result<()> {
     let index_path = git_dir.join("index");
     if let Some(parent) = index_path.parent() {
@@ -388,10 +400,10 @@ mod tests {
         let new_path = work_tree.join(new_file);
         std::fs::create_dir_all(new_path.parent().unwrap()).unwrap();
         std::fs::write(&new_path, "id: 1234\n").unwrap();
-        git_add(&git_dir, &work_tree, &[new_file]).unwrap();
+        let staged = git_add(&git_dir, &work_tree, &[new_file]).unwrap();
         git_commit(
             &git_dir,
-            &work_tree,
+            &staged,
             "test: add regression data",
             "test",
             "test@example.com",
