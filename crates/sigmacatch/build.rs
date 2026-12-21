@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: 2026 sigmacatch contributors
 
 //! Embeds a `VERSIONINFO` resource in the Windows `sigmacatch.exe`: the
-//! product name and version a code-signing service checks before it signs
-//! (docs/dev/build.md#code-signing). Other targets are left untouched.
+//! product name and version shown in file properties and read by process and
+//! event tools. Other targets are left untouched.
 
 use std::env;
 use std::fs;
