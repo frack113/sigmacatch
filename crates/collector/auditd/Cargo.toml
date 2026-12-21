@@ -15,8 +15,6 @@ doctest = false
 [target.'cfg(target_os = "linux")'.dependencies]
 anyhow.workspace = true
 async-trait.workspace = true
-linux-audit-parser.workspace = true
-serde_json.workspace = true
 sigmacatch-core = { path = "../../common/core" }
 sigmacatch-input-tail = { path = "../tail" }
 tokio = { workspace = true, features = ["rt", "sync"] }

@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- auditd: the capture and the `.log` replay build their events with one builder, `sigmacatch_core::audit_reader::EventGrouper`. A replayed record now carries `node=` in its detection fields, like the capture, and the same raw view and audit event lines. The raw view (`event_json_raw`, used by the JSON regression output) of a record whose type repeats in its audit event, such as the second `PATH`, held the fields of the first one; each record now has its own. (#221)
 - Release notes are the tag's hand-written section of `docs/changelog.md`; they were a `git-cliff` list of commit subjects. A tag without a changelog section, or with a version that does not match `Cargo.toml`, now fails the release in a first job, before any build or signing request runs. (#200)
 - `sigmacatch-input-etw-common` declares the `Win32_System_IO` feature of `windows`: a build of the ETW input alone (`--features etw`, without `driver`) failed to compile.
 

@@ -1,78 +1,225 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: 2026 sigmacatch contributors
 
-//! Linux auditd line parser used by the regression validator and shared with
-//! the rest of the workspace.
+//! Linux auditd events: the one builder shared by the live
+//! `sigmacatch-input-auditd` collector and the regression replay.
 //!
-//! Converts raw `auditd` log lines (one event per line) into `Event` values
-//! carrying the same fields and logsource injection as the live
-//! `sigmacatch-input-auditd` collector.
+//! An audit event spans several log lines (records) sharing one
+//! `msg=audit(timestamp:sequence)` id. [`EventGrouper`] collects consecutive
+//! records of the same id and emits one [`Event`] per record, each carrying:
+//! - `event_json`: the flat detection view `{type, node?, fields…}` with the
+//!   `linux`/`auditd` logsource injected;
+//! - `event_json_raw`: `{stamp, type, node?, fields}` with the field values
+//!   exactly as logged (hex and quotes preserved);
+//! - `event_raw`: every line of the audit event, as the `.log` sample stores
+//!   it;
+//! - `event_json_raw_all`: the `event_json_raw` of every record of the event.
 
+use std::ops::Range;
+use std::sync::Arc;
+
+use linux_audit_parser::{EventID, Parser};
 use serde_json::{Map, Value as JsonValue};
 
 use crate::types::Event;
 
-/// Parse raw auditd lines and return the resulting events plus a dropped-line
-/// count. Mirrors the encoding used by the live auditd tail collector so
-/// regression data round-trips through the same pipeline.
-pub fn parse_auditd_lines(raw: &[u8]) -> (Vec<Event>, usize) {
-    use linux_audit_parser::Parser;
+/// A parsed audit record: one line of the audit log.
+pub struct Record {
+    /// Audit event identifier (timestamp ms + sequence).
+    pub id: EventID,
+    /// Optional `node=` name.
+    pub node: Option<String>,
+    /// `type=` value (SYSCALL, EXECVE, PATH, PROCTITLE, …).
+    pub ty: String,
+    /// Parsed key/value fields, decoded by the parser (hex strings decoded).
+    pub fields: Map<String, JsonValue>,
+}
 
+/// Parse a single audit log line into a [`Record`].
+pub fn parse_line(line: &[u8]) -> Option<Record> {
     let parser = Parser {
         enriched: true,
         split_msg: false,
     };
-
-    let mut dropped = 0usize;
-    let mut chunks: Vec<&[u8]> = Vec::new();
-    let mut start = 0;
-    for (i, &b) in raw.iter().enumerate() {
-        if b == b'\n' {
-            chunks.push(&raw[start..=i]);
-            start = i + 1;
+    let message = parser.parse(line).ok()?;
+    let mut fields = Map::new();
+    for (key, value) in &message.body {
+        if let Some(json) = value_to_json(value) {
+            fields.insert(key.to_string(), json);
         }
     }
-    if start < raw.len() {
-        chunks.push(&raw[start..]);
+    Some(Record {
+        id: message.id,
+        node: message
+            .node
+            .map(|node| String::from_utf8_lossy(&node).into_owned()),
+        ty: message.ty.to_string(),
+        fields,
+    })
+}
+
+/// A line the audit parser rejected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnparsableLine;
+
+/// Groups consecutive records of one audit event and builds their events.
+#[derive(Default)]
+pub struct EventGrouper {
+    /// The lines of the current audit event.
+    lines: Vec<u8>,
+    /// Each record of the current event with its line's span in `lines`.
+    records: Vec<(Record, Range<usize>)>,
+}
+
+impl EventGrouper {
+    /// An empty grouper, with no audit event open.
+    pub fn new() -> Self {
+        Self::default()
     }
-    let events: Vec<Event> = chunks
-        .iter()
-        .copied()
-        .filter(|line| !line.is_empty())
-        .filter_map(|line| {
-            let message = match parser.parse(line) {
-                Ok(m) => m,
-                Err(_) => {
-                    dropped += 1;
-                    return None;
-                }
-            };
-            let mut flat = Map::new();
-            for (key, value) in &message.body {
-                if let Some(json) = value_to_json(value) {
-                    flat.insert(key.to_string(), json);
-                }
-            }
-            let json_raw = serde_json::json!({
-                "stamp": { "timestamp": message.id.timestamp, "sequence": message.id.sequence },
-                "type": message.ty.to_string(),
-                "fields": flat.clone(),
-            });
-            flat.insert("type".into(), JsonValue::String(message.ty.to_string()));
-            flat.insert("provider".into(), JsonValue::String("auditd".into()));
-            flat.insert("product".into(), JsonValue::String("linux".into()));
-            flat.insert("service".into(), JsonValue::String("auditd".into()));
-            let mut event = Event::new(json_raw, JsonValue::Object(flat), line.to_vec());
-            event.inject_logsource_fields_for("linux", Some("auditd"));
-            Some(event)
-        })
-        .collect();
+
+    /// Add one log line (newline included). A record of a new audit event
+    /// first flushes the previous one, whose events are returned. An
+    /// unparsable line is skipped and leaves the current event open.
+    pub fn push(&mut self, line: &[u8]) -> Result<Vec<Event>, UnparsableLine> {
+        let record = parse_line(line).ok_or(UnparsableLine)?;
+        let events = match self.records.first() {
+            Some((first, _)) if first.id != record.id => self.flush(),
+            _ => Vec::new(),
+        };
+        let start = self.lines.len();
+        self.lines.extend_from_slice(line);
+        self.records.push((record, start..self.lines.len()));
+        Ok(events)
+    }
+
+    /// Close the current audit event: one event per record, each carrying
+    /// every line of the audit event.
+    pub fn flush(&mut self) -> Vec<Event> {
+        let lines = std::mem::take(&mut self.lines);
+        let records = std::mem::take(&mut self.records);
+        if records.is_empty() {
+            return Vec::new();
+        }
+        let json_raws: Vec<JsonValue> = records
+            .iter()
+            .map(|(record, span)| record_json_raw(record, &lines[span.clone()]))
+            .collect();
+        // Shared by every event of the group instead of deep-cloned.
+        let all_json_raw = Arc::new(json_raws.clone());
+        records
+            .iter()
+            .zip(json_raws)
+            .map(|((record, _), json_raw)| {
+                let mut event = Event::new_injected(
+                    json_raw,
+                    detection_view(record),
+                    lines.clone(),
+                    "linux",
+                    Some("auditd"),
+                );
+                event.event_json_raw_all = Some(Arc::clone(&all_json_raw));
+                event
+            })
+            .collect()
+    }
+
+    /// Drop the current audit event (log rotation).
+    pub fn clear(&mut self) {
+        self.lines.clear();
+        self.records.clear();
+    }
+}
+
+/// Parse raw auditd lines and return their events plus the count of
+/// unparsable lines, grouped exactly like the live collector groups them.
+pub fn parse_auditd_lines(raw: &[u8]) -> (Vec<Event>, usize) {
+    let mut grouper = EventGrouper::new();
+    let mut events = Vec::new();
+    let mut dropped = 0usize;
+    for line in raw.split_inclusive(|&b| b == b'\n') {
+        match grouper.push(line) {
+            Ok(flushed) => events.extend(flushed),
+            Err(UnparsableLine) => dropped += 1,
+        }
+    }
+    events.extend(grouper.flush());
     (events, dropped)
+}
+
+/// `{stamp, type, node?, fields}`, with the fields as logged on `line`.
+fn record_json_raw(record: &Record, line: &[u8]) -> JsonValue {
+    let mut root = Map::new();
+    root.insert(
+        "stamp".into(),
+        serde_json::json!({
+            "timestamp": record.id.timestamp,
+            "sequence": record.id.sequence,
+        }),
+    );
+    root.insert("type".into(), JsonValue::String(record.ty.clone()));
+    if let Some(node) = &record.node {
+        root.insert("node".into(), JsonValue::String(node.clone()));
+    }
+    root.insert("fields".into(), JsonValue::Object(raw_fields(line)));
+    JsonValue::Object(root)
+}
+
+/// The flat detection view `{type, node?, fields…, provider}`; the logsource
+/// fields are injected by the caller.
+fn detection_view(record: &Record) -> JsonValue {
+    let mut flat = Map::new();
+    flat.insert("type".into(), JsonValue::String(record.ty.clone()));
+    if let Some(node) = &record.node {
+        flat.insert("node".into(), JsonValue::String(node.clone()));
+    }
+    flat.extend(record.fields.clone());
+    flat.insert("provider".into(), JsonValue::String("auditd".into()));
+    JsonValue::Object(flat)
+}
+
+/// The `key=value` fields of one audit line exactly as logged: the parser
+/// decodes hex strings and strips quotes, and the regression data keeps
+/// neither change.
+fn raw_fields(line: &[u8]) -> Map<String, JsonValue> {
+    let mut fields = Map::new();
+    let line = line.strip_suffix(b"\n").unwrap_or(line);
+    // The body follows `msg=audit(ts:seq): `; the id itself contains a
+    // colon, so look for the closing `):`.
+    let Some(body_start) = line.windows(2).position(|w| w == b"):") else {
+        return fields;
+    };
+    let Some(body) = line[body_start + 2..].strip_prefix(b" ") else {
+        return fields;
+    };
+    // A key runs to the next `=` (spaces included, as in `avc:  denied …
+    // for pid=`), a value to the next space.
+    let mut i = 0;
+    while i < body.len() {
+        while body.get(i) == Some(&b' ') {
+            i += 1;
+        }
+        let key_start = i;
+        while i < body.len() && body[i] != b'=' {
+            i += 1;
+        }
+        if i + 1 >= body.len() {
+            break;
+        }
+        let key = String::from_utf8_lossy(&body[key_start..i]).into_owned();
+        i += 1;
+        let value_start = i;
+        while i < body.len() && body[i] != b' ' {
+            i += 1;
+        }
+        let value = String::from_utf8_lossy(&body[value_start..i]).into_owned();
+        fields.insert(key, JsonValue::String(value));
+    }
+    fields
 }
 
 /// Convert a `linux-audit-parser` value into a JSON value, skipping types that
 /// cannot be represented usefully.
-pub fn value_to_json(value: &linux_audit_parser::Value<'_>) -> Option<JsonValue> {
+fn value_to_json(value: &linux_audit_parser::Value<'_>) -> Option<JsonValue> {
     use linux_audit_parser::Value as AuditValue;
     match value {
         AuditValue::Empty => Some(JsonValue::String(String::new())),
@@ -108,3 +255,6 @@ pub fn value_to_json(value: &linux_audit_parser::Value<'_>) -> Option<JsonValue>
         AuditValue::Segments(_) | AuditValue::Skipped(_) => None,
     }
 }
+
+#[cfg(test)]
+mod tests;
