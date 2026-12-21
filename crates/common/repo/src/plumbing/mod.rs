@@ -27,7 +27,7 @@ pub(crate) use fetch::{
 };
 pub(crate) use index::{
     PatchTreeError, add_directory_to_index, add_file_to_index, add_tree_to_index, patch_tree,
-    write_index,
+    write_index_for_tree,
 };
 pub(crate) use init::init_repo;
 pub(crate) use long_path::long_path;

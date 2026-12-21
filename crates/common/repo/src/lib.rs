@@ -812,10 +812,10 @@ impl SigmaRepo {
                 info!("No valid files to commit");
             }
         } else {
-            git_add(&git_dir, &self.repo_path, &valid)?;
+            let staged = git_add(&git_dir, &self.repo_path, &valid)?;
             git_commit(
                 &git_dir,
-                &self.repo_path,
+                &staged,
                 message.as_str(),
                 name,
                 addr,
