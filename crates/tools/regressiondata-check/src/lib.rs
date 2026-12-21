@@ -199,7 +199,7 @@ pub fn run(args: Vec<String>) -> anyhow::Result<()> {
         warnings.push(msg);
     }
 
-    // A self-contained root (sigmacatch's `sigma_rules_test`) carries the
+    // A self-contained root (sigmacatch's `tests/sigma-rules`) carries the
     // `config.yaml` it was captured with: its `placeholders:` resolve the
     // `|expand` rules the way the collector did. SigmaHQ has none.
     let config_path = sigma_path.join("config.yaml");
