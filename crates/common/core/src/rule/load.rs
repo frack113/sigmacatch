@@ -6,16 +6,16 @@
 
 use super::filter::{is_generic_network_rule, is_routable_generic_network_rule};
 use super::{
-    CorrelationLoadConfig, DiagnosticSeverity, RulesError, SigmahqRules, parse_sigma_yaml,
-    source_digest,
+    CorrelationLoadConfig, DiagnosticSeverity, RulesError, SigmaRule, SigmahqRules,
+    parse_sigma_yaml, source_digest,
 };
 use crate::rule::discover::find_rules_dirs;
 use rsigma_parser::{
-    AbsenceKind, ConditionOperator, CorrelationCondition, CorrelationRule, CorrelationType,
-    analyze_absence,
+    AbsenceKind, CollectionDiagnostic, ConditionOperator, CorrelationCondition, CorrelationRule,
+    CorrelationType, FilterRule, analyze_absence,
 };
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 /// Why a correlation rule cannot be captured live.
@@ -107,292 +107,309 @@ impl SigmahqRules {
         if dirs.is_empty() {
             return Err(RulesError::NoRulesDirs(sigma_path.to_path_buf()));
         }
-        let mut set = SigmahqRules::default();
-        let mut seen_ids: HashSet<String> = HashSet::new();
-        let mut skipped_dupes: u64 = 0;
-        let mut skipped_parse_errors: u64 = 0;
-        let mut skipped_timeframes: u64 = 0;
-        let mut dropped_correlations: u64 = 0;
-        let mut kept_correlations: u64 = 0;
-        let mut skipped_deadman: u64 = 0;
-        let mut skipped_timespan: u64 = 0;
-        let mut skipped_event_count: u64 = 0;
-        let mut skipped_unsupported: u64 = 0;
-        let mut internal_base_rules: u64 = 0;
-        let mut dropped_filters: u64 = 0;
-        let mut out_of_scope_network: u64 = 0;
-        for dir in &dirs {
-            let mut pending = vec![dir.clone()];
-            while let Some(current) = pending.pop() {
-                if !current.exists() || !current.is_dir() {
-                    continue;
-                }
-                for entry in std::fs::read_dir(&current)?.flatten() {
-                    let path = entry.path();
-                    if path.is_file() {
-                        if let Some(ext) = path.extension().and_then(|e| e.to_str())
-                            && (ext == "yml" || ext == "yaml")
-                        {
-                            if let Some(name) = path.file_name().and_then(|n| n.to_str())
-                                && name == "index.yml"
-                            {
-                                continue;
-                            }
-                            if let Ok(content) = std::fs::read_to_string(&path) {
-                                let digest = source_digest(&content);
-                                match parse_sigma_yaml(&content) {
-                                    Ok(parsed) => {
-                                        // A semantically invalid document is
-                                        // reported through `diagnostics` and
-                                        // still dropped from `rules`, so a
-                                        // partial parse is only visible here.
-                                        // Warnings mean the document was kept
-                                        // with an invalid value ignored.
-                                        for diag in &parsed.diagnostics {
-                                            match diag.severity {
-                                                DiagnosticSeverity::Error => {
-                                                    skipped_parse_errors += 1;
-                                                    tracing::warn!(
-                                                        "Sigma rule at {path:?} rejected, its \
-                                                         rules will not be detected: {diag}"
-                                                    );
-                                                }
-                                                DiagnosticSeverity::Warning => {
-                                                    tracing::warn!(
-                                                        "Sigma rule at {path:?} parsed with a \
-                                                         warning: {diag}"
-                                                    );
-                                                }
-                                            }
-                                        }
-                                        // Correlation documents: dropped with
-                                        // a counter when capture is disabled;
-                                        // otherwise kept only when capturable,
-                                        // with a warning per skip reason.
-                                        let mut kept_in_file: Vec<CorrelationRule> = Vec::new();
-                                        for correlation in &parsed.correlations {
-                                            if !correlation_config.enabled {
-                                                dropped_correlations += 1;
-                                                tracing::warn!(
-                                                    "Correlation rule {:?} at {path:?} dropped — \
-                                                     correlation capture is disabled \
-                                                     (regression.correlation: false)",
-                                                    correlation.title
-                                                );
-                                                continue;
-                                            }
-                                            match classify_correlation(
-                                                correlation,
-                                                &correlation_config,
-                                            ) {
-                                                Ok(()) => {
-                                                    kept_correlations += 1;
-                                                    kept_in_file.push(correlation.clone());
-                                                }
-                                                Err(CorrelationSkip::MissingId) => {
-                                                    skipped_unsupported += 1;
-                                                    tracing::warn!(
-                                                        "Correlation rule {:?} at {path:?} \
-                                                         skipped — it has no valid UUID `id`, so \
-                                                         its capture cannot be keyed or retired",
-                                                        correlation.title
-                                                    );
-                                                }
-                                                Err(CorrelationSkip::Deadman) => {
-                                                    skipped_deadman += 1;
-                                                    tracing::warn!(
-                                                        "Correlation rule {:?} at {path:?} \
-                                                         skipped — deadman correlations are \
-                                                         not captured (a sample would be empty)",
-                                                        correlation.title
-                                                    );
-                                                }
-                                                Err(CorrelationSkip::Timespan(_, max)) => {
-                                                    skipped_timespan += 1;
-                                                    tracing::warn!(
-                                                        "Correlation rule {:?} at {path:?} \
-                                                         skipped — timespan {} exceeds \
-                                                         regression.correlation_max_timespan \
-                                                         ({}s)",
-                                                        correlation.title,
-                                                        correlation.timespan.original,
-                                                        max
-                                                    );
-                                                }
-                                                Err(CorrelationSkip::EventCount(required, max)) => {
-                                                    skipped_event_count += 1;
-                                                    tracing::warn!(
-                                                        "Correlation rule {:?} at {path:?} \
-                                                         skipped — needs {required} events, more \
-                                                         than regression.event_count_max ({max})",
-                                                        correlation.title
-                                                    );
-                                                }
-                                                Err(CorrelationSkip::Unsupported(why)) => {
-                                                    skipped_unsupported += 1;
-                                                    tracing::warn!(
-                                                        "Correlation rule {:?} at {path:?} \
-                                                         skipped — absence condition cannot be \
-                                                         captured: {why}",
-                                                        correlation.title
-                                                    );
-                                                }
-                                            }
-                                        }
-                                        // Base rules of a kept correlation that
-                                        // live in the same file are internal:
-                                        // they feed the correlation but never
-                                        // produce regression data of their own.
-                                        if !kept_in_file.is_empty() {
-                                            let refs: HashSet<&str> = kept_in_file
-                                                .iter()
-                                                .flat_map(|c| c.rules.iter().map(String::as_str))
-                                                .collect();
-                                            for rule in &parsed.rules {
-                                                let referenced =
-                                                    rule.id
-                                                        .as_deref()
-                                                        .is_some_and(|id| refs.contains(id))
-                                                        || rule.name.as_deref().is_some_and(
-                                                            |name| refs.contains(name),
-                                                        );
-                                                if referenced
-                                                    && let Some(uuid) = rule
-                                                        .id
-                                                        .as_deref()
-                                                        .and_then(|id| Uuid::parse_str(id).ok())
-                                                    && set.internal_rule_ids.insert(uuid)
-                                                {
-                                                    internal_base_rules += 1;
-                                                }
-                                            }
-                                        }
-                                        // Entries that would share the file's
-                                        // directory: each kept correlation plus
-                                        // every rule none of them references.
-                                        let referenced_in_file: HashSet<&str> = kept_in_file
-                                            .iter()
-                                            .flat_map(|c| c.rules.iter().map(String::as_str))
-                                            .collect();
-                                        let standalone_rules = parsed
-                                            .rules
-                                            .iter()
-                                            .filter(|rule| {
-                                                !rule.id.as_deref().is_some_and(|id| {
-                                                    referenced_in_file.contains(id)
-                                                }) && !rule.name.as_deref().is_some_and(|name| {
-                                                    referenced_in_file.contains(name)
-                                                })
-                                            })
-                                            .count();
-                                        let shared_file = kept_in_file.len() + standalone_rules > 1;
-                                        for correlation in kept_in_file {
-                                            if shared_file
-                                                && let Some(uuid) = correlation
-                                                    .id
-                                                    .as_deref()
-                                                    .and_then(|id| Uuid::parse_str(id).ok())
-                                            {
-                                                set.shared_file_correlations.insert(uuid);
-                                            }
-                                            if let Some(uuid) = correlation
-                                                .id
-                                                .as_deref()
-                                                .and_then(|id| Uuid::parse_str(id).ok())
-                                            {
-                                                set.correlation_paths.insert(uuid, path.clone());
-                                            }
-                                            set.correlations.push(correlation);
-                                        }
-                                        // Filter documents are parsed but not
-                                        // applied by sigmacatch yet: count and
-                                        // warn so the loss is never silent.
-                                        for filter in &parsed.filters {
-                                            dropped_filters += 1;
-                                            tracing::warn!(
-                                                "Filter rule {:?} at {path:?} dropped — \
-                                                 sigmacatch does not apply global filter \
-                                                 documents yet; the rules it targets evaluate \
-                                                 without it",
-                                                filter.title
-                                            );
-                                        }
-                                        for rule in parsed.rules {
-                                            if let Some(timeframe) = &rule.detection.timeframe {
-                                                skipped_timeframes += 1;
-                                                tracing::warn!(
-                                                    "Rule {:?} declares \
-                                                     `detection.timeframe: {timeframe}`, \
-                                                     which sigmacatch ignores — it matches \
-                                                     single events instead of aggregating \
-                                                     over the window",
-                                                    rule.title
-                                                );
-                                            }
-                                            if is_generic_network_rule(&rule)
-                                                && !is_routable_generic_network_rule(&rule)
-                                            {
-                                                out_of_scope_network += 1;
-                                                tracing::warn!(
-                                                    "Rule {:?} at {path:?} uses the generic \
-                                                     `category: network` logsource without the \
-                                                     `connection` or `dns` service — sigmacatch \
-                                                     only routes those two services to collected \
-                                                     network telemetry, so the rule will never \
-                                                     match",
-                                                    rule.title
-                                                );
-                                            }
-                                            let id = rule.id.clone().unwrap_or_else(|| {
-                                                format!("no-id-{}", path.display())
-                                            });
-                                            if seen_ids.insert(id.clone()) {
-                                                if let Ok(uuid) = Uuid::parse_str(&id) {
-                                                    set.rule_paths.insert(uuid, path.clone());
-                                                }
-                                                set.source_digests
-                                                    .insert(id.clone(), digest.clone());
-                                                set.rules.push(rule);
-                                            } else {
-                                                skipped_dupes += 1;
-                                                tracing::debug!(
-                                                    "Skipping duplicate rule id={id} from {path:?}"
-                                                );
-                                            }
-                                        }
-                                    }
-                                    Err(err) => {
-                                        skipped_parse_errors += 1;
-                                        tracing::warn!(
-                                            "Failed to parse Sigma rule at {path:?}, \
-                                             its rules will not be detected: {err}"
-                                        );
-                                    }
-                                }
-                            }
-                        }
-                    } else if path.is_dir() {
-                        pending.push(path);
+        let mut loader = Loader::new(correlation_config);
+        for path in rule_files(&dirs)? {
+            loader.load_file(&path);
+        }
+        Ok(loader.finish())
+    }
+}
+
+/// Every `.yml`/`.yaml` rule file under `dirs` except `index.yml`, in walk
+/// order: the first file that declares a rule id is the one kept.
+fn rule_files(dirs: &[PathBuf]) -> std::io::Result<Vec<PathBuf>> {
+    let mut files = Vec::new();
+    for dir in dirs {
+        let mut pending = vec![dir.clone()];
+        while let Some(current) = pending.pop() {
+            if !current.is_dir() {
+                continue;
+            }
+            for entry in std::fs::read_dir(&current)?.flatten() {
+                let path = entry.path();
+                if path.is_file() {
+                    let is_yaml = path
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .is_some_and(|ext| ext == "yml" || ext == "yaml");
+                    let is_index = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|name| name == "index.yml");
+                    if is_yaml && !is_index {
+                        files.push(path);
                     }
+                } else if path.is_dir() {
+                    pending.push(path);
                 }
             }
         }
+    }
+    Ok(files)
+}
+
+/// The rule set being loaded, file by file, with the counts its summary
+/// reports.
+struct Loader {
+    set: SigmahqRules,
+    correlation_config: CorrelationLoadConfig,
+    seen_ids: HashSet<String>,
+    skipped_dupes: u64,
+}
+
+impl Loader {
+    fn new(correlation_config: CorrelationLoadConfig) -> Self {
+        Self {
+            set: SigmahqRules::default(),
+            correlation_config,
+            seen_ids: HashSet::new(),
+            skipped_dupes: 0,
+        }
+    }
+
+    /// Load one rule file. An unreadable file is skipped silently, an
+    /// unparsable one is counted and warned about.
+    fn load_file(&mut self, path: &Path) {
+        let Ok(content) = std::fs::read_to_string(path) else {
+            return;
+        };
+        let digest = source_digest(&content);
+        let parsed = match parse_sigma_yaml(&content) {
+            Ok(parsed) => parsed,
+            Err(err) => {
+                self.set.stats.rules_parse_failed += 1;
+                tracing::warn!(
+                    "Failed to parse Sigma rule at {path:?}, \
+                     its rules will not be detected: {err}"
+                );
+                return;
+            }
+        };
+        self.report_diagnostics(&parsed.diagnostics, path);
+        let kept = self.keep_correlations(&parsed.correlations, path);
+        self.mark_internal_base_rules(&kept, &parsed.rules);
+        self.add_correlations(kept, &parsed.rules, path);
+        self.drop_filters(&parsed.filters, path);
+        for rule in parsed.rules {
+            self.add_rule(rule, path, &digest);
+        }
+    }
+
+    /// A semantically invalid document is reported through `diagnostics` and
+    /// still dropped from `rules`, so a partial parse is only visible here.
+    /// Warnings mean the document was kept with an invalid value ignored.
+    fn report_diagnostics(&mut self, diagnostics: &[CollectionDiagnostic], path: &Path) {
+        for diag in diagnostics {
+            match diag.severity {
+                DiagnosticSeverity::Error => {
+                    self.set.stats.rules_parse_failed += 1;
+                    tracing::warn!(
+                        "Sigma rule at {path:?} rejected, its \
+                         rules will not be detected: {diag}"
+                    );
+                }
+                DiagnosticSeverity::Warning => {
+                    tracing::warn!(
+                        "Sigma rule at {path:?} parsed with a \
+                         warning: {diag}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// The capturable correlations of a file. Every one is dropped with a
+    /// counter when capture is disabled; otherwise each skip reason is
+    /// counted and warned about.
+    fn keep_correlations(
+        &mut self,
+        correlations: &[CorrelationRule],
+        path: &Path,
+    ) -> Vec<CorrelationRule> {
+        let stats = &mut self.set.stats;
+        let mut kept = Vec::new();
+        for correlation in correlations {
+            if !self.correlation_config.enabled {
+                stats.correlation_rules_dropped += 1;
+                tracing::warn!(
+                    "Correlation rule {:?} at {path:?} dropped — \
+                     correlation capture is disabled \
+                     (regression.correlation: false)",
+                    correlation.title
+                );
+                continue;
+            }
+            match classify_correlation(correlation, &self.correlation_config) {
+                Ok(()) => {
+                    stats.correlations_loaded += 1;
+                    kept.push(correlation.clone());
+                }
+                Err(CorrelationSkip::MissingId) => {
+                    stats.correlation_rules_skipped_unsupported += 1;
+                    tracing::warn!(
+                        "Correlation rule {:?} at {path:?} \
+                         skipped — it has no valid UUID `id`, so \
+                         its capture cannot be keyed or retired",
+                        correlation.title
+                    );
+                }
+                Err(CorrelationSkip::Deadman) => {
+                    stats.correlation_rules_skipped_deadman += 1;
+                    tracing::warn!(
+                        "Correlation rule {:?} at {path:?} \
+                         skipped — deadman correlations are \
+                         not captured (a sample would be empty)",
+                        correlation.title
+                    );
+                }
+                Err(CorrelationSkip::Timespan(_, max)) => {
+                    stats.correlation_rules_skipped_timespan += 1;
+                    tracing::warn!(
+                        "Correlation rule {:?} at {path:?} \
+                         skipped — timespan {} exceeds \
+                         regression.correlation_max_timespan \
+                         ({}s)",
+                        correlation.title,
+                        correlation.timespan.original,
+                        max
+                    );
+                }
+                Err(CorrelationSkip::EventCount(required, max)) => {
+                    stats.correlation_rules_skipped_event_count += 1;
+                    tracing::warn!(
+                        "Correlation rule {:?} at {path:?} \
+                         skipped — needs {required} events, more \
+                         than regression.event_count_max ({max})",
+                        correlation.title
+                    );
+                }
+                Err(CorrelationSkip::Unsupported(why)) => {
+                    stats.correlation_rules_skipped_unsupported += 1;
+                    tracing::warn!(
+                        "Correlation rule {:?} at {path:?} \
+                         skipped — absence condition cannot be \
+                         captured: {why}",
+                        correlation.title
+                    );
+                }
+            }
+        }
+        kept
+    }
+
+    /// Base rules of a kept correlation that live in the same file are
+    /// internal: they feed the correlation but never produce regression data
+    /// of their own.
+    fn mark_internal_base_rules(&mut self, kept: &[CorrelationRule], rules: &[SigmaRule]) {
+        if kept.is_empty() {
+            return;
+        }
+        let refs = referenced_rules(kept);
+        for rule in rules {
+            if is_referenced(rule, &refs)
+                && let Some(uuid) = rule.id.as_deref().and_then(|id| Uuid::parse_str(id).ok())
+                && self.set.internal_rule_ids.insert(uuid)
+            {
+                self.set.stats.internal_base_rules += 1;
+            }
+        }
+    }
+
+    /// Add the kept correlations of a file, flagging the ones that share
+    /// their directory with another entry: another kept correlation or a
+    /// rule none of them references.
+    fn add_correlations(&mut self, kept: Vec<CorrelationRule>, rules: &[SigmaRule], path: &Path) {
+        let refs = referenced_rules(&kept);
+        let standalone_rules = rules
+            .iter()
+            .filter(|rule| !is_referenced(rule, &refs))
+            .count();
+        let shared_file = kept.len() + standalone_rules > 1;
+        for correlation in kept {
+            if let Some(uuid) = correlation
+                .id
+                .as_deref()
+                .and_then(|id| Uuid::parse_str(id).ok())
+            {
+                if shared_file {
+                    self.set.shared_file_correlations.insert(uuid);
+                }
+                self.set.correlation_paths.insert(uuid, path.to_path_buf());
+            }
+            self.set.correlations.push(correlation);
+        }
+    }
+
+    /// Filter documents are parsed but not applied by sigmacatch yet: count
+    /// and warn so the loss is never silent.
+    fn drop_filters(&mut self, filters: &[FilterRule], path: &Path) {
+        for filter in filters {
+            self.set.stats.filter_rules_dropped += 1;
+            tracing::warn!(
+                "Filter rule {:?} at {path:?} dropped — \
+                 sigmacatch does not apply global filter \
+                 documents yet; the rules it targets evaluate \
+                 without it",
+                filter.title
+            );
+        }
+    }
+
+    /// Add one rule, unless an earlier file already declared its id.
+    fn add_rule(&mut self, rule: SigmaRule, path: &Path, digest: &str) {
+        if let Some(timeframe) = &rule.detection.timeframe {
+            self.set.stats.rules_timeframe_ignored += 1;
+            tracing::warn!(
+                "Rule {:?} declares \
+                 `detection.timeframe: {timeframe}`, \
+                 which sigmacatch ignores — it matches \
+                 single events instead of aggregating \
+                 over the window",
+                rule.title
+            );
+        }
+        if is_generic_network_rule(&rule) && !is_routable_generic_network_rule(&rule) {
+            self.set.stats.network_rules_out_of_scope += 1;
+            tracing::warn!(
+                "Rule {:?} at {path:?} uses the generic \
+                 `category: network` logsource without the \
+                 `connection` or `dns` service — sigmacatch \
+                 only routes those two services to collected \
+                 network telemetry, so the rule will never \
+                 match",
+                rule.title
+            );
+        }
+        let id = rule
+            .id
+            .clone()
+            .unwrap_or_else(|| format!("no-id-{}", path.display()));
+        if self.seen_ids.insert(id.clone()) {
+            if let Ok(uuid) = Uuid::parse_str(&id) {
+                self.set.rule_paths.insert(uuid, path.to_path_buf());
+            }
+            self.set.source_digests.insert(id, digest.to_string());
+            self.set.rules.push(rule);
+        } else {
+            self.skipped_dupes += 1;
+            tracing::debug!("Skipping duplicate rule id={id} from {path:?}");
+        }
+    }
+
+    /// Final counts, and one summary warning per kind of loss.
+    fn finish(self) -> SigmahqRules {
+        let Self {
+            mut set,
+            skipped_dupes,
+            ..
+        } = self;
         set.stats.rules_loaded = set.rules.len() as u64;
         set.stats.rules_total_candidate = set.rules.len() as u64;
-        set.stats.rules_parse_failed = skipped_parse_errors;
-        set.stats.rules_timeframe_ignored = skipped_timeframes;
-        set.stats.correlation_rules_dropped = dropped_correlations;
-        set.stats.correlations_loaded = kept_correlations;
-        set.stats.correlation_rules_skipped_deadman = skipped_deadman;
-        set.stats.correlation_rules_skipped_timespan = skipped_timespan;
-        set.stats.correlation_rules_skipped_event_count = skipped_event_count;
-        set.stats.correlation_rules_skipped_unsupported = skipped_unsupported;
-        set.stats.internal_base_rules = internal_base_rules;
-        set.stats.filter_rules_dropped = dropped_filters;
-        set.stats.network_rules_out_of_scope = out_of_scope_network;
+        let stats = &set.stats;
         if skipped_dupes > 0 {
             tracing::warn!("{skipped_dupes} duplicate rules skipped");
         }
+        let out_of_scope_network = stats.network_rules_out_of_scope;
         if out_of_scope_network > 0 {
             tracing::warn!(
                 "{out_of_scope_network} rule(s) use the generic `category: network` logsource \
@@ -400,12 +417,17 @@ impl SigmahqRules {
                  services to collected network telemetry"
             );
         }
+        let dropped_correlations = stats.correlation_rules_dropped;
         if dropped_correlations > 0 {
             tracing::warn!(
                 "{dropped_correlations} correlation rule(s) dropped — correlation capture is \
                  disabled (regression.correlation: false)"
             );
         }
+        let skipped_deadman = stats.correlation_rules_skipped_deadman;
+        let skipped_timespan = stats.correlation_rules_skipped_timespan;
+        let skipped_event_count = stats.correlation_rules_skipped_event_count;
+        let skipped_unsupported = stats.correlation_rules_skipped_unsupported;
         let skipped_correlations =
             skipped_deadman + skipped_timespan + skipped_event_count + skipped_unsupported;
         if skipped_correlations > 0 {
@@ -415,18 +437,34 @@ impl SigmahqRules {
                  event_count_max, {skipped_unsupported} unsupported (absence shape or no id)"
             );
         }
+        let dropped_filters = stats.filter_rules_dropped;
         if dropped_filters > 0 {
             tracing::warn!(
                 "{dropped_filters} filter rule(s) dropped — sigmacatch does not apply global \
                  filter documents yet"
             );
         }
+        let skipped_parse_errors = stats.rules_parse_failed;
         if skipped_parse_errors > 0 {
             tracing::error!(
                 "{skipped_parse_errors} rule file(s) failed to parse and were skipped — \
                  their rules are not being detected"
             );
         }
-        Ok(set)
+        set
     }
+}
+
+/// The rule ids and names the `correlations` reference.
+fn referenced_rules(correlations: &[CorrelationRule]) -> HashSet<&str> {
+    correlations
+        .iter()
+        .flat_map(|c| c.rules.iter().map(String::as_str))
+        .collect()
+}
+
+/// Whether `refs` names `rule`, by id or by name.
+fn is_referenced(rule: &SigmaRule, refs: &HashSet<&str>) -> bool {
+    rule.id.as_deref().is_some_and(|id| refs.contains(id))
+        || rule.name.as_deref().is_some_and(|name| refs.contains(name))
 }

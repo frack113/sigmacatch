@@ -45,12 +45,12 @@ jobs:
         if: steps.release.outputs.sha256 != ''
         uses: $/regression-check
         with:
-          path: sigma_rules_test
+          path: tests/sigma-rules
           version: ${{ steps.release.outputs.tag }}
           sha256: ${{ steps.release.outputs.sha256 }}
       - name: Provenance path
         if: steps.release.outputs.sha256 != ''
         uses: $/regression-check
         with:
-          path: sigma_rules_test
+          path: tests/sigma-rules
           version: ${{ steps.release.outputs.tag }}

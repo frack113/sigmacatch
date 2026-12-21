@@ -21,7 +21,7 @@ product's building blocks: `collector/` (adapters in), `detection/` (domain),
 data models and services), `tools/` (the standalone validator) and
 `sigmacatch/` (the binary). Outside it sit `sensor/` (the eBPF probe and the
 Windows kernel driver, with their own toolchains), `regression-check/` (the
-published GitHub Action), `sigma_rules_test/` (the replayed test corpus) and
+published GitHub Action), `tests/sigma-rules/` (the replayed test corpus) and
 `docs/`.
 
 ## An event's life

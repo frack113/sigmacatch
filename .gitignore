@@ -15,9 +15,9 @@ regression_data/
 !docs/regression_data/**
 !crates/tools/regressiondata-check/tests/fixtures/**/regression_data/
 !crates/tools/regressiondata-check/tests/fixtures/**/*.log
-!sigma_rules_test/config.yaml
-!sigma_rules_test/regression_data/
-!sigma_rules_test/**/*.log
+!tests/sigma-rules/config.yaml
+!tests/sigma-rules/regression_data/
+!tests/sigma-rules/**/*.log
 evtx_logs/
 logs/
 rdp.sh

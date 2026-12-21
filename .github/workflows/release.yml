@@ -121,7 +121,7 @@ jobs:
           bin=target/x86_64-unknown-linux-musl/release/regressiondata-check
           file "$bin" | grep -q 'statically linked\|static-pie linked'
           "$bin" --version
-          "$bin" --json --path sigma_rules_test | jq -e '.failed_count == 0'
+          "$bin" --json --path tests/sigma-rules | jq -e '.failed_count == 0'
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: sigmacatch-regressiondata-check

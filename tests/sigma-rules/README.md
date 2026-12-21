@@ -38,7 +38,7 @@ so the value aggregations run on auditd `EXECVE` records (`argc`).
 | `auditd/execve/mr_ssh_exec_argc_value_percentile.yml` | `value_percentile` (`percentile: 50`, `argc`, `gte: 3`) | `/bin/echo mr_pct_probe` then `... x y mr_pct_probe` |
 | `auditd/execve/mr_ssh_exec_argc_value_median.yml` | `value_median` (`argc`, `gte: 3`) | `/bin/echo mr_med_probe` then `... x y mr_med_probe` |
 
-Offline replay (no collector): `regressiondata-check --path ./sigma_rules_test`
+Offline replay (no collector): `regressiondata-check --path ./tests/sigma-rules`
 replays the 25 stored samples — thirteen Linux `.log` samples under
 `regression_data/rules/linux/` and twelve Windows `.evtx` samples under
 `regression_data/rules/windows/`; it reads the placeholder values from this
@@ -52,8 +52,8 @@ Live test on a collector built from the current tree
 
 ```sh
 rm -rf ~/corr_live && mkdir -p ~/corr_live/rules
-scp -P 2222 -r sigma_rules_test/rules/linux/. frack113@127.0.0.1:~/corr_live/rules/linux/
-scp -P 2222 sigma_rules_test/config.yaml frack113@127.0.0.1:~/corr_live/config.yaml
+scp -P 2222 -r tests/sigma-rules/rules/linux/. frack113@127.0.0.1:~/corr_live/rules/linux/
+scp -P 2222 tests/sigma-rules/config.yaml frack113@127.0.0.1:~/corr_live/config.yaml
 ```
 
 Run the collector from `~/corr_live` as `frack113` (member of `adm`, can read

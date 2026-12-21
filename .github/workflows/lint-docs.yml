@@ -38,4 +38,4 @@ jobs:
           globs: |
             docs/**/*.md
             *.md
-            sigma_rules_test/*.md
+            tests/sigma-rules/*.md
