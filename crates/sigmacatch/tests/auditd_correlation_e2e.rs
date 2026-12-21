@@ -8,7 +8,6 @@
 
 #![cfg(all(target_os = "linux", feature = "auditd"))]
 
-use sigmacatch::orchestrators::auditd;
 use sigmacatch::regression::{DataFormat, SigmahqRegression};
 use sigmacatch::rule::{CorrelationLoadConfig, SigmahqRules};
 use sigmacatch::types::Event;
@@ -73,15 +72,11 @@ fn audit_event(stamp: &str, args: &[&str]) -> Vec<u8> {
 }
 
 /// Events the collector emits for one audit event: one per record, each
-/// carrying every line of the event (`AuditdHandler::flush_group`).
+/// carrying every line of the event (the builder the live tail uses).
 fn collector_events(lines: &[u8]) -> Vec<Event> {
-    lines
-        .split_inclusive(|b| *b == b'\n')
-        .map(|line| {
-            let record = auditd::parse_line(line).expect("audit line parses");
-            auditd::record_to_event(lines, &record)
-        })
-        .collect()
+    let (events, dropped) = sigmacatch_core::audit_reader::parse_auditd_lines(lines);
+    assert_eq!(dropped, 0, "audit lines parse");
+    events
 }
 
 #[test]

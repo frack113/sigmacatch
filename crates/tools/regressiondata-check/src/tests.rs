@@ -1300,8 +1300,12 @@ fn parse_auditd_lines_keeps_trailing_newline() {
     assert_eq!(events.len(), 2);
     let execve_event = events
         .iter()
-        .find(|e| e.event_raw.starts_with(b"type=EXECVE"))
+        .find(|e| e.event_json["type"] == "EXECVE")
         .expect("EXECVE event present");
+    assert_eq!(
+        *execve_event.event_raw, raw,
+        "the event carries its audit event"
+    );
     let fields = &execve_event.event_json;
     assert_eq!(fields.get("a0").and_then(|v| v.as_str()), Some("passwd"));
     assert_eq!(fields.get("type").and_then(|v| v.as_str()), Some("EXECVE"));
