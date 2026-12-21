@@ -8,7 +8,7 @@ rule still matches.
 Its input is `--path` and the flags below, so it runs as is in any CI. The
 one file it reads besides the Sigma root is optional: when the root holds a
 `config.yaml` (a self-contained root such as sigmacatch's
-`sigma_rules_test/`), its `placeholders:` block resolves the `|expand` rules
+`tests/sigma-rules/`), its `placeholders:` block resolves the `|expand` rules
 the way the collector did when it captured them; every other key is ignored.
 A SigmaHQ clone has none, so its `|expand` rules stay rejected.
 
