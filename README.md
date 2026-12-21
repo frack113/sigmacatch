@@ -65,26 +65,27 @@ setup — is in [Getting started](docs/getting-started.md).
 
 Thanks to [elhoim](https://github.com/elhoim) for his support.
 
-## Code signing policy
+## Code signing
 
 The Windows executables (`sigmacatch-windows-sysmon.exe`,
-`sigmacatch-windows-etw.exe`) are to be signed with free code signing provided
-by [SignPath.io](https://about.signpath.io), certificate by
-[SignPath Foundation](https://signpath.org). The application is pending
-([#212](https://github.com/frack113/sigmacatch/issues/212)): until it is
-accepted, they ship unsigned, with a `.sha256`, a Sigstore bundle and build
-provenance like every release file ([Build](docs/dev/build.md#code-signing)).
+`sigmacatch-windows-etw.exe`) ship unsigned: [SignPath
+Foundation](https://signpath.org) declined the project's application
+([#212](https://github.com/frack113/sigmacatch/issues/212)) for lack of public
+visibility, and no paid certificate is used. On Windows, SmartScreen and
+application control policies therefore see an unknown publisher on a first
+run: check the download against its `.sha256`, Sigstore bundle and build
+provenance like every other release file
+([Build](docs/dev/build.md#code-signing)), or build it from source.
 
 They are built from this repository by the
-[release workflow](.github/workflows/release.yml) on GitHub-hosted runners and
-signed only after a maintainer approves the signing request. The kernel driver
-image is never signed by SignPath Foundation: it is lab-only
+[release workflow](.github/workflows/release.yml) on GitHub-hosted runners.
+The kernel driver image is unsigned too and lab-only
 ([Distribution](docs/dev/windows/driver.md#distribution)).
 
 Team roles — committer, reviewer and approver:
 [frack113](https://github.com/frack113). Pull requests from other contributors
 are reviewed by a committer. Every team member uses multi-factor
-authentication on GitHub and SignPath.
+authentication on GitHub.
 
 Privacy: this program will not transfer any information to other networked
 systems unless specifically requested by the user or the person installing or

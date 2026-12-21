@@ -22,7 +22,7 @@ capture, and check what was produced.
       (and Sysmon's, when installed); `sigmacatch-windows-etw.exe` adds native
       ETW, so Sysmon is not needed. Check with
       `Get-FileHash sigmacatch-windows-etw.exe` against the `.sha256`. The
-      executables are not Authenticode-signed yet
+      executables are not Authenticode-signed
       ([code signing](dev/build.md#code-signing)), so SmartScreen may warn on
       a first run;
     - macOS: `sigmacatch-macos-arm` (Apple silicon) or `sigmacatch-macos-x86`.
