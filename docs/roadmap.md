@@ -59,12 +59,6 @@ be spec-complete.
   ([#196](https://github.com/SigmaHQ/sigma-specification/pull/196),
   [#205](https://github.com/SigmaHQ/sigma-specification/pull/205)).
   `detection.timeframe` (v1.x aggregation) stays ignored.
-- Bound the correlation alert buffer per `group-by` group
-  ([#207](https://github.com/frack113/sigmacatch/issues/207)). The buffer keeps
-  `event_count_max + 1` alerts per base rule across all groups, while rsigma
-  keeps that many per group: a noisy base rule (Security 4624/4625 by
-  `TargetUserName`) evicts a quiet group's events, and that group's firing is
-  refused with a `WARN` until a later firing is captured.
 - Apply global filter rules. `filter:` documents are dropped, counted and
   warned about (zero in the corpus today), but not applied: the rules they
   target evaluate without their filter conditions. The regression-data side is
