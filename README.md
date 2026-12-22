@@ -51,7 +51,7 @@ setup — is in [Getting started](docs/getting-started.md).
 - [troubleshooting](docs/user/troubleshooting.md)
 - [Regression data](docs/regression_data/index.md)
 - [Architecture](docs/dev/architecture.md),
-- [Windows telemetry without Sysmon](docs/dev/windows/index.md),
+- [Windows telemetry](docs/dev/windows/index.md),
 - [Sysmon coverage](docs/dev/windows/coverage.md),
 - [macOS telemetry](docs/dev/macos/index.md),
 - [Build](docs/dev/build.md)
