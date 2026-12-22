@@ -12,6 +12,17 @@ one file it reads besides the Sigma root is optional: when the root holds a
 the way the collector did when it captured them; every other key is ignored.
 A SigmaHQ clone has none, so its `|expand` rules stay rejected.
 
+## Validation pipeline
+
+<!-- markdownlint-disable MD033 -->
+<iframe src="../media/interactive/validator-pipeline.html?embed=1" loading="lazy"
+        title="regressiondata-check pipeline, interactive (Flow + Live)"
+        style="display:block;width:100%;aspect-ratio:1205/694;border:0;margin:0 auto"></iframe>
+<!-- markdownlint-enable MD033 -->
+
+*Load rules leniently, validate references and shapes, replay each sample, then
+report statuses and exit codes.*
+
 ## Get it
 
 Each release attaches a static Linux x86-64 build, `regressiondata-check`

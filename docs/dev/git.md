@@ -8,6 +8,17 @@ run through **grit-lib** (pure Rust) in the `sigmacatch-repo` crate
 binary on PATH. The configuration keys for every step live in
 [config.md](../user/config.md#git).
 
+## Lifecycle at a glance
+
+<!-- markdownlint-disable MD033 -->
+<iframe src="../media/interactive/git-lifecycle.html?embed=1" loading="lazy"
+        title="SigmaHQ clone, branches and commits, interactive (Flow + Live)"
+        style="display:block;width:100%;aspect-ratio:1126/724;border:0;margin:0 auto"></iframe>
+<!-- markdownlint-enable MD033 -->
+
+*Startup prepares the clone and the skip set, capture commits per rule, and push
+is opt-in; a failed commit or push rolls back to the pre-batch tip.*
+
 ## Transport: SSH only
 
 Every clone, fetch and push runs over SSH through the system `ssh` binary.

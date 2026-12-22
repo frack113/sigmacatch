@@ -84,6 +84,18 @@ the collector compares the version `IOCTL_GET_VERSION` returns with its own prot
 driver path so the run continues on ETW alone. The driver does not validate the
 client; it only stamps every record with the version it was built for.
 
+## Protocol at a glance
+
+<!-- markdownlint-disable MD033 -->
+<iframe src="../../media/interactive/driver-protocol.html?embed=1" loading="lazy"
+        title="Kernel driver and collector protocol, interactive (Flow + Live)"
+        style="display:block;width:100%;aspect-ratio:879/888;border:0;margin:0 auto"></iframe>
+<!-- markdownlint-enable MD033 -->
+
+*Kernel callbacks and the minifilter append kind-tagged records to the ring
+buffer; the user-mode client drains them over IOCTLs and maps each kind to a
+Sysmon event.*
+
 ## Build and load
 
 On a Windows host with WDK 10.0.22621, LLVM 17.0.6 and the Visual Studio C++

@@ -216,6 +216,17 @@ cargo xwin build --release --target x86_64-pc-windows-msvc -p sigmacatch-regress
 The resulting binaries are under `target/x86_64-pc-windows-msvc/release/`.
 GitHub Actions CI builds natively on `windows-latest`.
 
+## Release pipeline
+
+<!-- markdownlint-disable MD033 -->
+<iframe src="../media/interactive/release-pipeline.html?embed=1" loading="lazy"
+        title="Release pipeline, interactive (Flow + Live)"
+        style="display:block;width:100%;aspect-ratio:972/884;border:0;margin:0 auto"></iframe>
+<!-- markdownlint-enable MD033 -->
+
+*A tag passes the changelog preflight, builds each artefact in its own job, then
+the release job hashes, Sigstore-signs, attests and publishes it.*
+
 ## Binary size
 
 Optimized release build: ~10 MB (observed on the x86_64-pc-windows-msvc

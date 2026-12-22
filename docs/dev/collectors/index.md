@@ -13,6 +13,17 @@ orchestrators, and `main.rs` picks the runtime input.
 | auditd, syslog, Sysmon-for-Linux, eBPF | [Linux](linux.md) — overview in [Linux telemetry](../linux/index.md) | `auditd`, `builtin`, `sysmon`, `ebpf` | `.log` / `.json` |
 | Endpoint Security | [macOS](macos.md) | `macos` | `.json` |
 
+## Dispatch and the producer contract
+
+<!-- markdownlint-disable MD033 -->
+<iframe src="../../media/interactive/collector-contract.html?embed=1" loading="lazy"
+        title="Collector contract and dispatch, interactive (Flow + Live)"
+        style="display:block;width:100%;aspect-ratio:1175/1704;border:0;margin:0 auto"></iframe>
+<!-- markdownlint-enable MD033 -->
+
+*`main.rs` chooses one `CollectorKind`; `run_with_cli` asks it for channels and a
+producer, and `FanIn` merges the multi-source inputs.*
+
 ## The `CollectorKind` contract
 
 Every input implements

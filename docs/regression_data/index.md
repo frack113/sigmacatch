@@ -14,6 +14,17 @@ still matches, so a rule change that breaks a known detection is caught.
 | [Data files](data-files.md) | Formats (`.evtx`, `.log`, `.json`/NDJSON, `.raw`), naming, platforms |
 | [Validation](validation.md) | What makes a set valid, and what `regressiondata-check` enforces |
 
+## Set lifecycle
+
+<!-- markdownlint-disable MD033 -->
+<iframe src="../media/interactive/regression-lifecycle.html?embed=1" loading="lazy"
+        title="Regression set lifecycle, interactive (Flow + Live)"
+        style="display:block;width:100%;aspect-ratio:1128/884;border:0;margin:0 auto"></iframe>
+<!-- markdownlint-enable MD033 -->
+
+*One alert becomes one rule directory and a per-rule commit;
+`regressiondata-check` replays the stored sample against the rule.*
+
 ## Directory layout
 
 The output always lives inside the sigma repo, under `regression_data/`, and

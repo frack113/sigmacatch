@@ -8,6 +8,17 @@ runs through the [shared runner](../pipeline.md) like every other
 collector. The platform context (why Endpoint Security, the entitlement
 problem) is in [macOS telemetry](../macos/index.md).
 
+## Backend selection and event model
+
+<!-- markdownlint-disable MD033 -->
+<iframe src="../../media/interactive/macos-backend-flow.html?embed=1" loading="lazy"
+        title="macOS Endpoint Security backends, interactive (Flow + Live)"
+        style="display:block;width:100%;aspect-ratio:1041/890;border:0;margin:0 auto"></iframe>
+<!-- markdownlint-enable MD033 -->
+
+*`Auto` tries the entitled native client first and falls back to `eslogger`
+only on entitlement or privilege refusals; every other failure is fatal.*
+
 ## Compilation gates
 
 - Feature `macos` in `crates/sigmacatch/Cargo.toml` enables the

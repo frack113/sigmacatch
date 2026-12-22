@@ -40,6 +40,17 @@ The driver client (`sigmacatch-input-etw-driver`), the shared helpers in
 `sigmacatch-input-etw-common` and the kernel crate are in
 [Kernel driver](driver.md).
 
+## Sessions, routing and enrichment
+
+<!-- markdownlint-disable MD033 -->
+<iframe src="../../media/interactive/etw-sessions.html?embed=1" loading="lazy"
+        title="ETW sessions, routing and enrichment, interactive (Flow + Live)"
+        style="display:block;width:100%;aspect-ratio:1239/564;border:0;margin:0 auto"></iframe>
+<!-- markdownlint-enable MD033 -->
+
+*The process session triggers a live-process read; the main session routes
+records before TDH decoding and enriches them for the Sysmon renderer.*
+
 ## Session design
 
 From Rustinel's findings (each a numbered regression in their repo), adapted to
