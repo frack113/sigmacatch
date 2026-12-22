@@ -367,9 +367,10 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let dest = tmp.path().join("sigma");
 
-        // `.invalid` never resolves: ssh fails at once, with no network.
+        // A local git daemon port that nothing listens on: refused at once,
+        // without spawning ssh or reading the user's ssh config.
         let result = git_clone_shallow(
-            "git@example.invalid:u/r.git",
+            "git://127.0.0.1:1/u/r.git",
             &dest,
             true,
             Duration::from_secs(600),

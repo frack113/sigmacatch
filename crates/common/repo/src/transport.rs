@@ -53,12 +53,12 @@ pub fn https_to_ssh_url(url: &str) -> Option<String> {
 }
 
 /// Git environment variables that choose the ssh program, which sigmacatch
-/// does not honour: repositories are opened with grit-lib's default
-/// `RepositoryOptions`, whose environment is empty, so the transport runs the
-/// `ssh` binary from `PATH` (OpenSSH on Linux/macOS, the Windows OpenSSH
-/// client or Git for Windows) with the key wired through `~/.ssh/config`.
-/// `core.sshCommand` in the clone's config is the one override grit-lib
-/// still reads.
+/// does not honour: repositories are opened with an explicit environment
+/// (`plumbing::repo_options`: empty, `GIT_SSH=ssh` pinned), so the transport
+/// runs the `ssh` binary from `PATH` (OpenSSH on Linux/macOS, the Windows
+/// OpenSSH client or Git for Windows) with the key wired through
+/// `~/.ssh/config`, even if grit-lib's defaults change. `core.sshCommand` in
+/// the clone's config is the one override grit-lib still reads.
 const IGNORED_SSH_OVERRIDES: [&str; 2] = ["GIT_SSH", "GIT_SSH_COMMAND"];
 
 /// The [`IGNORED_SSH_OVERRIDES`] that `var` reports as set and non-empty.
@@ -67,6 +67,17 @@ fn ignored_ssh_overrides(var: impl Fn(&str) -> Option<String>) -> Vec<&'static s
         .into_iter()
         .filter(|name| var(name).is_some_and(|value| !value.is_empty()))
         .collect()
+}
+
+/// Warn about each variable of [`IGNORED_SSH_OVERRIDES`] that `var` reports
+/// set and non-empty.
+fn warn_ignored_overrides(var: impl Fn(&str) -> Option<String>) {
+    for name in ignored_ssh_overrides(var) {
+        warn!(
+            "{name} is set but ignored: sigmacatch runs the `ssh` binary; \
+             set git.ssh_key_path or use ~/.ssh/config instead"
+        );
+    }
 }
 
 /// Ensure `~/.ssh/config` disables host-key verification and points to the
@@ -86,12 +97,7 @@ fn ignored_ssh_overrides(var: impl Fn(&str) -> Option<String>) -> Vec<&'static s
 pub fn ensure_ssh_host_config(ssh_key_path: Option<&str>) -> crate::Result<()> {
     // `var_os`: a non-UTF-8 value is still an override the user set.
     let set = |name: &str| std::env::var_os(name).map(|v| v.to_string_lossy().into_owned());
-    for name in ignored_ssh_overrides(set) {
-        warn!(
-            "{name} is set but ignored: sigmacatch runs the `ssh` binary; \
-             set git.ssh_key_path or use ~/.ssh/config instead"
-        );
-    }
+    warn_ignored_overrides(set);
     let home = std::env::var("USERPROFILE")
         .or_else(|_| std::env::var("HOME"))
         .unwrap_or_default();
@@ -250,6 +256,84 @@ mod tests {
             ignored_ssh_overrides(env(&[("GIT_SSH_COMMAND", "ssh -v"), ("GIT_SSH", "plink")])),
             ["GIT_SSH", "GIT_SSH_COMMAND"]
         );
+    }
+
+    /// A subscriber that records the formatted `message` field of every
+    /// event, without a subscriber crate.
+    struct CaptureSubscriber(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+    struct CaptureMessages<'a>(&'a std::sync::Mutex<Vec<String>>);
+
+    impl tracing::field::Visit for CaptureMessages<'_> {
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            if field.name() == "message" {
+                self.0.lock().unwrap().push(format!("{value:?}"));
+            }
+        }
+
+        fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+            if field.name() == "message" {
+                self.0.lock().unwrap().push(value.to_string());
+            }
+        }
+    }
+
+    impl tracing::Subscriber for CaptureSubscriber {
+        fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+            true
+        }
+
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+
+        fn event(&self, event: &tracing::Event<'_>) {
+            event.record(&mut CaptureMessages(&self.0));
+        }
+
+        fn enter(&self, _: &tracing::span::Id) {}
+
+        fn exit(&self, _: &tracing::span::Id) {}
+    }
+
+    #[test]
+    fn test_ensure_ssh_host_config_warns_for_ignored_overrides() {
+        let messages = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let set = |name: &str| match name {
+            "GIT_SSH" => Some("plink".to_string()),
+            "GIT_SSH_COMMAND" => Some("ssh -v".to_string()),
+            _ => None,
+        };
+        tracing::subscriber::with_default(CaptureSubscriber(messages.clone()), || {
+            warn_ignored_overrides(set)
+        });
+        let messages = messages.lock().unwrap();
+        assert_eq!(messages.len(), 2, "{messages:?}");
+        assert!(
+            messages
+                .iter()
+                .any(|m| m.contains("GIT_SSH is set but ignored")),
+            "{messages:?}"
+        );
+        assert!(
+            messages
+                .iter()
+                .any(|m| m.contains("GIT_SSH_COMMAND is set but ignored")),
+            "{messages:?}"
+        );
+    }
+
+    #[test]
+    fn test_warn_ignored_overrides_is_silent_without_the_variables() {
+        let messages = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        tracing::subscriber::with_default(CaptureSubscriber(messages.clone()), || {
+            warn_ignored_overrides(|_| None)
+        });
+        assert!(messages.lock().unwrap().is_empty());
     }
 
     #[test]
