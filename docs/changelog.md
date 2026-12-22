@@ -7,17 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.2] - 2026-12-22
+
+### Added
+
+- Documentation: ten interactive Archify diagrams (system overview, collector contract, Linux sources, macOS backends, ETW sessions, driver protocol, release pipeline, regression lifecycle, validator pipeline, git lifecycle) and a documentation review fixing stale facts, links and page titles. (#232)
+
 ### Changed
 
 - The git transport pins `GIT_SSH=ssh` in the explicit environment it hands grit-lib, and default-branch discovery runs through the same repository instead of capturing the process environment: `GIT_SSH` and `GIT_SSH_COMMAND` stay ignored even if grit-lib's defaults change; `core.sshCommand` in the clone's config still wins. The push and clone tests talk to `git://127.0.0.1:1` instead of spawning `ssh` with the user's config. (#223)
-- Windows: the kernel driver availability is evaluated once per run, so the logged collection mode and the sources started agree. (#223)
+- Windows: the kernel driver availability is evaluated once per run, so `CollectorKind::mode()` reports the same sources that are started. (#223)
 - `regressiondata-check`: `run` returns the process exit code instead of exiting itself; `main` exits with it. (#223)
 - Workspace reorganisation, no change to captures or regression data (#200): every workspace crate lives under `crates/`, keeping its group (`crates/sigmacatch`, `crates/common/*`, `crates/detection`, `crates/runner`, `crates/collector/*`, `crates/persist/*`, `crates/tools/*`); `sensor/` (outside the workspace) and the `regression-check` action stay at the root, and the replayed test corpus `sigma_rules_test/` becomes `tests/sigma-rules/` (#221). `regressiondata-check` is its own package, `sigmacatch-regressiondata-check` (`crates/tools/regressiondata-check`; build it with `-p sigmacatch-regressiondata-check`); a new `sigmacatch-sysmon-format` crate (`crates/common/sysmon-format`) holds the Sysmon field renderings every input shared (RFC 3339 times, hex, community ID, DNS type names); `CollectorKind` moves to `sigmacatch_core::types`, so the `evtx` and `macos` inputs no longer depend on the runner; `sigmacatch-repo` and `sigmacatch-output-evtx` no longer depend on `sigma-regression`; shared third-party versions live in `[workspace.dependencies]`; the binary's library exposes one path per item (`sigmacatch::runner` is the runner crate). The largest files are split by concern and their unit tests moved to `tests.rs` files; the runner's tests share one fake input in `crates/runner/tests/`.
 - Three of the longest functions are split into named steps, with no change to their output: rule loading (`SigmahqRules::new_from_path_with_correlations`), correlation capture (`add_correlation`) and the eBPF input's ring buffer loop, whose record decoding is now unit-tested. (#221)
 - The argv is parsed once, in `main`: every input reaches the runner through `run_with_cli` (the Windows orchestrator, `--evtx` and macOS called `parse_args` a second time). (#200)
 - Windows: the Event Log collector and the process sources (ETW, kernel sensor) merge through the runner's `FanIn`, like the Linux inputs: a source that stops with an error is logged with its name as soon as it stops, while the others keep running; an ETW source that failed to start was not reported before. (#200)
 - `FanIn` runs its sources in a `JoinSet`: aborting it at the end of a run (the final flush's stop timeout) also aborts every source, where the Linux sources used to keep running detached. (#200)
-- `ensure_ssh_host_config` warns when `GIT_SSH` or `GIT_SSH_COMMAND` is set: sigmacatch opens its repositories with an empty environment, so grit-lib never sees them. `core.sshCommand` in the clone's `.git/config` is still honoured. (#200)
+- `ensure_ssh_host_config` warns when `GIT_SSH` or `GIT_SSH_COMMAND` is set: sigmacatch opens its repositories with an explicit environment that omits them, so grit-lib never sees them. `core.sshCommand` in the clone's `.git/config` is still honoured. (#200)
 
 ### Fixed
 
