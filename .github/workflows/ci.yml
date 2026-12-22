@@ -78,6 +78,14 @@ jobs:
           # only after this one succeeds.
           shared-key: linux
       - run: cargo fmt --check
+      # The release workflow publishes the tag's changelog section as the
+      # release notes; pin that script's contract on a released version.
+      - name: Release notes script
+        run: |
+          notes="$(.github/scripts/release-notes.sh 0.10.1)"
+          printf '%s\n' "$notes"
+          test -n "$(printf '%s' "$notes" | tr -d '[:space:]')"
+          ! printf '%s\n' "$notes" | grep -q '^## \['
       # Lint the Linux collectors, not just the `winevt` stub the default
       # feature selects on Linux.
       - run: >
