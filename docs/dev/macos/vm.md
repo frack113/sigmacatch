@@ -125,12 +125,12 @@ look like the same symptom, which is why all three are written down:
    store and reinitialises NVRAM on **every** boot, so OpenCore can never
    keep its default entry and every cold start falls back to the picker.
 
-   The varstore is kept **outside** the git clone so QEMU's writes never
-   dirty OSX-KVM:
+   The varstore is kept **outside** the git clone, next to the other VMs'
+   NVRAM, so QEMU's writes never dirty OSX-KVM:
 
    ```sh
    qemu-img convert -O raw /usr/share/edk2/ovmf/OVMF_VARS_4M.qcow2 \
-     ovmf-vars-4m.fd     # 540672 bytes, outside the git clone
+     ../nvram/macos_VARS_4M.fd     # 540672 bytes, outside the git clone
    # boot script: -drive if=pflash,format=raw,file="$OVMF_VARS"
    ```
 
@@ -140,7 +140,7 @@ look like the same symptom, which is why all three are written down:
    comes back on the next cold start. After that, cold starts go straight to
    the Apple logo.
 
-   Rollback to a virgin NVRAM: delete `ovmf-vars-4m.fd`, re-run the
+   Rollback to a virgin NVRAM: delete `nvram/macos_VARS_4M.fd`, re-run the
    `qemu-img convert` above; the next boot needs one manual selection again.
    On the guest side, `sudo nvram -d <var>` removes a variable.
 
