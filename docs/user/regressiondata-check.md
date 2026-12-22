@@ -12,6 +12,17 @@ one file it reads besides the Sigma root is optional: when the root holds a
 the way the collector did when it captured them; every other key is ignored.
 A SigmaHQ clone has none, so its `|expand` rules stay rejected.
 
+## Validation pipeline
+
+<!-- markdownlint-disable MD033 -->
+<iframe src="../media/interactive/validator-pipeline.html?embed=1" loading="lazy"
+        title="regressiondata-check pipeline, interactive (Flow + Live)"
+        style="display:block;width:100%;aspect-ratio:1205/694;border:0;margin:0 auto"></iframe>
+<!-- markdownlint-enable MD033 -->
+
+*Load rules leniently, validate references and shapes, replay each sample, then
+report statuses and exit codes.*
+
 ## Get it
 
 Each release attaches a static Linux x86-64 build, `regressiondata-check`
@@ -56,8 +67,9 @@ regressiondata-check [--json | --github] [--ignore] [--path <DIR>]
 
 Deep validation of all regression data in the sigma root's `regression_data/`
 (`./sigma/regression_data` by default). Entries are parsed according to their
-`LogType`: `.evtx` via `evtx_reader::parse_evtx_bytes`, `.log` via the auditd
-parser, JSON/NDJSON via a stream deserializer. JSON events re-inject the Linux
+`LogType`: `.evtx` via `evtx_reader::parse_evtx_bytes`, `.log` as RFC3164 syslog
+lines when the sample is syslog (plain or Sysmon-for-Linux XML) and as auditd
+records otherwise, JSON/NDJSON via a stream deserializer. JSON events re-inject the Linux
 logsource (`auditd` or `sysmon`) instead of the Windows default. The `Raw`
 logtype is skipped.
 
@@ -140,7 +152,7 @@ regressiondata-check --path .
 
 ```json
 {
-  "version": "0.10.0",
+  "version": "0.10.2",
   "total": 202,
   "passed": 200,
   "skipped": 0,
@@ -246,7 +258,7 @@ chmod +x regressiondata-check
 ./regressiondata-check --path .
 ```
 
-Release tags carry the `v` prefix (`v0.10.0`). Take the digest from the
+Release tags carry the `v` prefix (`v0.10.2`). Take the digest from the
 release's `regressiondata-check.sha256` once, when you pin the version.
 
 ## Parity with the SigmaHQ runner

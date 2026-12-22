@@ -36,9 +36,11 @@ the stock Sysmon rules match unchanged. They carry no `EventRecordID`, which is
 what makes the EVTX format take the pure-Rust writer instead of `EvtExportLog`
 (the channel does not exist in the Event Log). Each input crate owns its gates;
 `crates/sigmacatch/src/orchestrators/mod.rs` only aliases them, and the orchestrator is
-`crates/sigmacatch/src/orchestrators/windows.rs` (`mode` is `windows winevt`,
-`windows winevt+etw`, or `windows winevt+driver` / `windows winevt+driver+etw`
-when the sensor is loaded).
+`crates/sigmacatch/src/orchestrators/windows.rs`: its `CollectorKind::mode()`
+names `windows winevt` without the `etw` feature, `windows winevt+etw` with ETW
+and no loaded driver, and `windows winevt+driver+etw` when the sensor is loaded.
+The selection table is the pure `select_sources()` in
+`windows_selection.rs`.
 
 The ETW path needs an **elevated token** (`SeSystemProfilePrivilege`); without
 it the source fails with a warning and the channels keep running. The driver

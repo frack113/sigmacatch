@@ -24,6 +24,18 @@ Windows kernel driver, with their own toolchains), `regression-check/` (the
 published GitHub Action), `tests/sigma-rules/` (the replayed test corpus) and
 `docs/`.
 
+## System overview
+
+<!-- markdownlint-disable MD033 -->
+<iframe src="../media/interactive/system-overview.html?embed=1" loading="lazy"
+        title="System overview, interactive (Flow + Live)"
+        style="display:block;width:100%;aspect-ratio:1420/749;border:0;margin:0 auto"></iframe>
+<!-- markdownlint-enable MD033 -->
+
+*One binary dispatches four inputs through a runner, the engine and the
+regression writer into the sigma clone; the fork receives the branch only when
+push is enabled.*
+
 ## An event's life
 
 <!-- markdownlint-disable MD033 -->

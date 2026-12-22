@@ -89,7 +89,7 @@ Measured in the VM (`reg add` SZ/DWORD/BINARY, `reg delete /v`, `reg delete /f`)
 ```
 
 End-to-end in the VM, with the driver **and** the main session running
-(`mode: windows winevt+driver+etw`): three local probe rules — one on
+(the `windows winevt+driver+etw` selection): three local probe rules — one on
 `registry_set` requiring both `TargetObject|contains: 'sigmacatch-e2e'` and
 `Details|contains: 'cmd.exe /c calc'`, one on `network_connection` port 80,
 one on `dns_query` for `www.github.com` — each matched (`match_count: 1`) and

@@ -70,13 +70,13 @@ nav:
       - Driver events: dev/windows/driver-events.md
       - Sysmon coverage: dev/windows/coverage.md
       - Measurements: dev/windows/evidence.md
-      - Dev VM: dev/windows/vm.md
-    - Mac telemetry:
+      - Windows dev VM: dev/windows/vm.md
+    - macOS telemetry:
       - Overview: dev/macos/index.md
-      - Dev VM: dev/macos/vm.md
+      - macOS dev VM: dev/macos/vm.md
     - Linux telemetry:
       - Overview: dev/linux/index.md
-      - Dev VM: dev/linux/vm.md
+      - Linux dev VM: dev/linux/vm.md
     - Pipeline: dev/pipeline.md
     - Design Notes: dev/design-notes.md
     - Build: dev/build.md

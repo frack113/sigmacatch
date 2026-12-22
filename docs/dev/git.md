@@ -8,6 +8,17 @@ run through **grit-lib** (pure Rust) in the `sigmacatch-repo` crate
 binary on PATH. The configuration keys for every step live in
 [config.md](../user/config.md#git).
 
+## Lifecycle at a glance
+
+<!-- markdownlint-disable MD033 -->
+<iframe src="../media/interactive/git-lifecycle.html?embed=1" loading="lazy"
+        title="SigmaHQ clone, branches and commits, interactive (Flow + Live)"
+        style="display:block;width:100%;aspect-ratio:1126/724;border:0;margin:0 auto"></iframe>
+<!-- markdownlint-enable MD033 -->
+
+*Startup prepares the clone and the skip set, capture commits per rule, and push
+is opt-in; a failed commit or push rolls back to the pre-batch tip.*
+
 ## Transport: SSH only
 
 Every clone, fetch and push runs over SSH through the system `ssh` binary.
@@ -27,9 +38,12 @@ Windows and executed directly.
 - A missing `ssh` binary (Windows without OpenSSH) or a key not accepted by
   GitHub **aborts the run** with the exact cause — there is no fallback.
 - `GIT_SSH` and `GIT_SSH_COMMAND` are not honoured: sigmacatch opens its
-  repositories with an empty environment, so grit-lib never sees them, and a
-  warning names the variable when one is set. `core.sshCommand` in the
-  clone's `.git/config` is read from the repository and still replaces `ssh`.
+  repositories with an explicit environment (empty, with `GIT_SSH=ssh` pinned in
+  `plumbing::repo_options`), so grit-lib never sees them and always runs the
+  `ssh` program from `PATH`; a warning names the variable when one is set.
+  Default-branch discovery (`Remote::list_refs`) passes that same repository, so
+  it is pinned too. `core.sshCommand` in the clone's `.git/config` is read from
+  the repository and still replaces `ssh`.
 
 When `git.ssh_key_path` is set, every regression commit is signed with
 pure-Rust ed25519 (`ssh-key`); the `gpgsig` header reproduces

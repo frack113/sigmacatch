@@ -138,9 +138,11 @@ supplies what only user mode can observe (network connections, DNS, WMI,
 registry create/set/delete, image/driver unload).
 
 ETW needs an **elevated token** (`SeSystemProfilePrivilege`): without it the
-ETW sessions fail, the failure is logged as a warning and the Event Log
-channels keep running. The Sysmon-schema events are published under the
+ETW source fails, the fan-in logs the failure as a warning and the Event Log
+channels keep running. In the driver build the ETW main session is its own
+source (network, DNS, WMI, registry create/set, unloads), so its failure fails
+that source the same way. The Sysmon-schema events are published under the
 `sigmacatch` provider / `sigmacatch/Operational` channel, so stock Sysmon
 rules (`service: sysmon`) match unchanged — the coverage comparison is
 [Sysmon vs sigmacatch](../dev/windows/coverage.md), the implementation
-notes are [Windows without Sysmon](../dev/windows/index.md).
+notes are [Windows telemetry](../dev/windows/index.md).

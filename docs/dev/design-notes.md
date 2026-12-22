@@ -41,10 +41,13 @@ only when its initial drain found the channel empty, and "still alive — 0 new 
 idle 60 s cycle; a busy channel logs neither. The collector logs a `warn!` when events are
 fetched but dropped at render/parse. On Windows the driver is probed once at startup by
 `etw_driver::is_available()`: it opens the device, compares the protocol version, and logs the
-outcome — `info!` when no kernel sensor is loaded, `warn!` on a protocol mismatch. The producer
-repeats the check defensively, but it is only spawned after a `true` answer, so the probe is where
-the message comes from; a failed ETW session degrades to the remaining sources with a `warn!`
-(never a hard exit).
+outcome — `info!` when no kernel sensor is loaded, `warn!` on a protocol mismatch. The probe runs
+lazily at build time (after the logger is initialised) and its answer is cached for the run. The
+producer repeats the check defensively, but it is only spawned after a `true` answer, so the probe
+is where the message comes from. Next to the process session the ETW main session stays optional
+and a failure is a `warn!`; in `main_only` mode (driver loaded) it is the whole source, so its
+failure is returned: the fan-in logs it and the remaining sources keep running. When every source
+has failed, a live run now stops with that error after the final flush instead of idling.
 The Linux collectors detect tail-file rotation (inode change) and re-open
 the file; the builtin syslog collector excludes lines tagged `sysmon` to avoid double
 capture (handled by the dedicated Sysmon-for-Linux collector).

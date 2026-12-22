@@ -10,7 +10,9 @@ Windows pipeline. No Sysmon, no driver.
 
 ```text
 crates/collector/etw/src/         # sigmacatch-input-etw
-└── lib.rs            # sessions + callback loop (the ebpf.rs analogue)
+├── lib.rs            # sessions + callback loop (the ebpf.rs analogue)
+├── router.rs         # main-session record routing (before TDH)
+└── session.rs        # TraceSession properties, providers, trace consumer
 
 crates/collector/etw-common/src/  # sigmacatch-input-etw-common
 ├── etw_event.rs      # TDH property → typed fields
@@ -38,6 +40,17 @@ The driver client (`sigmacatch-input-etw-driver`), the shared helpers in
 `sigmacatch-input-etw-common` and the kernel crate are in
 [Kernel driver](driver.md).
 
+## Sessions, routing and enrichment
+
+<!-- markdownlint-disable MD033 -->
+<iframe src="../../media/interactive/etw-sessions.html?embed=1" loading="lazy"
+        title="ETW sessions, routing and enrichment, interactive (Flow + Live)"
+        style="display:block;width:100%;aspect-ratio:1239/564;border:0;margin:0 auto"></iframe>
+<!-- markdownlint-enable MD033 -->
+
+*The process session triggers a live-process read; the main session routes
+records before TDH decoding and enriches them for the Sysmon renderer.*
+
 ## Session design
 
 From Rustinel's findings (each a numbered regression in their repo), adapted to
@@ -52,10 +65,12 @@ our mission:
 
 ## Inherited invariants
 
-Each is a bug Rustinel fixed the hard way. None of them is encoded as a test in
-this crate: `crates/collector/etw` is a single `lib.rs` with no test module (the unit
-tests live in `etw-common`), so the invariants below are held by the code and
-review, not by an assertion:
+Each is a bug Rustinel fixed the hard way. Most of them are held by the code and
+review rather than by a test: `crates/collector/etw` now has `lib.rs`,
+`router.rs` and `session.rs`, and `session.rs` tests the properties blob
+`StartTraceW` receives (`trace_properties_layout_holds_header_and_name`); the
+unit tests for the mappings live in `etw-common`. The invariants below stay
+checked by the measurements in [Measurements](evidence.md):
 
 1. **Buffer sizing** (#312): `ferrisetw`'s defaults lost 12-60 % of process
    starts under a fork tree. We set buffer size/count explicitly.

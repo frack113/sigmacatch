@@ -43,6 +43,17 @@ The `sysmon` and `ebpf` features add a dedicated collector:
   `product:linux, service:sysmon` via channel `Linux-Sysmon/Operational`. Read-only, no
   Aya dependency.
 
+## From sources to the engine
+
+<!-- markdownlint-disable MD033 -->
+<iframe src="../../media/interactive/linux-telemetry-flow.html?embed=1" loading="lazy"
+        title="Linux sources and the shared tail, interactive (Flow + Live)"
+        style="display:block;width:100%;aspect-ratio:1068/626;border:0;margin:0 auto"></iframe>
+<!-- markdownlint-enable MD033 -->
+
+*Four independent inputs behind source guards: three share the tail driver, eBPF
+renders JSON, and `FanIn` merges the selected sources.*
+
 ## Shared tail driver
 
 The `sigmacatch-input-tail` crate (`crates/collector/tail/src/lib.rs`) is the

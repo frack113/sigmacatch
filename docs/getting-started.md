@@ -41,7 +41,7 @@ The release binaries, their `.sha256` and the Sigstore bundles are described in
 
 ## What you need
 
-- **Rust 1.97.1+** (2024 edition, required by rsigma 0.30; the workspace declares `rust-version`). Building Windows from Linux additionally
+- **Rust 1.97.1+** (2024 edition, required by rsigma 0.31; the workspace declares `rust-version`). Building Windows from Linux additionally
   needs `cargo install cargo-xwin`.
 - **A GitHub account with an SSH key and a fork of
   [SigmaHQ/sigma](https://github.com/SigmaHQ/sigma)** — sigmacatch pushes
@@ -53,7 +53,7 @@ The release binaries, their `.sha256` and the Sigstore bundles are described in
   - **Windows** — admin rights are required for the `Security` and `System`
     channels; the other channels work without. Sysmon is **not** required: the
     `etw` feature captures the same telemetry natively (see
-    [Windows without Sysmon](dev/windows/index.md)). The kernel driver is the
+    [Windows telemetry](dev/windows/index.md)). The kernel driver is the
     Kernel lab path, never a requirement.
   - **Linux** — an auditd log at `/var/log/audit/audit.log` and/or the
     standard syslog files, readable by the user running sigmacatch: root, or
@@ -63,7 +63,7 @@ The release binaries, their `.sha256` and the Sigstore bundles are described in
   - **macOS** — a macOS host (the executable cannot be linked from Linux).
     The Endpoint Security collector runs as root and uses Apple's `eslogger`
     on a stock machine — no entitlement needed. See
-    [macOS support](dev/macos/index.md).
+    [macOS telemetry](dev/macos/index.md).
 
 ## 1. Build
 
@@ -148,4 +148,4 @@ pass/fail summary (exit 1 on any failure). Full reference:
 - [Configuration](user/config.md) — every `config.yaml` key
 - [Troubleshooting](user/troubleshooting.md) — when the run refuses to go
 - [regressiondata-check](user/regressiondata-check.md) — validate what was produced
-- [Windows without Sysmon](dev/windows/index.md) — ETW and kernel-driver telemetry
+- [Windows telemetry](dev/windows/index.md) — ETW and kernel-driver telemetry

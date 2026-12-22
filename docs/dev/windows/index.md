@@ -1,4 +1,4 @@
-# Windows telemetry without Sysmon
+# Windows telemetry
 
 A native Windows collector that replaces Sysmon on hosts that do not have it,
 mirroring the Linux eBPF collector. It emits the Sysmon event ids plus the

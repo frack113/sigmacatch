@@ -6,11 +6,12 @@ enforces when it replays every stored event through the detection engine.
 
 ## rule_id consistency
 
-The same UUID must appear in `rules[0].id` of `info.yml` and in the name of every
-data file sigmacatch generates for it. The link itself runs the other way: an
-entry names the rule(s) it tests by `id`, and the rule declares nothing. A
-`rules[].id` no loaded rule answers to is a hard failure — the test cannot be
-attributed, so nothing about it can be trusted.
+`rules[].id` in `info.yml` names the rule under test; the rule itself declares
+nothing. A `rules[].id` no loaded rule answers to is a hard failure — the test
+cannot be attributed, so nothing about it can be trusted. sigmacatch names the
+files it generates `<rule_id>.<ext>` from that id, but the name is only a
+convention: validation never compares a file name to the UUID, only `path`
+matters (see [Naming validation](#naming-validation)).
 
 ## Completeness
 
