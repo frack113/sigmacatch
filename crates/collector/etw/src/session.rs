@@ -230,6 +230,45 @@ pub struct TraceSession {
     handle: CONTROLTRACE_HANDLE,
 }
 
+/// Build the `EVENT_TRACE_PROPERTIES` blob handed to `StartTraceW` and
+/// `ControlTraceW`: the header, then the UTF-16 logger name at
+/// `LoggerNameOffset`, in an 8-byte aligned allocation. Windows is handed a
+/// buffer that must hold the header and the logger name. Pad it like the
+/// reference implementation does: a buffer that is exactly the string bytes
+/// makes the session start but misbehave.
+fn build_trace_properties(name_wide: &[u16], config: SessionConfig) -> Vec<u64> {
+    let properties_size = size_of::<EVENT_TRACE_PROPERTIES>();
+    let total = properties_size + std::mem::size_of_val(name_wide) + NAME_PADDING;
+    let mut properties = vec![0u64; total.div_ceil(size_of::<u64>())];
+    let props = properties.as_mut_ptr().cast::<EVENT_TRACE_PROPERTIES>();
+
+    // SAFETY: the allocation is at least `total` bytes and 8-byte aligned,
+    // so the header fits and the name can follow it.
+    unsafe {
+        let header = &mut *props;
+        header.Wnode.BufferSize = total as u32;
+        header.Wnode.Flags = WNODE_FLAG_TRACED_GUID;
+        // QPC timestamps (the reference implementation's choice); the
+        // conversion to UTC happens in the decoder.
+        header.Wnode.ClientContext = 1;
+        header.BufferSize = config.buffer_kb;
+        header.MinimumBuffers = config.min_buffers;
+        header.MaximumBuffers = config.max_buffers;
+        // Single global buffer stream instead of per-processor buffers:
+        // event order is load-bearing (path pairing), and this is also what
+        // the reference consumer uses.
+        header.LogFileMode = EVENT_TRACE_REAL_TIME_MODE | EVENT_TRACE_NO_PER_PROCESSOR_BUFFERING;
+        header.FlushTimer = 1;
+        header.LoggerNameOffset = properties_size as u32;
+        ptr::copy_nonoverlapping(
+            name_wide.as_ptr().cast::<u8>(),
+            properties.as_mut_ptr().cast::<u8>().add(properties_size),
+            std::mem::size_of_val(name_wide),
+        );
+    }
+    properties
+}
+
 impl TraceSession {
     /// Start a realtime user-mode (manifest provider) session.
     pub fn start(name: &str, config: SessionConfig) -> Result<Self> {
@@ -239,39 +278,8 @@ impl TraceSession {
         Self::stop_orphan(name);
 
         let name_wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
-        let properties_size = size_of::<EVENT_TRACE_PROPERTIES>();
-        // Windows is handed a buffer that must hold the header and the logger
-        // name. Pad it like the reference implementation does: a buffer that
-        // is exactly the string bytes makes the session start but misbehave.
-        let total = properties_size + name_wide.len() * size_of::<u16>() + NAME_PADDING;
-        let mut properties = vec![0u64; total.div_ceil(size_of::<u64>())];
+        let mut properties = build_trace_properties(&name_wide, config);
         let props = properties.as_mut_ptr().cast::<EVENT_TRACE_PROPERTIES>();
-
-        // SAFETY: the allocation is at least `total` bytes and 8-byte
-        // aligned, so the header fits and the name can follow it.
-        unsafe {
-            let header = &mut *props;
-            header.Wnode.BufferSize = total as u32;
-            header.Wnode.Flags = WNODE_FLAG_TRACED_GUID;
-            // QPC timestamps (the reference implementation's choice); the
-            // conversion to UTC happens in the decoder.
-            header.Wnode.ClientContext = 1;
-            header.BufferSize = config.buffer_kb;
-            header.MinimumBuffers = config.min_buffers;
-            header.MaximumBuffers = config.max_buffers;
-            // Single global buffer stream instead of per-processor buffers:
-            // event order is load-bearing (path pairing), and this is also
-            // what the reference consumer uses.
-            header.LogFileMode =
-                EVENT_TRACE_REAL_TIME_MODE | EVENT_TRACE_NO_PER_PROCESSOR_BUFFERING;
-            header.FlushTimer = 1;
-            header.LoggerNameOffset = properties_size as u32;
-            ptr::copy_nonoverlapping(
-                name_wide.as_ptr().cast::<u8>(),
-                properties.as_mut_ptr().cast::<u8>().add(properties_size),
-                name_wide.len() * size_of::<u16>(),
-            );
-        }
 
         let mut handle = CONTROLTRACE_HANDLE::default();
         // SAFETY: properties blob and name are valid for the call.
@@ -697,5 +705,53 @@ impl Drop for RunningSession {
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trace_properties_layout_holds_header_and_name() {
+        let name: Vec<u16> = "sigmacatch-main"
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        let config = SessionConfig::MAIN;
+        let blob = build_trace_properties(&name, config);
+        let properties_size = size_of::<EVENT_TRACE_PROPERTIES>();
+        let expected = properties_size + name.len() * size_of::<u16>() + NAME_PADDING;
+        assert_eq!(
+            blob.len() * size_of::<u64>(),
+            expected.div_ceil(size_of::<u64>()) * size_of::<u64>()
+        );
+
+        // SAFETY: `blob` holds at least one `EVENT_TRACE_PROPERTIES` header,
+        // 8-byte aligned, written by `build_trace_properties`.
+        let header = unsafe { &*blob.as_ptr().cast::<EVENT_TRACE_PROPERTIES>() };
+        assert_eq!(header.Wnode.BufferSize as usize, expected);
+        assert_eq!(header.Wnode.Flags, WNODE_FLAG_TRACED_GUID);
+        assert_eq!(header.Wnode.ClientContext, 1);
+        assert_eq!(header.BufferSize, config.buffer_kb);
+        assert_eq!(header.MinimumBuffers, config.min_buffers);
+        assert_eq!(header.MaximumBuffers, config.max_buffers);
+        assert_eq!(
+            header.LogFileMode,
+            EVENT_TRACE_REAL_TIME_MODE | EVENT_TRACE_NO_PER_PROCESSOR_BUFFERING
+        );
+        assert_eq!(header.FlushTimer, 1);
+        assert_eq!(header.LoggerNameOffset as usize, properties_size);
+
+        // SAFETY: reading the initialized allocation as bytes.
+        let bytes = unsafe {
+            std::slice::from_raw_parts(blob.as_ptr().cast::<u8>(), blob.len() * size_of::<u64>())
+        };
+        let name_bytes = &bytes[properties_size..properties_size + name.len() * 2];
+        let units: Vec<u16> = name_bytes
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        assert_eq!(units, name);
     }
 }
