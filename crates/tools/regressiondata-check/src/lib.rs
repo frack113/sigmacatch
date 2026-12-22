@@ -59,11 +59,12 @@ use crate::report::{
 
 /// Run the checker on `args` (the process argv, program name first).
 ///
-/// Prints the report and exits the process with status 1 when a check fails
-/// or `--path` has no usable value, and 2 on any other usage error (an
-/// unknown flag, `--json` with `--github`); returns `Ok` when every check
-/// passed (or after `--help` / `--version`).
-pub fn run(args: Vec<String>) -> anyhow::Result<()> {
+/// Prints the report and returns the process exit code: 1 when a check fails
+/// or `--path` has no usable value, 2 on any other usage error (an unknown
+/// flag, `--json` with `--github`), 0 when every check passed (or after
+/// `--help` / `--version`). Errors loading the rules or the regression data
+/// are returned as `Err`; the binary exits on both.
+pub fn run(args: Vec<String>) -> anyhow::Result<std::process::ExitCode> {
     let mut json_output = false;
     let mut github_output = false;
     let mut ignore_invalid = false;
@@ -77,27 +78,27 @@ pub fn run(args: Vec<String>) -> anyhow::Result<()> {
             "--path" => {
                 if i + 1 >= args.len() {
                     eprintln!("Missing value for --path\n\n{HELP}");
-                    std::process::exit(1);
+                    return Ok(std::process::ExitCode::from(1));
                 }
                 i += 1;
                 let value = args[i].as_str();
                 if value.is_empty() || value.starts_with('-') {
                     eprintln!("Invalid value for --path: expected a directory path\n\n{HELP}");
-                    std::process::exit(1);
+                    return Ok(std::process::ExitCode::from(1));
                 }
                 sigma_path = PathBuf::from(value);
             }
             "--help" | "-h" => {
                 println!("{HELP}");
-                return Ok(());
+                return Ok(std::process::ExitCode::SUCCESS);
             }
             "--version" | "-V" => {
                 println!("regressiondata-check {VERSION}");
-                return Ok(());
+                return Ok(std::process::ExitCode::SUCCESS);
             }
             other => {
                 eprintln!("Unknown argument: {other}\n\n{HELP}");
-                std::process::exit(2);
+                return Ok(std::process::ExitCode::from(2));
             }
         }
         i += 1;
@@ -106,7 +107,7 @@ pub fn run(args: Vec<String>) -> anyhow::Result<()> {
     // for the payload alone.
     if json_output && github_output {
         eprintln!("--json and --github cannot be combined\n\n{HELP}");
-        std::process::exit(2);
+        return Ok(std::process::ExitCode::from(2));
     }
 
     // Correlations are loaded for replay; the checker has no capture limits
@@ -160,7 +161,7 @@ pub fn run(args: Vec<String>) -> anyhow::Result<()> {
                 ))
             );
         }
-        std::process::exit(1);
+        return Ok(std::process::ExitCode::from(1));
     }
 
     // SigmaHQ/sigma#6471 replaced the rule-side `regression_tests_path` with
@@ -401,8 +402,8 @@ pub fn run(args: Vec<String>) -> anyhow::Result<()> {
     }
 
     if !failed.is_empty() {
-        std::process::exit(1);
+        return Ok(std::process::ExitCode::from(1));
     }
 
-    Ok(())
+    Ok(std::process::ExitCode::SUCCESS)
 }
