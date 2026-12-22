@@ -6,7 +6,7 @@ Two macOS guests share this job, and neither is a gate — CI's `macos-latest`
 | Guest | Machine | Job | SSH |
 |---|---|---|---|
 | Tahoe on QEMU/KVM, this page | x86_64, host virtualisation | **builds, lints, tests** the `macos` feature and cross-builds arm64 | `127.0.0.1:2222` |
-| `mac-arm64` on `reims-ctl` | arm64, TCG-emulated, `reims-vgpu` | **runs** arm64 binaries and the Endpoint Security runtime | `127.0.0.1:2223` |
+| `mac-arm64` (local arm64 guest) | arm64, TCG-emulated, `reims-vgpu` | **runs** arm64 binaries and the Endpoint Security runtime | `127.0.0.1:2223` |
 
 One guest at a time: both take 8 vCPU, and the TCG guest competes with the
 host's KVM guest for the same cores. The x86_64 guest is the macOS analogue of
@@ -21,8 +21,8 @@ the [Windows dev VM](../windows/vm.md).
 - Disk: a 128 GiB `macos.qcow2` outside the project tree, with a qcow2 internal
   snapshot **`clean-install`** taken after provisioning (VM stopped,
   `qemu-img snapshot -c`).
-- Boot script `sigmacatch-macos-boot.sh` (8 GiB RAM, 8 vCPU, monitor on
-  `unix:/tmp/opencode/macos-monitor.sock`, SSH forward `tcp/2222 → 22`).
+- Boot script `sigmacatch-macos-boot.sh` (8 GiB RAM, 8 vCPU, monitor on a unix
+  socket, SSH forward `tcp/2222 → 22`).
 - A local guest account with an SSH key in `authorized_keys`.
 - **A Rust toolchain inside the guest**: `rustc`/`cargo` 1.100.0 on
   `stable-x86_64-apple-darwin`, Xcode CommandLineTools (Apple clang 21). The
@@ -62,13 +62,10 @@ TCG makes CPU-heavy builds slow; it also downloads a ~25 GB IPSW. UTM, Tart,
 VirtualBuddy and Anka need Apple Silicon for macOS guests; OSX-KVM and
 Docker-OSX are x86_64-only.
 
-The local `mac-arm64` VM, created with `reims-ctl` on this host, is that
-exception in practice: 8 vCPU, 12 GiB, one `reims-vgpu` display, its own
-`disk.img`/`aux.img` under `~/.local/share/reims-ctl/vms/mac-arm64`. It was
-created without an SSH forward; `reims-ctl set mac-arm64 --ssh-port 2223` adds
-one (2222 belongs to the x86_64 guest), and Remote Login still has to be
-enabled inside the guest (`System Settings > General > Sharing`, or `sudo
-systemsetup -setremotelogin on` from a Terminal).
+The local `mac-arm64` guest, created with `reims-ctl` on this host, is that
+exception in practice: 8 vCPU, 12 GiB, one `reims-vgpu` display, its own disk
+images in the tool's VM directory. Add an SSH forward on port 2223 (2222 belongs
+to the x86_64 guest) and enable Remote Login inside the guest (`System Settings > General > Sharing`, or `sudo systemsetup -setremotelogin on` from a Terminal).
 
 It has its own toolchain since 2026-11-29 — Command Line Tools (Apple clang
 21.0.0, installed with `softwareupdate -i "Command Line Tools for Xcode 27.2"`)

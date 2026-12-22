@@ -88,12 +88,12 @@ The driver was loaded and exercised end to end on the QEMU test VM.
 **Setup** — test-signing in the VM:
 
 1. Secure Boot **must be disabled at the firmware level**: boot QEMU with the
-   non-secure `OVMF_CODE_4M.qcow2` and a *fresh* non-secure
-   `OVMF_VARS_4M.qcow2` (the `sigmacatch-dev_VARS_nosecure.qcow2` nvram the
-   launcher uses). Keeping the secure-boot VARS with the non-secure CODE dumped
-   Windows into recovery (`minint-*`); a fresh VARS boots normally through the
-   `\EFI\Boot\bootx64.efi` fallback. The original nvram file is the revert
-   point.
+   non-secure `OVMF_CODE_4M.qcow2` and a *fresh* non-secure `OVMF_VARS_4M.qcow2`
+   (the maintainer's QEMU launcher keeps a dedicated non-secure nvram file for
+   the VM). Keeping the secure-boot VARS with the non-secure CODE dumped Windows
+   into recovery (`minint-*`); a fresh VARS boots normally through the
+   `\EFI\Boot\bootx64.efi` fallback. Keep the original nvram file as the
+   revert point.
 2. `bcdedit /set testsigning on` + reboot.
 3. Self-signed code-signing cert (`New-SelfSignedCertificate`) +
    `Set-AuthenticodeSignature` on the `.sys`.

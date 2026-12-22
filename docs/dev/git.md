@@ -27,9 +27,12 @@ Windows and executed directly.
 - A missing `ssh` binary (Windows without OpenSSH) or a key not accepted by
   GitHub **aborts the run** with the exact cause — there is no fallback.
 - `GIT_SSH` and `GIT_SSH_COMMAND` are not honoured: sigmacatch opens its
-  repositories with an empty environment, so grit-lib never sees them, and a
-  warning names the variable when one is set. `core.sshCommand` in the
-  clone's `.git/config` is read from the repository and still replaces `ssh`.
+  repositories with an explicit environment (empty, with `GIT_SSH=ssh` pinned in
+  `plumbing::repo_options`), so grit-lib never sees them and always runs the
+  `ssh` program from `PATH`; a warning names the variable when one is set.
+  Default-branch discovery (`Remote::list_refs`) passes that same repository, so
+  it is pinned too. `core.sshCommand` in the clone's `.git/config` is read from
+  the repository and still replaces `ssh`.
 
 When `git.ssh_key_path` is set, every regression commit is signed with
 pure-Rust ed25519 (`ssh-key`); the `gpgsig` header reproduces

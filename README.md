@@ -53,7 +53,7 @@ setup — is in [Getting started](docs/getting-started.md).
 - [Architecture](docs/dev/architecture.md),
 - [Windows telemetry without Sysmon](docs/dev/windows/index.md),
 - [Sysmon coverage](docs/dev/windows/coverage.md),
-- [macOS support](docs/dev/macos/index.md),
+- [macOS telemetry](docs/dev/macos/index.md),
 - [Build](docs/dev/build.md)
 
 ## Credits

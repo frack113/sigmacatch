@@ -6,7 +6,7 @@ input, selected by `crates/sigmacatch/src/main.rs` on macOS when the `macos` car
 feature is built in. It implements `CollectorKind` and `EventProducer` and
 runs through the [shared runner](../pipeline.md) like every other
 collector. The platform context (why Endpoint Security, the entitlement
-problem) is in [macOS support](../macos/index.md).
+problem) is in [macOS telemetry](../macos/index.md).
 
 ## Compilation gates
 

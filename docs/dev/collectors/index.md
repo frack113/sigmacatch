@@ -16,7 +16,8 @@ orchestrators, and `main.rs` picks the runtime input.
 ## The `CollectorKind` contract
 
 Every input implements
-`name()`/`mode()`/`channels()`/`build()`/`regression_format()`/`live_capture()`.
+`name()`/`mode()`/`channels()`/`build()`/`regression_format()`/`rule_product()`/
+`live_capture()`/`propagate_final_flush_error()`.
 The Linux inputs share a single `LinuxCollector`
 (`crates/sigmacatch/src/orchestrators/linux.rs`), the Windows inputs a single
 `WindowsCollector` (`crates/sigmacatch/src/orchestrators/windows.rs`), and the macOS input is

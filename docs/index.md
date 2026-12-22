@@ -11,7 +11,7 @@ regression data ready for SigmaHQ PRs.
 
 One collector binary named `sigmacatch` (plus the `regressiondata-check`
 validator): the inputs are selected at compile time by cargo features and at
-runtime by the `--evtx` argument (one-shot EVTX). Otherwise the Windows
+runtime by `--evtx` (one-shot EVTX) or `--inputs` (a Linux source subset). Otherwise the Windows
 collector runs the Event Log channels next to exactly one process source (the
 kernel driver when it is loaded, native ETW otherwise), and on Linux every
 compiled, available input runs in parallel.

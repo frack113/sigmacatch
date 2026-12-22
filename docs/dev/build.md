@@ -183,7 +183,7 @@ The release binary also includes the cross-platform `evtx` one-shot input, so
 
 `Backend::Auto` tries the native `endpoint-sec` client and falls back to
 Apple's `eslogger` when the binary is not entitled. On a stock machine with SIP
-enabled only the `eslogger` path works; see [macOS support](macos/index.md) for
+enabled only the `eslogger` path works; see [macOS telemetry](macos/index.md) for
 the AMFI findings and the live-VM results.
 
 The event model and the `eslogger` NDJSON parser are platform-independent and
