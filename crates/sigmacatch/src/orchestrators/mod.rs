@@ -14,6 +14,10 @@ pub use sigmacatch_input_winevt::channels;
 // Windows orchestrator: Event Log channels + kernel sensor or ETW.
 #[cfg(all(target_os = "windows", feature = "winevt"))]
 pub mod windows;
+// Its source-selection decision table, pure and testable on any host.
+#[cfg(feature = "winevt")]
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub(crate) mod windows_selection;
 // Native ETW collector (feature `etw`): no Sysmon, no driver. The session
 // layer is only meaningful on Windows.
 #[cfg(all(target_os = "windows", feature = "etw"))]

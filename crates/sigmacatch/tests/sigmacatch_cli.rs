@@ -207,6 +207,31 @@ fn evtx_missing_value_is_a_parse_error() {
     assert!(out.contains("requires a value"), "{out}");
 }
 
+/// With the `evtx` input compiled in, `--evtx <dir>` reaches the collector:
+/// the path is scanned (the file count names that directory) and `--dry-run`
+/// validates the rules without building the collector.
+#[cfg(feature = "evtx")]
+#[test]
+fn evtx_directory_is_forwarded_to_the_collector_on_dry_run() {
+    let tmp = fixture();
+    let evtx_dir = tmp.path().join("logs");
+    std::fs::create_dir_all(&evtx_dir).expect("mkdir logs");
+    let sample =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../common/core/tests/fixtures/sample.evtx");
+    std::fs::copy(&sample, evtx_dir.join("sample.evtx")).expect("copy sample.evtx");
+
+    let (code, out) = run_in(
+        tmp.path(),
+        &["--evtx", evtx_dir.to_str().unwrap(), "--dry-run"],
+    );
+    assert_eq!(code, 0, "evtx dry-run must pass: {out}");
+    assert!(
+        out.contains(&format!("Found 1 EVTX file(s) in {}", evtx_dir.display())),
+        "the --evtx path must be forwarded: {out}"
+    );
+    assert!(out.contains("Dry-run OK"), "{out}");
+}
+
 #[cfg(not(feature = "evtx"))]
 #[test]
 fn evtx_requested_but_not_compiled_in() {
