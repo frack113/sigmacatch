@@ -18,6 +18,20 @@ pub(crate) mod pack;
 pub(crate) mod push;
 pub(crate) mod refs;
 
+/// Repository options for every grit-lib `Repository::open` in sigmacatch.
+///
+/// The environment is explicit: empty (no `GIT_SSH`/`GIT_SSH_COMMAND` from the
+/// user's process reaches grit-lib) with `GIT_SSH` pinned to `ssh`. grit-lib's
+/// `SshCommand::Auto` therefore resolves to the `ssh` program from `PATH` even
+/// if its defaults change; an explicit `core.sshCommand` in the clone's
+/// `.git/config` still wins, as Git's own precedence and the transport
+/// warning promise.
+pub(crate) fn repo_options() -> grit_lib::prelude::RepositoryOptions {
+    use grit_lib::prelude::{Environment, RepositoryOptions};
+    let environment = Environment::empty().with_var("GIT_SSH", "ssh");
+    RepositoryOptions::with_environment(environment)
+}
+
 pub(crate) use checkout::{checkout_main_branch, open_odb};
 pub(crate) use clone::setup_sparse_checkout;
 pub(crate) use commit::commit_tree;
@@ -37,3 +51,18 @@ pub(crate) use refs::{
     fast_forward_branch, list_sigmacatch_remote_refs, read_loose_or_packed_ref,
     read_remote_url_from_config, resolve_head, set_head_after_fetch, symbolic_ref_target,
 };
+
+#[cfg(test)]
+mod tests {
+    use super::repo_options;
+
+    #[test]
+    fn repo_options_pin_the_ssh_program() {
+        let env = repo_options().environment;
+        assert_eq!(
+            env.var_os("GIT_SSH").as_deref(),
+            Some(std::ffi::OsStr::new("ssh"))
+        );
+        assert_eq!(env.var_os("GIT_SSH_COMMAND"), None);
+    }
+}

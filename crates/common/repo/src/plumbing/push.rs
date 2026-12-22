@@ -8,7 +8,6 @@ use super::refs::map_grit;
 use crate::plumbing::refs::read_loose_or_packed_ref;
 use crate::{RepoError, Result};
 use grit_lib::objects::ObjectId;
-use grit_lib::prelude::RepositoryOptions;
 use grit_lib::progress::CancelToken;
 use grit_lib::remote::Remote;
 use grit_lib::remote::fetch::NoProgress;
@@ -77,7 +76,7 @@ pub fn push_branch(
 
     let opts = PushOptions::default();
 
-    let repo = map_grit(Repository::open(git_dir, &RepositoryOptions::default()))?;
+    let repo = map_grit(Repository::open(git_dir, &crate::plumbing::repo_options()))?;
     let remote = map_grit(Remote::from_url(remote_url))?;
     let cancel = CancelToken::new();
     let _guard = DeadlineGuard::arm(timeout, cancel.clone())?;
@@ -191,7 +190,7 @@ mod tests {
         // `.invalid` never resolves: the push fails at connect, offline.
         let err = push_branch(
             &git_dir,
-            "git@example.invalid:u/r.git",
+            "git://127.0.0.1:1/u/r.git",
             "main",
             Duration::from_secs(300),
         )

@@ -4,7 +4,6 @@
 //! Fetch from remote over SSH (grit-lib 0.5.31+ public API: `Repository` + `Remote`).
 
 use crate::{RepoError, Result};
-use grit_lib::prelude::RepositoryOptions;
 use grit_lib::progress::CancelToken;
 use grit_lib::remote::fetch::Progress;
 use grit_lib::remote::transfer::{FetchDepth, FetchOptions, TagMode};
@@ -35,7 +34,7 @@ impl Progress for LogProgress {
 }
 
 fn open_repo(git_dir: &Path) -> Result<Repository> {
-    map_grit(Repository::open(git_dir, &RepositoryOptions::default()))
+    map_grit(Repository::open(git_dir, &crate::plumbing::repo_options()))
 }
 
 /// Fetch options for a specific set of branches (full history, narrow refspecs).
@@ -82,13 +81,14 @@ pub(crate) fn fetch_options_for_unshallow(branches: &[&str]) -> FetchOptions {
 }
 
 /// Discover the remote's default branch (HEAD symref target) via `list_refs`.
-pub fn discover_default_branch(repo_url: &str) -> Result<String> {
+pub fn discover_default_branch(git_dir: &Path, repo_url: &str) -> Result<String> {
+    let repo = open_repo(git_dir)?;
     let remote = map_grit(Remote::from_url(repo_url))?;
     let opts = ListRefsOptions {
         symrefs: true,
         ..Default::default()
     };
-    let refs = map_grit(remote.list_refs(None, &opts, None))?;
+    let refs = map_grit(remote.list_refs(Some(&repo), &opts, None))?;
     for r in &refs {
         if r.name == "HEAD"
             && let Some(target) = &r.symref_target
@@ -152,7 +152,7 @@ pub fn discover_and_fetch(
     opts_for_branch: impl FnOnce(&str) -> FetchOptions,
     timeout: Duration,
 ) -> Result<(usize, String)> {
-    let default_branch = discover_default_branch(repo_url)?;
+    let default_branch = discover_default_branch(git_dir, repo_url)?;
     let opts = opts_for_branch(&default_branch);
     let (count, outcome_branch) = fetch_remote(git_dir, repo_url, &opts, timeout)?;
     Ok((count, outcome_branch.unwrap_or(default_branch)))
