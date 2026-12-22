@@ -259,14 +259,14 @@ pub async fn run_with_cli<C: CollectorKind>(
         branch: &branch_name,
         branch_pushed: false,
     };
-    let pipeline = drive::drive(
+    let driven = drive::drive(
         live,
         Pipeline {
             engine,
             rules,
             regression,
         },
-        &mut collection.rx,
+        &mut collection,
         &shutdown_tx,
         &mut shutdown_rx,
         &mut upload,
@@ -275,11 +275,14 @@ pub async fn run_with_cli<C: CollectorKind>(
     .await;
     drive::final_flush(
         collection,
-        pipeline,
+        driven.pipeline,
         &mut upload,
         kind.propagate_final_flush_error(),
     )
     .await?;
+    if let Some(error) = driven.collector_error {
+        return Err(error.into());
+    }
 
     info!("{} finished", kind.name());
     Ok(())

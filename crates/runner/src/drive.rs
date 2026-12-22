@@ -10,9 +10,9 @@ use std::time::Duration;
 
 use anyhow::Result;
 use sigmacatch_core::repo::SigmaRepo;
-use sigmacatch_core::types::{Event, EventProducer};
+use sigmacatch_core::types::{Event, EventProducer, ProducerError};
 use tokio::signal;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tracing::{error, info, warn};
 use uuid::Uuid;
@@ -86,6 +86,10 @@ pub(crate) struct Collection {
     handle: JoinHandle<()>,
     pub(crate) rx: mpsc::Receiver<Event>,
     main_tx: Option<mpsc::Sender<Event>>,
+    /// The collector's result, taken by `drive` in live mode so a failed
+    /// collector ends the run instead of leaving it waiting on a channel no
+    /// source will ever write to.
+    pub(crate) done: Option<oneshot::Receiver<Result<(), ProducerError>>>,
 }
 
 /// Run `collector` on its own task.
@@ -102,15 +106,19 @@ pub(crate) fn spawn_collector(
 ) -> Collection {
     let (tx, rx) = mpsc::channel::<Event>(EVENT_CHANNEL_CAPACITY);
     let main_tx = live.then(|| tx.clone());
+    let (done_tx, done_rx) = oneshot::channel();
     let handle = tokio::spawn(async move {
-        if let Err(e) = collector.run(tx, stop).await {
+        let result = collector.run(tx, stop).await;
+        if let Err(ref e) = result {
             warn!("Collector finished with error: {}", e);
         }
+        let _ = done_tx.send(result);
     });
     Collection {
         handle,
         rx,
         main_tx,
+        done: Some(done_rx),
     }
 }
 
@@ -142,17 +150,30 @@ impl Upload<'_> {
 /// shutdown, the end of a one-shot input, `max_runs` cycles or a generation
 /// panic.
 ///
-/// Returns the pipeline for the final flush, or `None` when a generation task
-/// panicked and took it down.
+/// A live collector that ends with an error stops the loop: nothing is left
+/// to produce events. The error is returned for `run_with_cli` to propagate
+/// after the final flush.
+pub(crate) struct Driven {
+    /// The pipeline for the final flush; `None` when a generation task
+    /// panicked and took it down.
+    pub(crate) pipeline: Option<Pipeline>,
+    /// The collector's error when it ended mid-run.
+    pub(crate) collector_error: Option<ProducerError>,
+}
+
+/// Feed events to `pipeline` and generate a batch every [`CYCLE`] until
+/// shutdown, the end of a one-shot input, `max_runs` cycles, a generation
+/// panic or, in live mode, a collector failure.
 pub(crate) async fn drive(
     live: bool,
     pipeline: Pipeline,
-    rx: &mut mpsc::Receiver<Event>,
+    collection: &mut Collection,
     shutdown_tx: &watch::Sender<bool>,
     shutdown_rx: &mut watch::Receiver<bool>,
     upload: &mut Upload<'_>,
     max_runs: Option<u32>,
-) -> Option<Pipeline> {
+) -> Driven {
+    let mut collector_done = if live { collection.done.take() } else { None };
     let mut interval = tokio::time::interval(CYCLE);
     if !live {
         // One-shot (e.g. EVTX file input): generate periodically to bound
@@ -167,13 +188,28 @@ pub(crate) async fn drive(
     let mut slot = Some(pipeline);
     let mut runs: u32 = 0;
     let mut dropped_while_generating = 0u64;
+    let mut collector_error = None;
     loop {
         tokio::select! {
             _ = shutdown_rx.changed() => {
                 info!("Shutting down…");
                 break;
             }
-            event = rx.recv() => {
+            // Live only: `collector_done` is handed in by `run_with_cli`.
+            result = async {
+                match collector_done.as_mut() {
+                    Some(done) => done.await.ok(),
+                    None => std::future::pending().await,
+                }
+            }, if collector_done.is_some() => {
+                collector_done = None;
+                if let Some(Err(e)) = result {
+                    error!("Collector failed: {}", e);
+                    collector_error = Some(e);
+                    break;
+                }
+            }
+            event = collection.rx.recv() => {
                 // `None`: the one-shot collector finished (channel closed);
                 // it should not happen in live mode.
                 let Some(event) = event else { break };
@@ -235,7 +271,10 @@ pub(crate) async fn drive(
             }
         }
     }
-    slot
+    Driven {
+        pipeline: slot,
+        collector_error,
+    }
 }
 
 /// Stop the collector, drain the events left in the channel and generate and
@@ -256,6 +295,7 @@ pub(crate) async fn final_flush(
         handle,
         mut rx,
         main_tx,
+        done: _,
     } = collection;
     let collector_abort = handle.abort_handle();
     match tokio::time::timeout(COLLECTOR_STOP, async {
