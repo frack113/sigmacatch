@@ -4,7 +4,7 @@
 //! `regressiondata-check`: validate a Sigma root's regression data against its
 //! rules. The checker lives in the library; see its documentation.
 
-fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<std::process::ExitCode> {
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         .with_env_filter(

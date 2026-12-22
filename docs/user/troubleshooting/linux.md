@@ -6,7 +6,8 @@ Capture-source problems specific to Linux. Back to [run and git failures](run.md
 
 **Symptom:** `collector finished with error: syslog: failed to open
 /var/log/messages: Permission denied (os error 13)`, then `all N collector(s)
-failed — no source active anymore`.
+failed — no source active anymore`, and the run stops with that error (a live
+run no longer idles once no source is left).
 
 **Cause:** the collectors tail the log files as the user running sigmacatch.
 Fedora and RHEL keep `/var/log/messages`, `/var/log/secure` and

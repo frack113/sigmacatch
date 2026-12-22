@@ -183,14 +183,15 @@ impl sigmacatch_core::types::EventProducer for EventCollector {
         };
 
         // The main session routes the Sysmon events user-mode ETW can produce
-        // (network, DNS) and is optional: a failure there must not kill the
-        // process path.
-        let main = {
-            let router = std::sync::Arc::clone(&router);
-            let tx = tx.clone();
-            let halt = std::sync::Arc::clone(&halt);
-            match TraceSession::start(MAIN_SESSION_NAME, SessionConfig::MAIN) {
-                Ok(session) => RunningSession::spawn_with_flush(
+        // (network, DNS). Next to the process session it is optional: a failure
+        // there must not kill the process path. In `main_only` mode it is the
+        // whole source, so its failure fails the collector.
+        let main = match TraceSession::start(MAIN_SESSION_NAME, SessionConfig::MAIN) {
+            Ok(session) => {
+                let router = std::sync::Arc::clone(&router);
+                let tx = tx.clone();
+                let halt = std::sync::Arc::clone(&halt);
+                match RunningSession::spawn_with_flush(
                     session,
                     MAIN_SESSION_NAME,
                     MAIN_SESSION_PROVIDERS,
@@ -201,12 +202,27 @@ impl sigmacatch_core::types::EventProducer for EventCollector {
                         router.route(record, &tx);
                     }),
                     Some(std::time::Duration::from_millis(20)),
-                )
-                .ok(),
-                Err(error) => {
-                    tracing::warn!("ETW main session unavailable: {error:#}");
-                    None
+                ) {
+                    Ok(running) => Some(running),
+                    Err(error) if self.process => {
+                        tracing::warn!("ETW main consumer unavailable: {error:#}");
+                        None
+                    }
+                    Err(error) => {
+                        return Err(sigmacatch_core::types::ProducerError::Message(format!(
+                            "ETW main consumer: {error:#}"
+                        )));
+                    }
                 }
+            }
+            Err(error) if self.process => {
+                tracing::warn!("ETW main session unavailable: {error:#}");
+                None
+            }
+            Err(error) => {
+                return Err(sigmacatch_core::types::ProducerError::Message(format!(
+                    "ETW main session: {error:#}"
+                )));
             }
         };
 

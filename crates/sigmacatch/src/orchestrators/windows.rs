@@ -19,7 +19,9 @@ use crate::types::EventProducer;
 use anyhow::Result;
 use sigmacatch_core::types::ChannelResolver;
 
-fn driver_available() -> bool {
+/// Whether the kernel driver is loaded. Evaluated once per run so the logged
+/// mode and the sources started agree.
+fn driver_loaded() -> bool {
     #[cfg(feature = "driver")]
     {
         crate::orchestrators::etw_driver::is_available()
@@ -30,7 +32,24 @@ fn driver_available() -> bool {
     }
 }
 
-struct WindowsCollector;
+struct WindowsCollector {
+    /// Lazily evaluated on first use: `build` runs after the logger is
+    /// initialised, so the driver probe's info/warn lines are not lost (the
+    /// orchestrator is constructed before it).
+    driver_loaded: std::sync::OnceLock<bool>,
+}
+
+impl WindowsCollector {
+    fn new() -> Self {
+        Self {
+            driver_loaded: std::sync::OnceLock::new(),
+        }
+    }
+
+    fn driver_loaded(&self) -> bool {
+        *self.driver_loaded.get_or_init(driver_loaded)
+    }
+}
 
 impl CollectorKind for WindowsCollector {
     fn name(&self) -> &'static str {
@@ -39,7 +58,7 @@ impl CollectorKind for WindowsCollector {
 
     fn mode(&self) -> String {
         let mut sources = vec!["winevt"];
-        if driver_available() {
+        if self.driver_loaded() {
             sources.push("driver");
             // The driver owns processes and files; the ETW main session still
             // supplies the events only user mode can produce (network, DNS).
@@ -61,32 +80,42 @@ impl CollectorKind for WindowsCollector {
     }
 
     fn build(&self, channels: &[String]) -> Result<Box<dyn EventProducer>> {
-        Ok(Box::new(sigmacatch_runner::FanIn::new(sources(channels))))
+        Ok(Box::new(sigmacatch_runner::FanIn::new(sources(
+            channels,
+            self.driver_loaded(),
+        ))))
     }
 }
 
 /// The channel collector plus the process sources of this build.
-fn sources(channels: &[String]) -> Vec<(&'static str, Box<dyn EventProducer>)> {
+fn sources(
+    channels: &[String],
+    driver_loaded: bool,
+) -> Vec<(&'static str, Box<dyn EventProducer>)> {
     let winevt: (&'static str, Box<dyn EventProducer>) = (
         "winevt",
         Box::new(crate::orchestrators::channels::EventCollector::new(
             channels.to_vec(),
         )),
     );
-    std::iter::once(winevt).chain(process_sources()).collect()
+    std::iter::once(winevt)
+        .chain(process_sources(driver_loaded))
+        .collect()
 }
 
 /// Exactly one process source: the kernel sensor when it is loaded (with the
 /// ETW main session for network and DNS), the ETW sessions otherwise.
 #[cfg(feature = "etw")]
-fn process_sources() -> Vec<(&'static str, Box<dyn EventProducer>)> {
+fn process_sources(driver_loaded: bool) -> Vec<(&'static str, Box<dyn EventProducer>)> {
     // One pid → image map for the whole run: the kernel sensor fills it at
     // process start, the ETW mappers read it for the events that only carry a
     // pid.
     let images = crate::orchestrators::etw_process::ImageCache::new();
+    #[cfg(not(feature = "driver"))]
+    let _ = driver_loaded;
     // `driver` implies `etw`.
     #[cfg(feature = "driver")]
-    if driver_available() {
+    if driver_loaded {
         // The main ETW session keeps supplying the events the kernel sensor
         // cannot report (network connections, DNS queries).
         return vec![
@@ -110,17 +139,12 @@ fn process_sources() -> Vec<(&'static str, Box<dyn EventProducer>)> {
 
 /// Without the `etw` input, the Event Log channels are the only source.
 #[cfg(not(feature = "etw"))]
-fn process_sources() -> Vec<(&'static str, Box<dyn EventProducer>)> {
+fn process_sources(_driver_loaded: bool) -> Vec<(&'static str, Box<dyn EventProducer>)> {
     Vec::new()
 }
 
 /// Async entry — selected by `main.rs` on Windows.
 pub async fn run(factory: &dyn crate::RegressionSinkFactory, cli: CliArgs) -> Result<()> {
-    crate::runner::run_with_cli(
-        &WindowsCollector,
-        cli,
-        PathBuf::from("config.yaml"),
-        factory,
-    )
-    .await
+    let kind = WindowsCollector::new();
+    crate::runner::run_with_cli(&kind, cli, PathBuf::from("config.yaml"), factory).await
 }

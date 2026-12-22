@@ -4,9 +4,9 @@
 //! Live shared-pipeline loop (`run_with_cli`, AD-6): a live collector sends
 //! one matching event and stays open (the main task keeps a sender clone); a
 //! bloom of the configured stop-file triggers the graceful shutdown → drain →
-//! final flush → offline upload. The collector ends with an error, which live
-//! mode logs and survives; it also logs the final flush errors instead of
-//! propagating them (`propagate_final_flush_error`).
+//! final flush → offline upload. Live mode still logs final flush errors
+//! instead of propagating them (`propagate_final_flush_error`); a collector
+//! that fails ends the run with an error (`loop_live_failure.rs`).
 //!
 //! This file is its own process (single test) because `logging::init` installs
 //! a global tracing subscriber and the pipeline resolves `config.yaml`, `logs/`
@@ -39,7 +39,7 @@ async fn live_loop_stop_file_triggers_drain_flush_and_offline_upload() {
 
     let kind = FakeKind::new("live-test")
         .with_event(sshd_event())
-        .finishing(Finish::Fail);
+        .finishing(Finish::AwaitStop);
     let task = tokio::spawn(async move {
         let cli = CliArgs {
             max_runs: None,

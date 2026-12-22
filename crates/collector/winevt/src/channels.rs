@@ -71,44 +71,70 @@ impl EventProducer for EventCollector {
     ) -> Result<(), ProducerError> {
         let tx = Arc::new(tx);
         let mut handles = JoinSet::new();
+        let total = self.channels.len();
 
         for channel in &self.channels {
             let tx = Arc::clone(&tx);
             let stop = stop.clone();
             let channel = channel.to_string();
 
-            handles.spawn(async move {
-                Self::collect_channel(channel, tx, stop).await;
-            });
+            handles.spawn(async move { Self::collect_channel(channel, tx, stop).await });
         }
 
+        let mut failures = Vec::new();
         while let Some(res) = handles.join_next().await {
-            if let Err(e) = res {
-                tracing::warn!("Collector task failed: {e}");
+            match res {
+                Ok(Ok(())) => {}
+                Ok(Err(reason)) => failures.push(reason),
+                Err(e) => {
+                    tracing::warn!("Collector task failed: {e}");
+                    failures.push(format!("collector task failed: {e}"));
+                }
             }
         }
 
+        if let Some(error) = all_channels_failed(total, failures) {
+            tracing::error!("{error}");
+            return Err(error);
+        }
         info!("EventCollector stopped");
         Ok(())
     }
 }
 
+/// The error to fail the collector with when every channel task failed, or
+/// `None` when at least one stopped normally or there was no channel.
+fn all_channels_failed(total: usize, failures: Vec<String>) -> Option<ProducerError> {
+    (total > 0 && failures.len() == total).then(|| {
+        ProducerError::Message(format!(
+            "all {total} Event Log channel(s) failed: {}",
+            failures.join("; ")
+        ))
+    })
+}
+
 impl EventCollector {
     /// Collect events from a single channel via Winevt API (continuous).
+    /// `Ok(())` when the channel stopped normally (`stop` set or receiver
+    /// dropped), `Err(reason)` when it could not be collected.
     #[cfg(windows)]
     async fn collect_channel(
         channel: String,
         tx: Arc<mpsc::Sender<Event>>,
         stop: watch::Receiver<bool>,
-    ) {
+    ) -> Result<(), String> {
         let channel_worker = channel.clone();
         let result = tokio::task::spawn_blocking(move || {
-            Self::collect_continuous(&channel_worker, &tx, &stop);
+            Self::collect_continuous(&channel_worker, &tx, &stop)
         })
         .await;
-
-        if let Err(e) = result {
-            tracing::warn!("Channel '{channel}' collector panicked: {e}");
+        match result {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(reason)) => Err(format!("{channel}: {reason}")),
+            Err(e) => {
+                tracing::warn!("Channel '{channel}' collector panicked: {e}");
+                Err(format!("{channel}: collector panicked: {e}"))
+            }
         }
     }
 
@@ -140,14 +166,18 @@ impl EventCollector {
     /// Returns when `stop` is set, `tx.try_send()` fails (receiver dropped),
     /// or an unrecoverable error occurs.
     #[cfg(windows)]
-    fn collect_continuous(channel: &str, tx: &mpsc::Sender<Event>, stop: &watch::Receiver<bool>) {
+    fn collect_continuous(
+        channel: &str,
+        tx: &mpsc::Sender<Event>,
+        stop: &watch::Receiver<bool>,
+    ) -> Result<(), String> {
         use windows::Win32::System::EventLog::{EVT_HANDLE, EvtClose};
 
         let _com_guard = match Self::init_com() {
             Ok(g) => g,
             Err(e) => {
                 tracing::warn!("CoInitializeEx failed for channel '{channel}': {e}");
-                return;
+                return Err(format!("CoInitializeEx failed: {e}"));
             }
         };
 
@@ -194,7 +224,7 @@ impl EventCollector {
                             tracing::error!(
                                 "Channel '{channel}' not found — excluding permanently (role/service not installed)"
                             );
-                            return;
+                            return Err("channel not found".to_string());
                         }
                         tracing::warn!("EvtQuery failed for channel '{channel}': {e}");
                         std::thread::sleep(std::time::Duration::from_millis(ERROR_BACKOFF_MS));
@@ -274,7 +304,7 @@ impl EventCollector {
                                     }
                                 }
                                 if tx.blocking_send(e).is_err() {
-                                    return;
+                                    return Ok(());
                                 }
                             }
                             Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => {
@@ -290,7 +320,7 @@ impl EventCollector {
                                         let _ = EvtClose(h);
                                     }
                                 }
-                                return;
+                                return Ok(());
                             }
                         }
                         total_sent += 1;
@@ -381,6 +411,7 @@ impl EventCollector {
                 "Channel '{channel}': collector stopped after collecting {sent_lifetime} events"
             );
         }
+        Ok(())
     }
 
     /// True when `EvtNext` failed due to normal idle conditions (ERROR_TIMEOUT,
@@ -645,7 +676,8 @@ impl EventCollector {
         _channel: String,
         _tx: Arc<mpsc::Sender<Event>>,
         _stop: watch::Receiver<bool>,
-    ) {
+    ) -> Result<(), String> {
+        Ok(())
     }
 }
 
@@ -704,5 +736,24 @@ mod tests {
     #[test]
     fn test_no_reset_when_channel_empty() {
         assert!(!should_reset_after_idle(0, 31545));
+    }
+
+    #[test]
+    fn test_all_channels_failed_reports_every_failure() {
+        let error = all_channels_failed(2, vec!["a: gone".to_string(), "b: gone".to_string()])
+            .expect("every channel failed")
+            .to_string();
+        assert!(
+            error.contains("all 2 Event Log channel(s) failed"),
+            "{error}"
+        );
+        assert!(error.contains("a: gone; b: gone"), "{error}");
+    }
+
+    #[test]
+    fn test_one_channel_left_keeps_the_collector_running() {
+        assert!(all_channels_failed(2, vec!["a: gone".to_string()]).is_none());
+        assert!(all_channels_failed(2, Vec::new()).is_none());
+        assert!(all_channels_failed(0, Vec::new()).is_none());
     }
 }
