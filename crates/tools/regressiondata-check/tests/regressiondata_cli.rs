@@ -172,8 +172,10 @@ fn failure_table_and_full_report() {
         stdout.contains("1/2 Pass (50.0%) — 1 failed, 0 skipped"),
         "{stdout}"
     );
+    // Normalise the Windows separator so the path substring is platform-neutral.
+    let table = stdout.replace('\\', "/");
     assert!(
-        stdout.contains("rules/bad/info.yml | FAIL | test[0] path not found: dummy.json |"),
+        table.contains("rules/bad/info.yml | FAIL | test[0] path not found: dummy.json |"),
         "the failure table must name the file and its error, got:\n{stdout}"
     );
     assert!(
@@ -482,11 +484,10 @@ fn unparsable_info_yml_is_counted_as_a_failure() {
     assert_eq!(payload["total_files"], 2);
     assert_eq!(payload["valid_files"], 1);
     assert_eq!(payload["failed_count"], 1);
-    assert!(
-        payload["failed"][0]["file"]
-            .as_str()
-            .unwrap()
-            .ends_with("broken/info.yml")
-    );
+    let file = payload["failed"][0]["file"]
+        .as_str()
+        .unwrap()
+        .replace('\\', "/");
+    assert!(file.ends_with("broken/info.yml"), "got: {file}");
     let _ = fs::remove_dir_all(&tmp);
 }
