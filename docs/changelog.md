@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Detection: the correlation raw-alert buffer is bounded per `group-by` group, like rsigma's own ref buffer, instead of per base rule across all groups. A noisy group (Security 4624/4625 by `TargetUserName`) no longer evicts a quiet group's events and their firing is captured instead of refused with a warning. The buckets are released when their correlation is captured. (#207)
+
 ## [0.10.2] - 2026-12-22
 
 ### Added

@@ -16,7 +16,7 @@ inputs:
       sigmacatch release tag to download. The default is the release this
       action ships with; keep it unless you know why.
     required: false
-    default: v0.10.2
+    default: v0.10.3
   sha256:
     description: >
       Expected SHA-256 of the regressiondata-check binary of that release

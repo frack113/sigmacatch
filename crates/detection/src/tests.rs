@@ -1731,6 +1731,50 @@ correlation:
     assert_eq!(corr[0].contributing.as_ref().unwrap().len(), 2);
 }
 
+/// A noisy group of a `group-by` correlation must not evict the buffered
+/// events of a quiet group of the same base rule: rsigma retains
+/// `event_count_max + 1` refs per group, so the raw-alert buffer must too.
+#[test]
+fn correlation_noisy_group_does_not_evict_a_quiet_group() {
+    let corr = r#"title: Per User
+id: 66666666-6666-6666-6666-666666666666
+status: experimental
+correlation:
+  type: event_count
+  rules:
+    - 11111111-1111-1111-1111-111111111111
+  group-by:
+    - User
+  timespan: 5m
+  condition:
+    gte: 2
+"#;
+    let rules = rules_with_correlations(&[("a.yml", RULE_A_YAML), ("corr.yml", corr)], 900, 2);
+    let mut engine = correlation_engine(&rules, 900, 2);
+    let mut events = vec![timed_event(1, 1, serde_json::json!({ "User": "alice" }))];
+    // Six other users: one event each, so only their groups fill the buffer.
+    events.extend(
+        (2..=7).map(|s| timed_event(1, s, serde_json::json!({ "User": format!("bob{s}") }))),
+    );
+    events.push(timed_event(1, 8, serde_json::json!({ "User": "alice" })));
+    engine.put_events(events);
+    engine.process_events();
+    let corr_alerts: Vec<_> = engine
+        .get_alerts()
+        .into_iter()
+        .filter(|a| a.is_correlation())
+        .collect();
+    assert_eq!(corr_alerts.len(), 1, "the quiet alice group fired");
+    let contributing = corr_alerts[0].contributing.as_ref().unwrap();
+    assert_eq!(contributing.len(), 2);
+    assert!(
+        contributing
+            .iter()
+            .all(|a| a.event_json.get("User").and_then(|v| v.as_str()) == Some("alice")),
+        "both alice events survived the other groups' events"
+    );
+}
+
 /// One event matching the base rules of two correlations contributes to
 /// each with that correlation's own base-rule alert.
 #[test]

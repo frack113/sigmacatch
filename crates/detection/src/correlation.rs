@@ -9,9 +9,11 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use rsigma_eval::correlation::compile_correlation;
+use rsigma_eval::pipeline::apply_pipelines_to_correlation;
 use rsigma_eval::{
     CorrelationAction, CorrelationConfig, CorrelationEngine, CorrelationEventMode,
-    EvaluationResult, TimestampFallback,
+    EvaluationResult, GroupByField, GroupKey, TimestampFallback,
 };
 use rsigma_parser::{CorrelationRule, SigmaRule};
 use serde_json::Value;
@@ -163,6 +165,20 @@ fn replay_horizon_secs(correlation: &CorrelationRule) -> u64 {
         .saturating_add(attribute("rsigma.absence_max_lag"))
 }
 
+/// The `group-by` fields of `correlation` as rsigma compiles them once its
+/// processing pipelines are applied: the buffer resolves an event's group key
+/// with the same fields rsigma uses for its own group.
+fn correlation_group_by(
+    pipelines: &Pipelines,
+    correlation: &CorrelationRule,
+) -> rsigma_eval::Result<Vec<GroupByField>> {
+    let mut transformed = correlation.clone();
+    let mut ordered: Vec<_> = pipelines.ordered().into_iter().cloned().collect();
+    ordered.sort_by_key(|pipeline| pipeline.priority);
+    apply_pipelines_to_correlation(&ordered, &mut transformed)?;
+    Ok(compile_correlation(&transformed)?.group_by)
+}
+
 /// Correlation limits from the `regression` config section.
 #[derive(Debug, Clone, Copy)]
 pub struct CorrelationOptions {
@@ -171,7 +187,8 @@ pub struct CorrelationOptions {
     pub max_timespan_secs: u64,
     /// Largest contributing sample a firing may carry. rsigma reports one ref
     /// more (`max_correlation_events = event_count_max + 1`) so a larger
-    /// window is detected and refused; each base rule retains as many alerts.
+    /// window is detected and refused; each group of each base rule retains as
+    /// many alerts.
     pub event_count_max: usize,
     /// Bound event times by the wall clock (rsigma `clamp_future_timestamps`):
     /// an event a little ahead is moved to now, one far ahead is skipped.
@@ -196,6 +213,18 @@ struct LoadedCorrelation {
     path: Option<PathBuf>,
     /// Base-rule UUIDs resolved from this correlation's `rules:` references.
     base_rule_ids: HashSet<Uuid>,
+    /// `group-by` fields as rsigma compiled them (pipelines applied), so the
+    /// buffer computes the same group key rsigma computed for an event.
+    group_by: Vec<GroupByField>,
+}
+
+/// One retention bucket: the alerts of one base rule held for one
+/// correlation's `group-by` group.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct BucketKey {
+    correlation_id: Uuid,
+    rule_id: Uuid,
+    group_key: GroupKey,
 }
 
 /// Live correlation state owned by the detection engine.
@@ -210,14 +239,22 @@ pub(crate) struct CorrelationState {
     /// Alert buffer keyed by the sigmacatch sequence id exposed to rsigma as
     /// the event id: one alert per locked base rule the event matched.
     buffer: HashMap<u64, Vec<Alert>>,
-    /// Per base rule, buffer insertion order for time and size eviction, so a
-    /// noisy base rule never evicts the events of another rule.
-    order: HashMap<Uuid, VecDeque<(u64, i64)>>,
+    /// Per bucket, buffer insertion order for time and size eviction: rsigma
+    /// retains `event_count_max + 1` refs per (correlation, group), so one
+    /// group's events never evict another group's.
+    order: HashMap<BucketKey, VecDeque<(u64, i64)>>,
+    /// Buckets holding each buffered alert: it leaves `buffer` when the last
+    /// one drops it.
+    retained: HashMap<(u64, Uuid), usize>,
+    /// Base rule UUID → the rule reference strings rsigma passes when it
+    /// resolves group-by aliases (id, then name).
+    rule_refs: HashMap<Uuid, Vec<String>>,
     next_seq: u64,
     max_timespan_secs: i64,
-    /// Retained events per base rule: one more than `event_count_max`, so a
-    /// window holding too many events is seen as such.
-    max_events_per_rule: usize,
+    /// Retained events per bucket: one more than `event_count_max`, so a
+    /// window holding too many events is seen as such, like rsigma's
+    /// `max_correlation_events`.
+    max_events_per_group: usize,
     /// Event count cap for a correlation alert's contributing sample. rsigma
     /// reports up to `event_count_max + 1` refs: reaching that many means the
     /// window held more events than a sample may carry, and the firing is
@@ -255,21 +292,27 @@ impl CorrelationState {
         }
 
         // Reference string (id, name or title) → rule UUID, as rsigma resolves
-        // correlation `rules:` entries.
+        // correlation `rules:` entries; rule_refs keeps the (id, name) strings
+        // rsigma uses to resolve group-by aliases.
         let mut ref_to_id: HashMap<String, Uuid> = HashMap::new();
+        let mut rule_refs: HashMap<Uuid, Vec<String>> = HashMap::new();
         for rule in &template.base_rules {
             let Some(uuid) = rule.id.as_deref().and_then(|id| Uuid::parse_str(id).ok()) else {
                 continue;
             };
+            let mut refs = Vec::new();
             if let Some(id) = rule.id.as_deref() {
                 ref_to_id.insert(id.to_string(), uuid);
+                refs.push(id.to_string());
             }
             if let Some(name) = rule.name.as_deref() {
                 ref_to_id.insert(name.to_string(), uuid);
+                refs.push(name.to_string());
             }
             if !rule.title.is_empty() {
                 ref_to_id.entry(rule.title.clone()).or_insert(uuid);
             }
+            rule_refs.insert(uuid, refs);
         }
 
         let mut loaded: Vec<LoadedCorrelation> = Vec::new();
@@ -306,6 +349,16 @@ impl CorrelationState {
                 }
             }
 
+            let group_by = match correlation_group_by(pipelines, correlation) {
+                Ok(group_by) => group_by,
+                Err(e) => {
+                    tracing::warn!(
+                        "Correlation {:?} could not be added to the correlation engine: {e}",
+                        correlation.title
+                    );
+                    continue;
+                }
+            };
             if let Err(e) = engine.add_correlation(correlation) {
                 tracing::warn!(
                     "Correlation {:?} could not be added to the correlation engine: {e}",
@@ -322,6 +375,7 @@ impl CorrelationState {
                 id,
                 path: template.correlation_paths.get(&id).cloned(),
                 base_rule_ids,
+                group_by,
             });
         }
 
@@ -341,9 +395,11 @@ impl CorrelationState {
             referenced_rule_ids,
             buffer: HashMap::new(),
             order: HashMap::new(),
+            retained: HashMap::new(),
+            rule_refs,
             next_seq: 0,
             max_timespan_secs: i64::try_from(options.max_timespan_secs).unwrap_or(i64::MAX),
-            max_events_per_rule: event_count_max.saturating_add(1),
+            max_events_per_group: event_count_max.saturating_add(1),
             event_count_max,
         })
     }
@@ -361,14 +417,15 @@ impl CorrelationState {
         let seq = self.next_seq;
         self.next_seq = self.next_seq.saturating_add(1);
 
+        let indexed = IndexedEvent::with_id(&event.event_json, Some(seq));
         let mut buffered: HashSet<Uuid> = HashSet::new();
         for alert in alerts {
             if self.referenced_rule_ids.contains(&alert.rule_id) && buffered.insert(alert.rule_id) {
-                self.push_buffer(seq, timestamp_secs, alert.clone());
+                let buckets = self.buckets_for(&indexed, alert.rule_id);
+                self.push_buffer(seq, timestamp_secs, alert.clone(), &buckets);
             }
         }
 
-        let indexed = IndexedEvent::with_id(&event.event_json, Some(seq));
         let results = self
             .engine
             .process_with_detections(&indexed, detections, timestamp_secs);
@@ -399,6 +456,21 @@ impl CorrelationState {
             .filter(|c| !self.captured.contains(&c.id))
             .flat_map(|c| c.base_rule_ids.iter().copied())
             .collect();
+        // A captured correlation's later firings are ignored: its buckets
+        // keep nothing.
+        let stale: Vec<BucketKey> = self
+            .order
+            .keys()
+            .filter(|key| key.correlation_id == *id)
+            .cloned()
+            .collect();
+        for key in stale {
+            if let Some(queue) = self.order.remove(&key) {
+                for (seq, _) in queue {
+                    self.release(seq, &key.rule_id);
+                }
+            }
+        }
     }
 
     /// True when `id` is a base rule of an uncaptured correlation and must not
@@ -412,20 +484,86 @@ impl CorrelationState {
         self.referenced_rule_ids.clone()
     }
 
-    fn push_buffer(&mut self, seq: u64, timestamp_secs: i64, alert: Alert) {
-        let rule_id = alert.rule_id;
-        self.buffer.entry(seq).or_default().push(alert);
-        let queue = self.order.entry(rule_id).or_default();
-        queue.push_back((seq, timestamp_secs));
-        let mut dropped = Vec::new();
-        while queue.len() > self.max_events_per_rule {
-            if let Some((old_seq, _)) = queue.pop_front() {
-                dropped.push(old_seq);
+    /// The retention buckets an alert of `rule_id` matched by `event` belongs
+    /// to: one per uncaptured correlation referencing the rule, keyed by the
+    /// group key rsigma computes for the event. A correlation whose `group-by`
+    /// field the event lacks receives no bucket, as rsigma ignores the event.
+    fn buckets_for(&self, event: &IndexedEvent<'_>, rule_id: Uuid) -> Vec<(Uuid, GroupKey)> {
+        let refs: Vec<&str> = self
+            .rule_refs
+            .get(&rule_id)
+            .map(|refs| refs.iter().map(String::as_str).collect())
+            .unwrap_or_default();
+        let mut buckets = Vec::new();
+        for correlation in &self.loaded {
+            if self.captured.contains(&correlation.id)
+                || !correlation.base_rule_ids.contains(&rule_id)
+            {
+                continue;
+            }
+            if let Some(group_key) = GroupKey::extract(event, &correlation.group_by, &refs) {
+                buckets.push((correlation.id, group_key));
             }
         }
-        for old_seq in dropped {
-            self.drop_buffered(old_seq, &rule_id);
+        buckets
+    }
+
+    fn push_buffer(
+        &mut self,
+        seq: u64,
+        timestamp_secs: i64,
+        alert: Alert,
+        buckets: &[(Uuid, GroupKey)],
+    ) {
+        if buckets.is_empty() {
+            return;
         }
+        let rule_id = alert.rule_id;
+        self.buffer.entry(seq).or_default().push(alert);
+        let mut overflow = Vec::new();
+        for (correlation_id, group_key) in buckets {
+            let key = BucketKey {
+                correlation_id: *correlation_id,
+                rule_id,
+                group_key: group_key.clone(),
+            };
+            let queue = self.order.entry(key.clone()).or_default();
+            queue.push_back((seq, timestamp_secs));
+            *self.retained.entry((seq, rule_id)).or_insert(0) += 1;
+            if queue.len() > self.max_events_per_group {
+                overflow.push(key);
+            }
+        }
+        for key in overflow {
+            let mut dropped = Vec::new();
+            if let Some(queue) = self.order.get_mut(&key) {
+                while queue.len() > self.max_events_per_group {
+                    if let Some(entry) = queue.pop_front() {
+                        dropped.push(entry);
+                    }
+                }
+            }
+            for (old_seq, _) in dropped {
+                self.release(old_seq, &key.rule_id);
+            }
+        }
+    }
+
+    /// Drop one bucket's hold on event `seq` for `rule_id`; the buffered alert
+    /// is removed once no bucket retains it.
+    fn release(&mut self, seq: u64, rule_id: &Uuid) {
+        let remaining = match self.retained.get_mut(&(seq, *rule_id)) {
+            Some(count) => {
+                *count = count.saturating_sub(1);
+                *count
+            }
+            None => return,
+        };
+        if remaining > 0 {
+            return;
+        }
+        self.retained.remove(&(seq, *rule_id));
+        self.drop_buffered(seq, rule_id);
     }
 
     /// Remove `rule_id`'s alert for event `seq`, and the event once no rule
@@ -442,11 +580,11 @@ impl CorrelationState {
     fn evict(&mut self, now: i64) {
         let cutoff = now.saturating_sub(self.max_timespan_secs);
         let mut dropped: Vec<(u64, Uuid)> = Vec::new();
-        for (rule_id, queue) in &mut self.order {
+        for (key, queue) in &mut self.order {
             while let Some(&(seq, ts)) = queue.front() {
                 if ts < cutoff {
                     queue.pop_front();
-                    dropped.push((seq, *rule_id));
+                    dropped.push((seq, key.rule_id));
                 } else {
                     break;
                 }
@@ -454,7 +592,7 @@ impl CorrelationState {
         }
         self.order.retain(|_, queue| !queue.is_empty());
         for (seq, rule_id) in dropped {
-            self.drop_buffered(seq, &rule_id);
+            self.release(seq, &rule_id);
         }
     }
 
