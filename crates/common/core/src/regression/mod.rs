@@ -191,8 +191,7 @@ pub fn load_all(dir: &Path) -> Vec<(PathBuf, InfoYml)> {
         warn!("list_all: directory does not exist: {}", dir.display());
         return Vec::new();
     }
-    let mut candidates = Vec::new();
-    walk(dir, &mut candidates, 0);
+    let candidates = list_candidates(dir);
     let mut loaded: Vec<(PathBuf, InfoYml)> = candidates
         .into_par_iter()
         .filter_map(|path| match InfoYml::load(&path) {
@@ -211,7 +210,17 @@ pub fn load_all(dir: &Path) -> Vec<(PathBuf, InfoYml)> {
     loaded
 }
 
-/// Collect every `info.yml` candidate under `dir` (symlinks are not followed).
+/// Collect every `info.yml` candidate under `dir`, sorted (symlinks are not
+/// followed). Unlike `load_all`, this includes files that fail to parse or
+/// declare no `rules`, so a validator can put them in its denominator instead
+/// of silently dropping them.
+pub fn list_candidates(dir: &Path) -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    walk(dir, &mut paths, 0);
+    paths.sort();
+    paths
+}
+
 fn walk(dir: &Path, paths: &mut Vec<PathBuf>, depth: u32) {
     if depth > 64 {
         warn!("walk: depth limit at {:?}", dir);

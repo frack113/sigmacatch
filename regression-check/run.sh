@@ -7,7 +7,7 @@
 # there is no path that runs an unverified binary.
 #
 # Inputs (environment): RC_VERSION, RC_SHA256 (empty = verify the build
-# provenance), RC_PATH, RC_IGNORE, RC_DIR (download directory), GH_TOKEN.
+# provenance), RC_PATH, RC_DIR (download directory), GH_TOKEN.
 # RC_BASE_URL only moves the download (tests); the verification is unchanged.
 set -euo pipefail
 
@@ -78,8 +78,4 @@ reported=$("${bin}" --version) || fail "regressiondata-check --version failed"
     fail "the binary reports '${reported}', expected version ${RC_VERSION#v}"
 echo "${reported}"
 
-args=(--github --path "${RC_PATH}")
-if [ "${RC_IGNORE:-false}" = "true" ]; then
-    args+=(--ignore)
-fi
-exec "${bin}" "${args[@]}"
+exec "${bin}" --path "${RC_PATH}"

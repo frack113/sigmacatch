@@ -43,7 +43,7 @@ run() {
     rm -rf "${work}/dl"
     local out code=0
     out=$(env RC_VERSION="${version}" RC_SHA256="${digest}" RC_PATH="${sigma_root}" \
-        RC_IGNORE=false RC_DIR="${work}/dl" RC_BASE_URL="http://127.0.0.1:${port}" \
+        RC_DIR="${work}/dl" RC_BASE_URL="http://127.0.0.1:${port}" \
         GITHUB_STEP_SUMMARY=/dev/null "$@" "${here}/run.sh" 2>&1) || code=$?
     if [ "${code}" = "${want}" ] && grep -qF -- "${fragment}" <<<"${out}"; then
         echo "ok   ${name}"
@@ -69,7 +69,7 @@ run_tampered() {
     printf '\0' >>"${work}/dl/regressiondata-check"
     local out code=0
     out=$(env RC_VERSION="${version}" RC_SHA256="${digest}" RC_PATH="${sigma_root}" \
-        RC_IGNORE=false RC_DIR="${work}/dl" RC_BASE_URL="http://127.0.0.1:${port}" \
+        RC_DIR="${work}/dl" RC_BASE_URL="http://127.0.0.1:${port}" \
         "${here}/run.sh" 2>&1) || code=$?
     if [ "${code}" = 1 ] && grep -qF "SHA-256 mismatch" <<<"${out}"; then
         echo "ok   tampered cached binary fails"

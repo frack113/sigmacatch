@@ -7,9 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `regressiondata-check`: `--full-report` lists every `info.yml` on disk (`VALID`, `SKIP` or its errors) in the console table, where the default lists only failures. Unparsable `info.yml` files now appear as failures and count in `X` instead of vanishing from both `Y` and `X`.
+
+### Changed
+
+- `regressiondata-check`: the default output is now a failed-`info.yml` table, one `Y/X Pass` line, `::error` annotations and a `$GITHUB_STEP_SUMMARY` summary; exit 0 iff `X > 0` and no `info.yml` failed, 1 otherwise. `--json` gains `total_files` and `valid_files` and drops `ignored`. The workspace version is 0.11.0.
+
 ### Fixed
 
 - Detection: the correlation raw-alert buffer is bounded per `group-by` group, like rsigma's own ref buffer, instead of per base rule across all groups. A noisy group (Security 4624/4625 by `TargetUserName`) no longer evicts a quiet group's events and their firing is captured instead of refused with a warning. The buckets are released when their correlation is captured. (#207)
+
+### Removed
+
+- `regressiondata-check`: `--github` (its output is now the default) and `--ignore` (invalid entries always fail). The `regression-check` action drops its `ignore` input accordingly and defaults `version` to `v0.11.0`; with an older tag it still gates on the exit code but emits no annotations or step summary.
 
 ## [0.10.2] - 2026-12-22
 

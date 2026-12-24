@@ -14,9 +14,11 @@ inputs:
   version:
     description: >
       sigmacatch release tag to download. The default is the release this
-      action ships with; keep it unless you know why.
+      action ships with; keep it unless you know why. Releases up to v0.10.2
+      predate the default `::error` annotations and step summary (they only
+      gate on the exit code).
     required: false
-    default: v0.10.3
+    default: v0.11.0
   sha256:
     description: >
       Expected SHA-256 of the regressiondata-check binary of that release
@@ -25,10 +27,6 @@ inputs:
       verified instead (gh attestation verify). There is no unverified mode.
     required: false
     default: ''
-  ignore:
-    description: Pass --ignore (skip invalid entries without counting them).
-    required: false
-    default: 'false'
 
 runs:
   using: composite
@@ -54,7 +52,6 @@ runs:
         RC_VERSION: ${{ inputs.version }}
         RC_SHA256: ${{ inputs.sha256 }}
         RC_PATH: ${{ inputs.path }}
-        RC_IGNORE: ${{ inputs.ignore }}
         RC_DIR: ${{ runner.temp }}/sigmacatch-regression-check
         GH_TOKEN: ${{ github.token }}
       run: '"$GITHUB_ACTION_PATH/run.sh"'

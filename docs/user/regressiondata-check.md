@@ -17,11 +17,11 @@ A SigmaHQ clone has none, so its `|expand` rules stay rejected.
 <!-- markdownlint-disable MD033 -->
 <iframe src="../media/interactive/validator-pipeline.html?embed=1" loading="lazy"
         title="regressiondata-check pipeline, interactive (Flow + Live)"
-        style="display:block;width:100%;aspect-ratio:1205/694;border:0;margin:0 auto"></iframe>
+        style="display:block;width:100%;aspect-ratio:1197/694;border:0;margin:0 auto"></iframe>
 <!-- markdownlint-enable MD033 -->
 
-*Load rules leniently, validate references and shapes, replay each sample, then
-report statuses and exit codes.*
+*Load rules leniently and every `info.yml` on disk, validate references and
+shapes, replay each sample, then report a Y/X Pass table and exit code.*
 
 ## Get it
 
@@ -45,23 +45,20 @@ cargo xwin build --release --target x86_64-pc-windows-msvc -p sigmacatch-regress
 ## Usage
 
 ```text
-regressiondata-check [--json | --github] [--ignore] [--path <DIR>]
+regressiondata-check [--json | --full-report] [--path <DIR>]
 ```
 
-- `--json` — output one JSON payload instead of the console stream.
-- `--github` — keep the console stream and add, for GitHub Actions, one
-  `::error` annotation per failure, pointed at its `info.yml`, plus a summary
-  table appended to `$GITHUB_STEP_SUMMARY` (the first 200 failures). GitHub
-  shows at most 10 error annotations per step; the log and the summary keep
-  the rest. Exclusive with `--json` (exit 2).
-- `--ignore` — skip invalid entries (missing entry/raw data, empty events)
-  without counting them as failures.
+- `--json` — output one JSON payload instead of the console report.
+- `--full-report` — list every `info.yml` on disk (`VALID`, `SKIP` or its error)
+  in the console table, instead of only the failures. Exclusive with `--json`
+  (exit 2).
 - `--path <DIR>` — root of the sigma repository (default: `./sigma`).
 - `--version`, `-V` — print `regressiondata-check <version>` and exit.
 - `--help`, `-h` — print usage and exit.
 - An unknown or removed flag (`--fix`, `--lint`, `--ci`, `--ci-jsonl`,
-  `--ignore-validation`) exits 2 with the usage text: the tool is read-only,
-  and a step that normalizes nothing must not report success.
+  `--ignore-validation`, `--ignore`, `--github`) exits 2 with the usage text:
+  the tool is read-only, and a step that normalizes nothing must not report
+  success.
 
 ## What it validates
 
@@ -80,7 +77,10 @@ logtype is skipped.
    with the `placeholders:` of `<DIR>/config.yaml` when it exists): rules that fail to
    compile — an unresolved `|expand` placeholder included — are skipped with a warning,
    and an entry naming one fails as `RULE NOT MATCHED`
-3. Loads regression entries from `<DIR>/regression_data`
+3. Enumerates every `info.yml` on disk under `<DIR>/regression_data` (the `Y/X`
+   denominator), then loads regression entries from it. An `info.yml` that
+   fails to parse or declares no `rules` is reported as an invalid file instead
+   of silently vanishing from the count
 4. Id-reference validation for the id references that replaced
    `regression_tests_path` (SigmaHQ/sigma#6471): every `rules[].id` in an
    `info.yml` must resolve to a loaded rule (`missing_rule`). The reverse
@@ -91,9 +91,9 @@ logtype is skipped.
    warned, never failed) and rules that failed to compile (lenient mode)
 6. For each `info.yml` entry, for every test case in it, against every rule it names:
    - Validates the `info.yml`: non-empty `rules` (always a failure), SigmaHQ
-     4-space indentation, non-empty `test_cases` (empty → failure, or ignored with
-     `--ignore`). A pre-6471 document never reaches this step: it is rejected at
-     load with `unparsable info.yml`, the error naming the unknown key
+     4-space indentation, non-empty `test_cases` (empty → failure). A pre-6471
+     document never reaches this step: it is rejected at load as an invalid
+     `info.yml`, the error naming the unknown key
    - Validates the auxiliary `<rule_id>.json` if present: valid **JSON or NDJSON**
      (one object per line), exactly one trailing newline
    - Resolves `test_cases[].path` from the entry directory upwards, then rejects a missing,
@@ -104,44 +104,42 @@ logtype is skipped.
    - Evaluates events and counts the hits for each named rule
    - Validates: `match_count` must be exact — fewer hits *or* more hits fail. An
      omitted `match_count` means "at least one hit"
-7. Streams one `[i/n] <STATUS> <rule> [— error]` line per `info.yml` entry as
-   it completes, then a compact summary and the `Failed rules` list (exit 1 on
-   any detection or dangling-reference failure)
+7. Prints a table of failed `info.yml` files, one `Y/X Pass` line, one
+   `::error` annotation per failure on its `info.yml` and a summary in
+   `$GITHUB_STEP_SUMMARY` when that variable is set. `Y` is the number of
+   `info.yml` files on disk with no failure, `X` is all of them; the run exits
+   0 iff `X > 0` and `Y == X`, 1 otherwise
 
 ## Output
 
-The console output is shaped for a log or a CI: one `[i/n] <STATUS> <rule>
-[— error]` line per `info.yml` entry, streamed as entries complete (entries
-are evaluated in parallel, so the counter is the only order guarantee), then a
-compact summary and the failed-rules list:
+The default console output is shaped for a log or a CI: a `Y/X Pass` line, a
+table of failed `info.yml` files (one row per failure), GitHub Actions error
+annotations and a step summary. `--full-report` adds one row for every
+`VALID` or `SKIP` file too:
 
 ```text
-[1/476] PASS registry_event_add_local_hidden_user
-[2/476] FAIL cisco_cli_dot1x_disabled — test[0] Positive Detection Test: EMPTY — no events produced from regression_data/...
-[3/476] PASS win_alert_mimikatz_keywords
-...
+regressiondata-check 0.11.0
+474/476 Pass (99.6%) — 2 failed, 0 skipped, 3 warnings
 
-============================================================
-  474 passed, 2 failed, 0 ignored, 0 skipped — pass rate 99.6%
-============================================================
-
-Failed rules:
-  FAIL cisco_cli_dot1x_disabled — test[0] Positive Detection Test: EMPTY — no events produced from regression_data/...
-  FAIL win_alert_mimikatz_keywords — test[0] Positive Detection Test: MATCH COUNT MISMATCH — expected 2 hit(s), got 1
+| Path (info.yml) | Status | Error |
+|---|---|---|
+| regression_data/rules/network/cisco/aaa/cisco_cli_dot1x_disabled/info.yml | FAIL | test[0] Positive Detection Test: EMPTY — no events produced from regression_data/... |
+| regression_data/rules/windows/registry/registry_event/registry_event_add_local_hidden_user/info.yml | FAIL | test[0] Positive Detection Test: MATCH COUNT MISMATCH — expected 2 hit(s), got 1 |
 ```
 
-Statuses are `PASS`, `FAIL`, `IGNORE` or `SKIP`. The summary also counts
-`Warnings` when any are present (non-v4 rule ids, rules that failed to compile
-in lenient mode, out-of-spec test types), followed by the `Failed rules` list
-(`FAIL <rule_name> — <error>`) when anything failed. A failing summary exits 1
-(detection failures or dangling rule references). Colors are left to the log
-consumer.
+A `VALID` row has an empty error cell; `SKIP` marks an entry whose sample type
+is `raw` (skipped by the upstream runner too). Warnings (non-v4 rule ids, rules
+that failed to compile in lenient mode, out-of-spec test types) are counted on
+the `Y/X Pass` line but never fail the run. GitHub shows at most 10
+`::error` annotations per step; the table and `$GITHUB_STEP_SUMMARY` (first 200
+failures) keep the rest.
 
 **Example:**
 
 ```bash
 regressiondata-check
-regressiondata-check --json --ignore
+regressiondata-check --full-report
+regressiondata-check --json
 # from the root of a sigma repository checkout (e.g. CI/CD on SigmaHQ/sigma):
 regressiondata-check --path .
 ```
@@ -152,11 +150,12 @@ regressiondata-check --path .
 
 ```json
 {
-  "version": "0.10.2",
+  "version": "0.11.0",
   "total": 202,
+  "total_files": 100,
+  "valid_files": 98,
   "passed": 200,
   "skipped": 0,
-  "ignored": 0,
   "missing_rule": 0,
   "failed_count": 2,
   "pass_rate": 99.0,
@@ -183,21 +182,24 @@ regressiondata-check --path .
 (lenient mode); they never trigger exit 1. `file` is the `info.yml` behind the
 failure, as reached from `--path`.
 
-A corpus with no entry at all (a wrong `--path`, or a `regression_data/` the
-tool cannot read) exits 1 in every mode; `--json` then prints
-`{"version", "error", "total": 0, "passed": 0, "failed_count": 0}`.
+A corpus with no `info.yml` at all (a wrong `--path`, or a `regression_data/`
+the tool cannot read) exits 1 in every mode; `--json` then prints
+`{"version", "error", "total": 0, "total_files": 0, "valid_files": 0,
+"passed": 0, "failed_count": 0}`.
 
 `total` counts every check: one per (test case, rule) pair actually replayed,
-plus one per dangling reference (`missing_rule`). The payload therefore
-satisfies `total == passed + failed_count + skipped`, and a rule that is both
-dangling and unreplayable is counted once, not twice. `pass_rate` is the share
-of the evaluated checks that passed — `passed / (total - skipped)` — so a
-skipped check is never scored against as if it had failed.
+plus one per dangling reference (`missing_rule`) and one per unparsable
+`info.yml`. The payload therefore satisfies
+`total == passed + failed_count + skipped`, and a rule that is both dangling
+and unreplayable is counted once, not twice. `total_files` and `valid_files`
+are the file-level `X` and `Y` of the console `Y/X Pass` line, `skipped` is
+the number of skipped checks, and `pass_rate` is the check-level share
+`passed / (total - skipped)`.
 
 ## Running it in a CI
 
 The `regression-check` action downloads the binary of a sigmacatch release,
-verifies it, and runs it with `--github` on a Sigma repository checkout:
+verifies it, and runs it on a Sigma repository checkout:
 
 ```yaml
 name: Regression tests (sigmacatch)
@@ -228,7 +230,11 @@ release that commit belongs to. Inputs:
 | `path` | `.` | Root of the Sigma repository (`rules*/` and `regression_data/`) |
 | `version` | the action's release | sigmacatch release tag to download |
 | `sha256` | empty | Expected digest of the binary. Set: the binary is checked against it, and nothing but the download is contacted. Empty: the GitHub build provenance is verified instead |
-| `ignore` | `false` | Pass `--ignore` |
+
+Releases up to `v0.10.2` predate the default `::error` annotations and step
+summary (`--github` was opt-in then): with such a tag the action still gates on
+the exit code, but prints the legacy console stream and writes no summary. The
+action's default version is `v0.11.0` and upwards.
 
 There is no unverified mode: a binary that fails its check is deleted and the
 step fails.
@@ -258,7 +264,7 @@ chmod +x regressiondata-check
 ./regressiondata-check --path .
 ```
 
-Release tags carry the `v` prefix (`v0.10.2`). Take the digest from the
+Release tags carry the `v` prefix (`v0.11.0`). Take the digest from the
 release's `regressiondata-check.sha256` once, when you pin the version.
 
 ## Parity with the SigmaHQ runner

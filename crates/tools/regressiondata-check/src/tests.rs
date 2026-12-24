@@ -19,8 +19,8 @@ use crate::entry::{
     validate_declared_tests, validate_references, validate_yaml_indentation,
 };
 use crate::report::{
-    CheckFail, EntryResult, RunSummary, SUMMARY_MAX_FAILURES, display_path, github_annotation,
-    step_summary,
+    CheckFail, EntryResult, RunSummary, SUMMARY_MAX_FAILURES, console_report, display_path,
+    github_annotation, report_files, step_summary,
 };
 use crate::sample::{
     parse_auditd_lines, parse_json_events, validate_json_auxiliary, validate_json_file,
@@ -71,16 +71,19 @@ fn step_summary_counts_and_lists_failures_with_escaped_cells() {
     }];
     let files = vec![Some("regression_data/r/info.yml".to_string())];
     let md = step_summary(&RunSummary {
-        passed: 3,
+        valid: 3,
+        total_files: 4,
         failed: &failed,
         failed_files: &files,
-        ignored: 0,
-        skipped: 1,
+        skipped_files: 1,
         warnings: 2,
-        pass_rate: 75.0,
     });
     assert!(md.starts_with(&format!("## regressiondata-check {VERSION}\n")));
-    assert!(md.contains("| 3 | 1 | 0 | 1 | 2 | 75.0% |"), "{md}");
+    assert!(
+        md.contains("3/4 Pass (75.0%) — 1 failed, 1 skipped, 2 warnings"),
+        "{md}"
+    );
+    assert!(md.contains("| 3 | 4 | 1 | 2 |"), "{md}");
     assert!(
         md.contains("| rule\\|one | regression_data/r/info.yml | bad thing |"),
         "{md}"
@@ -97,16 +100,85 @@ fn step_summary_caps_the_failure_list() {
         .collect();
     let files = vec![None; failed.len()];
     let md = step_summary(&RunSummary {
-        passed: 0,
+        valid: 0,
+        total_files: 0,
         failed: &failed,
         failed_files: &files,
-        ignored: 0,
-        skipped: 0,
+        skipped_files: 0,
         warnings: 0,
-        pass_rate: 0.0,
     });
     assert_eq!(md.matches("| e |").count(), SUMMARY_MAX_FAILURES);
     assert!(md.contains("…and 5 more"), "{md}");
+}
+
+#[test]
+fn console_report_lists_only_failures_unless_full_report_is_set() {
+    let candidates = vec![
+        "regression_data/a/info.yml".to_string(),
+        "regression_data/b/info.yml".to_string(),
+        "regression_data/c/info.yml".to_string(),
+    ];
+    let failed = vec![
+        CheckFail {
+            rule_name: "r".to_string(),
+            error: "first error".to_string(),
+        },
+        CheckFail {
+            rule_name: "r".to_string(),
+            error: "second error".to_string(),
+        },
+    ];
+    let files = vec![
+        Some("regression_data/b/info.yml".to_string()),
+        Some("regression_data/b/info.yml".to_string()),
+    ];
+    let skipped = [("regression_data/c/info.yml".to_string(), 1)]
+        .into_iter()
+        .collect();
+    let files = report_files(&candidates, &failed, &files, &skipped);
+    assert_eq!(
+        files
+            .iter()
+            .map(|f| (f.path.as_str(), f.status, f.errors.len()))
+            .collect::<Vec<_>>(),
+        vec![
+            ("regression_data/a/info.yml", "VALID", 0),
+            ("regression_data/b/info.yml", "FAIL", 2),
+            ("regression_data/c/info.yml", "SKIP", 0),
+        ]
+    );
+
+    let short = console_report(&files, false, 0);
+    assert!(
+        short.contains("2/3 Pass (66.7%) — 1 failed, 1 skipped"),
+        "{short}"
+    );
+    assert!(
+        short.contains("| regression_data/b/info.yml | FAIL | first error |"),
+        "{short}"
+    );
+    assert!(
+        short.contains("| regression_data/b/info.yml | FAIL | second error |"),
+        "{short}"
+    );
+    assert!(!short.contains("VALID"), "{short}");
+    assert!(!short.contains("SKIP"), "{short}");
+
+    let full = console_report(&files, true, 1);
+    assert!(
+        full.contains("2/3 Pass (66.7%) — 1 failed, 1 skipped, 1 warning"),
+        "{full}"
+    );
+    assert!(
+        full.contains("| regression_data/a/info.yml | VALID |  |"),
+        "{full}"
+    );
+    assert!(
+        full.contains("| regression_data/c/info.yml | SKIP |  |"),
+        "{full}"
+    );
+    // One row per error, in candidate order.
+    assert!(full.find("first error").unwrap() < full.find("second error").unwrap());
 }
 
 const RULE_YML: &str = "title: Test Rule\nid: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\nstatus: test\nlevel: low\nlogsource:\n  product: windows\n  service: sysmon\ndetection:\n  selection:\n    EventID: 1\n  condition: selection\n";
@@ -206,15 +278,7 @@ fn run_entry_check(rules: &SigmahqRules, regression: &SigmahqRegression) -> Entr
         .iter()
         .filter_map(|rule| rule.id.as_deref().and_then(|id| Uuid::parse_str(id).ok()))
         .collect();
-    check_entry(
-        0,
-        regression,
-        rules,
-        &engine,
-        &loaded,
-        &HashSet::new(),
-        false,
-    )
+    check_entry(0, regression, rules, &engine, &loaded, &HashSet::new())
 }
 
 /// The sample decides when the spelling is ambiguous: `ndjson` over an
@@ -323,15 +387,7 @@ fn check_correlation_entry(rules: &SigmahqRules, regression: &SigmahqRegression)
         .filter_map(|rule| rule.id.as_deref().and_then(|id| Uuid::parse_str(id).ok()))
         .collect();
     loaded.extend(correlation_ids.iter().copied());
-    check_entry(
-        0,
-        regression,
-        rules,
-        &engine,
-        &loaded,
-        &correlation_ids,
-        false,
-    )
+    check_entry(0, regression, rules, &engine, &loaded, &correlation_ids)
 }
 
 /// The sample files are replayed by event time, not in `path` order: an
@@ -557,15 +613,7 @@ fn correlation_entry_replays_merged_path_list() {
     loaded.insert(corr_id);
     let correlation_ids: HashSet<Uuid> = [corr_id].into_iter().collect();
 
-    let r = check_entry(
-        0,
-        &regression,
-        &rules,
-        &engine,
-        &loaded,
-        &correlation_ids,
-        false,
-    );
+    let r = check_entry(0, &regression, &rules, &engine, &loaded, &correlation_ids);
     assert_eq!((r.total, r.passed), (1, 1), "failed: {:?}", r.failed);
 
     fs::remove_dir_all(&tmp).unwrap();
@@ -627,15 +675,7 @@ fn correlation_entry_absence_fires_at_end_of_replay() {
     let loaded: HashSet<Uuid> = std::iter::once(corr_id).collect();
     let correlation_ids = loaded.clone();
 
-    let r = check_entry(
-        0,
-        &regression,
-        &rules,
-        &engine,
-        &loaded,
-        &correlation_ids,
-        false,
-    );
+    let r = check_entry(0, &regression, &rules, &engine, &loaded, &correlation_ids);
     assert_eq!((r.total, r.passed), (1, 1), "failed: {:?}", r.failed);
 
     fs::remove_dir_all(&tmp).unwrap();
