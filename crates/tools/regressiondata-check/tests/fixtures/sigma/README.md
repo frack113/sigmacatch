@@ -38,7 +38,7 @@ The `linux` CI job (`.github/workflows/ci.yml`) copies this tree into
 duplicate trees are committed:
 
 - negative — the mimikatz `rules/` file is removed from the copy ; the job
-  asserts non-zero exit, with and without `--ignore`.
+  asserts non-zero exit in both `--json` and `--full-report` modes.
 - malformed — the mimikatz `.json` loses its trailing newline and its
   `info.yml` is reindented to 2 spaces ; the job asserts the run fails and
   the copy stays byte-for-byte identical — validation never rewrites the tree.

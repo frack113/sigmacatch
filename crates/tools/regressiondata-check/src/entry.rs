@@ -32,17 +32,12 @@ pub(crate) fn check_entry(
     engine: &DetectionEngine,
     loaded: &HashSet<Uuid>,
     correlation_ids: &HashSet<Uuid>,
-    ignore_invalid: bool,
 ) -> EntryResult {
     let mut r = EntryResult::default();
     let entry = match regression.get_entry(idx) {
         Some(e) => e,
         None => {
-            if ignore_invalid {
-                r.ignored += 1;
-            } else {
-                r.total += 1;
-            }
+            r.total += 1;
             return r;
         }
     };
@@ -82,16 +77,11 @@ pub(crate) fn check_entry(
         .get_info(idx)
         .is_some_and(|i| i.test_cases.is_empty())
     {
-        let msg = "invalid info.yml — empty or missing test_cases";
-        if ignore_invalid {
-            r.ignored += 1;
-        } else {
-            r.total += 1;
-            r.failed.push(CheckFail {
-                rule_name: entry.rule_name.clone(),
-                error: msg.to_string(),
-            });
-        }
+        r.total += 1;
+        r.failed.push(CheckFail {
+            rule_name: entry.rule_name.clone(),
+            error: "invalid info.yml — empty or missing test_cases".to_string(),
+        });
         return r;
     }
 
@@ -116,16 +106,11 @@ pub(crate) fn check_entry(
     // the only entry `RegressionEntry` carries.
     let errs = validate_declared_tests(info, info_dir);
     if !errs.is_empty() {
-        let msg = errs.join("; ");
-        if ignore_invalid {
-            r.ignored += 1;
-        } else {
-            r.total += 1;
-            r.failed.push(CheckFail {
-                rule_name: entry.rule_name.clone(),
-                error: msg.clone(),
-            });
-        }
+        r.total += 1;
+        r.failed.push(CheckFail {
+            rule_name: entry.rule_name.clone(),
+            error: errs.join("; "),
+        });
         return r;
     }
 
@@ -267,16 +252,11 @@ pub(crate) fn check_entry(
             };
 
             if produced == 0 {
-                let msg = format!("{label}: EMPTY — no events produced from {declared}");
-                if ignore_invalid {
-                    r.ignored += 1;
-                } else {
-                    r.total += 1;
-                    r.failed.push(CheckFail {
-                        rule_name: entry.rule_name.clone(),
-                        error: msg.clone(),
-                    });
-                }
+                r.total += 1;
+                r.failed.push(CheckFail {
+                    rule_name: entry.rule_name.clone(),
+                    error: format!("{label}: EMPTY — no events produced from {declared}"),
+                });
                 sample_failed = true;
                 break;
             }

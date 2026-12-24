@@ -108,11 +108,12 @@ fn legacy_info_yml_is_invalid_and_never_rewritten() {
     );
     assert!(!out.status.success(), "an invalid entry must fail the run");
     let stderr = String::from_utf8_lossy(&out.stderr);
+    let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
         stderr.contains("invalid info.yml")
             && stderr.contains("unknown field `rule_metadata`")
-            && stderr.contains("No regression entries found"),
-        "the error must name the unknown field, got: {stderr}"
+            && stdout.contains("| FAIL | invalid info.yml"),
+        "the error must name the unknown field and fail in the table, got:\n{stdout}{stderr}"
     );
     let _ = fs::remove_dir_all(&tmp);
 }
@@ -128,6 +129,8 @@ fn unknown_and_removed_flags_exit_non_zero() {
         "--ci",
         "--ci-jsonl",
         "--ignore-validation",
+        "--ignore",
+        "--github",
         "--lnit",
     ] {
         let out = run(&[flag]);
@@ -140,41 +143,54 @@ fn unknown_and_removed_flags_exit_non_zero() {
     }
 }
 
-/// `--ignore` still covers the case it documents: an entry whose sample is not
-/// on disk (a partial clone) is skipped instead of failing the run.
+/// By default the table lists only failing info.yml files; `--full-report`
+/// adds the passing ones. A missing sample is a hard failure.
 #[test]
-fn ignore_covers_a_missing_sample() {
-    let tmp = std::env::temp_dir().join("regressiondata-check-cli-ignore-missing");
+fn failure_table_and_full_report() {
+    let tmp = std::env::temp_dir().join("regressiondata-check-cli-table");
     let _ = fs::remove_dir_all(&tmp);
     let sigma = tmp.join("sigma");
     fs::create_dir_all(sigma.join("rules")).unwrap();
     fs::write(
         sigma.join("rules").join("fixture_rule.yml"),
-        "title: Fixture Rule\nid: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\nstatus: test\nlevel: low\nlogsource:\n  product: windows\ndetection:\n  selection:\n    EventID: 1\n  condition: selection\n",
+        "title: Fixture Rule\nid: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\nstatus: test\nlevel: low\nlogsource:\n  product: windows\ndetection:\n  selection:\n    event_id: 1\n  condition: selection\n",
     )
     .unwrap();
-    let info_dir = sigma.join("regression_data").join("rules").join("fixture");
-    fs::create_dir_all(&info_dir).unwrap();
-    fs::write(info_dir.join("info.yml"), INFO_YML).unwrap();
-    // The sample INFO_YML declares (`dummy.json`) is deliberately absent.
+    let good = sigma.join("regression_data").join("rules").join("good");
+    fs::create_dir_all(&good).unwrap();
+    fs::write(good.join("info.yml"), INFO_YML).unwrap();
+    fs::write(good.join("dummy.json"), "{\"event_id\": 1}\n").unwrap();
+    let bad = sigma.join("regression_data").join("rules").join("bad");
+    fs::create_dir_all(&bad).unwrap();
+    fs::write(bad.join("info.yml"), INFO_YML).unwrap();
+    // The sample `bad/info.yml` declares (`dummy.json`) is absent.
 
     let out = run(&["--path", sigma.to_str().unwrap()]);
+    assert!(!out.status.success(), "a missing sample must fail");
+    let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
-        !out.status.success(),
-        "a missing sample must fail by default"
+        stdout.contains("1/2 Pass (50.0%) — 1 failed, 0 skipped"),
+        "{stdout}"
     );
-    assert!(String::from_utf8_lossy(&out.stdout).contains("path not found"));
+    assert!(
+        stdout.contains("rules/bad/info.yml | FAIL | test[0] path not found: dummy.json |"),
+        "the failure table must name the file and its error, got:\n{stdout}"
+    );
+    assert!(
+        !stdout.contains("| VALID |"),
+        "default table lists failures only"
+    );
 
-    let out = run(&["--ignore", "--path", sigma.to_str().unwrap()]);
+    let out = run(&["--full-report", "--path", sigma.to_str().unwrap()]);
+    assert!(!out.status.success(), "a missing sample must still fail");
+    let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
-        out.status.success(),
-        "--ignore must skip the entry, stderr: {}",
-        String::from_utf8_lossy(&out.stderr)
+        stdout.contains("| VALID |  |"),
+        "full report must list passing files"
     );
     assert!(
-        String::from_utf8_lossy(&out.stdout).contains(" IGNORE "),
-        "the [i/n] stream must report the entry as IGNORE, got: {}",
-        String::from_utf8_lossy(&out.stdout)
+        stdout.contains("| FAIL |"),
+        "full report must list failures too"
     );
     let _ = fs::remove_dir_all(&tmp);
 }
@@ -229,12 +245,20 @@ fn an_uncovered_stable_rule_does_not_fail_the_run() {
     let _ = fs::remove_dir_all(&tmp);
     let sigma = make_sigma_root(&tmp);
     fs::create_dir_all(sigma.join("rules")).unwrap();
-    // The entry's own sample is ignored below, so nothing fails: the entry
-    // names one rule, and a second `stable` rule nothing names is simply not
-    // this tool's business.
+    fs::write(
+        sigma
+            .join("regression_data")
+            .join("rules")
+            .join("fixture")
+            .join("dummy.json"),
+        "{\"event_id\": 1}\n",
+    )
+    .unwrap();
+    // The entry names one rule; a second `stable` rule nothing names is simply
+    // not this tool's business.
     fs::write(
         sigma.join("rules").join("covered.yml"),
-        "title: Covered\nid: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\nstatus: test\nlevel: low\nlogsource:\n  product: windows\ndetection:\n  selection:\n    EventID: 1\n  condition: selection\n",
+        "title: Covered\nid: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\nstatus: test\nlevel: low\nlogsource:\n  product: windows\ndetection:\n  selection:\n    event_id: 1\n  condition: selection\n",
     )
     .unwrap();
     fs::write(
@@ -243,10 +267,11 @@ fn an_uncovered_stable_rule_does_not_fail_the_run() {
     )
     .unwrap();
 
-    let out = run(&["--ignore", "--path", sigma.to_str().unwrap()]);
+    let out = run(&["--path", sigma.to_str().unwrap()]);
     assert!(
         out.status.success(),
-        "an uncovered stable rule must not fail the run: {}",
+        "an uncovered stable rule must not fail the run: {}{}",
+        String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(
@@ -270,8 +295,8 @@ fn version_prints_the_package_version() {
 }
 
 #[test]
-fn json_and_github_are_exclusive() {
-    let out = run(&["--json", "--github"]);
+fn json_and_full_report_are_exclusive() {
+    let out = run(&["--json", "--full-report"]);
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("cannot be combined"));
 }
@@ -298,7 +323,7 @@ fn an_empty_corpus_fails_with_a_json_payload() {
             .contains("No regression entries")
     );
 
-    let out = run(&["--github", "--path", sigma.to_str().unwrap()]);
+    let out = run(&["--path", sigma.to_str().unwrap()]);
     assert_eq!(out.status.code(), Some(1));
     assert!(
         String::from_utf8_lossy(&out.stdout).contains("::error title=regressiondata-check::"),
@@ -308,17 +333,17 @@ fn an_empty_corpus_fails_with_a_json_payload() {
     let _ = fs::remove_dir_all(&tmp);
 }
 
-/// `--github` points each failure at its `info.yml` and appends the summary
-/// to `$GITHUB_STEP_SUMMARY`.
+/// The default console output points each failure at its `info.yml` and
+/// appends the summary to `$GITHUB_STEP_SUMMARY`.
 #[test]
-fn github_mode_annotates_the_info_yml_and_writes_the_summary() {
+fn default_output_annotates_the_info_yml_and_writes_the_summary() {
     let tmp = std::env::temp_dir().join("regressiondata-check-cli-github");
     let _ = fs::remove_dir_all(&tmp);
     let sigma = make_sigma_root(&tmp);
     let summary = tmp.join("summary.md");
 
     let out = Command::new(BIN)
-        .args(["--github", "--path", sigma.to_str().unwrap()])
+        .args(["--path", sigma.to_str().unwrap()])
         .env("GITHUB_STEP_SUMMARY", &summary)
         .output()
         .expect("spawn regressiondata-check");
@@ -418,6 +443,50 @@ fn placeholders_come_from_the_root_config_yaml() {
     assert!(
         stderr.contains("config.yaml") && stderr.contains("lists no values"),
         "{stderr}"
+    );
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+/// An `info.yml` that `load_all` cannot parse must be counted in `X` and shown
+/// as a failure, never dropped from both Y and X (which would pass the CI).
+#[test]
+fn unparsable_info_yml_is_counted_as_a_failure() {
+    let tmp = std::env::temp_dir().join("regressiondata-check-cli-unparsable");
+    let _ = fs::remove_dir_all(&tmp);
+    let sigma = tmp.join("sigma");
+    fs::create_dir_all(sigma.join("rules")).unwrap();
+    fs::write(
+        sigma.join("rules").join("fixture_rule.yml"),
+        "title: Fixture Rule\nid: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\nstatus: test\nlevel: low\nlogsource:\n  product: windows\ndetection:\n  selection:\n    event_id: 1\n  condition: selection\n",
+    )
+    .unwrap();
+    let info_dir = sigma.join("regression_data").join("rules").join("fixture");
+    fs::create_dir_all(&info_dir).unwrap();
+    fs::write(info_dir.join("info.yml"), INFO_YML).unwrap();
+    fs::write(info_dir.join("dummy.json"), "{\"event_id\": 1}\n").unwrap();
+    let broken_dir = sigma.join("regression_data").join("rules").join("broken");
+    fs::create_dir_all(&broken_dir).unwrap();
+    fs::write(broken_dir.join("info.yml"), "not: [valid: yaml\n").unwrap();
+
+    let out = run(&["--path", sigma.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("1/2 Pass (50.0%) — 1 failed"), "{stdout}");
+    assert!(stdout.contains("| FAIL | invalid info.yml"), "{stdout}");
+    assert!(stdout.contains("::error file="), "{stdout}");
+
+    let out = run(&["--json", "--path", sigma.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+    let payload: serde_json::Value =
+        serde_json::from_slice(&out.stdout).expect("stdout must be one JSON payload");
+    assert_eq!(payload["total_files"], 2);
+    assert_eq!(payload["valid_files"], 1);
+    assert_eq!(payload["failed_count"], 1);
+    assert!(
+        payload["failed"][0]["file"]
+            .as_str()
+            .unwrap()
+            .ends_with("broken/info.yml")
     );
     let _ = fs::remove_dir_all(&tmp);
 }

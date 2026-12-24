@@ -25,10 +25,6 @@ inputs:
       verified instead (gh attestation verify). There is no unverified mode.
     required: false
     default: ''
-  ignore:
-    description: Pass --ignore (skip invalid entries without counting them).
-    required: false
-    default: 'false'
 
 runs:
   using: composite
@@ -54,7 +50,6 @@ runs:
         RC_VERSION: ${{ inputs.version }}
         RC_SHA256: ${{ inputs.sha256 }}
         RC_PATH: ${{ inputs.path }}
-        RC_IGNORE: ${{ inputs.ignore }}
         RC_DIR: ${{ runner.temp }}/sigmacatch-regression-check
         GH_TOKEN: ${{ github.token }}
       run: '"$GITHUB_ACTION_PATH/run.sh"'

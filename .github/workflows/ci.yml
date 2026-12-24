@@ -178,7 +178,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: regression-check/test.sh target/debug/regressiondata-check tests/sigma-rules
-      - name: Negative — broken fixture fails (and --ignore must not mask it)
+      - name: Negative — broken fixture fails
         run: |
           neg="$RUNNER_TEMP/regress-negative"
           rm -rf "$neg"
@@ -192,11 +192,12 @@ jobs:
           [ "$rc" -ne 0 ]
           jq -e '.failed_count >= 1' <<<"$out"
           set +e
-          out=$(./target/debug/regressiondata-check --json --ignore --path "$neg")
+          out=$(./target/debug/regressiondata-check --full-report --path "$neg")
           rc=$?
           set -e
           printf '%s\n' "$out"
           [ "$rc" -ne 0 ]
+          grep -qF '| FAIL |' <<<"$out"
       - name: Malformed tree fails, and validation never rewrites the tree
         run: |
           tmp="$RUNNER_TEMP/regress-malformed"

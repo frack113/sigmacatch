@@ -7,12 +7,13 @@
 //! the detection engine, and reports whether the expected rule still matches.
 //! Works on both Linux and Windows — no platform-specific collectors required.
 //!
-//! The default output is shaped for a log or a CI: one `[i/n]` line per
-//! `info.yml` entry as it completes, then a compact summary. `--json` replaces
-//! the console output with one JSON payload. The tool is read-only: it reports
-//! every finding, it never rewrites a rule, an `info.yml` or a sample —
-//! formatting problems are failures to fix in the data, not something the run
-//! repairs.
+//! The default output is shaped for a log or a CI: a table of failed
+//! `info.yml` files, a `Y/X Pass` line, GitHub Actions error annotations and a
+//! step summary when `$GITHUB_STEP_SUMMARY` is set. `--full-report` lists every
+//! `info.yml` on disk, valid or not. `--json` replaces it with one JSON
+//! payload. The tool is read-only: it reports every finding, it never rewrites
+//! a rule, an `info.yml` or a sample — formatting problems are failures to fix
+//! in the data, not something the run repairs.
 //!
 //! # Example
 //!
@@ -20,14 +21,11 @@
 //! # Validate all regression data in a SigmaHQ clone
 //! regressiondata-check --path ./sigma
 //!
+//! # List every info.yml, including the passing ones
+//! regressiondata-check --path ./sigma --full-report
+//!
 //! # The same run as one JSON payload
 //! regressiondata-check --path ./sigma --json
-//!
-//! # Skip invalid entries (e.g., experimental rules with no test data)
-//! regressiondata-check --path ./sigma --ignore
-//!
-//! # In a GitHub Actions step: annotations plus a step summary
-//! regressiondata-check --path . --github
 //! ```
 
 mod args;
@@ -39,11 +37,12 @@ mod tests;
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use rayon::prelude::*;
 use serde_json::Value as JsonValue;
 use sigmacatch_core::config::Config;
+use sigmacatch_core::regression::info::InfoYml;
+use sigmacatch_core::regression::list_candidates;
 use sigmacatch_core::regression::logtype::SIGMA_SPEC_TYPES;
 use sigmacatch_core::rule::SigmahqRules;
 use sigmacatch_detection::DetectionEngine;
@@ -53,28 +52,26 @@ use uuid::Uuid;
 use crate::args::{HELP, VERSION};
 use crate::entry::{check_entry, out_of_spec_types, validate_references};
 use crate::report::{
-    CheckFail, EntryResult, RunSummary, display_path, entry_status, escape_data, github_annotation,
-    step_summary,
+    CheckFail, EntryResult, RunSummary, console_report, display_path, escape_data,
+    github_annotation, report_files, step_summary,
 };
 
 /// Run the checker on `args` (the process argv, program name first).
 ///
 /// Prints the report and returns the process exit code: 1 when a check fails
 /// or `--path` has no usable value, 2 on any other usage error (an unknown
-/// flag, `--json` with `--github`), 0 when every check passed (or after
+/// flag, `--json` with `--full-report`), 0 when every check passed (or after
 /// `--help` / `--version`). Errors loading the rules or the regression data
 /// are returned as `Err`; the binary exits on both.
 pub fn run(args: Vec<String>) -> anyhow::Result<std::process::ExitCode> {
     let mut json_output = false;
-    let mut github_output = false;
-    let mut ignore_invalid = false;
+    let mut full_report = false;
     let mut sigma_path = PathBuf::from("./sigma");
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
             "--json" => json_output = true,
-            "--github" => github_output = true,
-            "--ignore" => ignore_invalid = true,
+            "--full-report" => full_report = true,
             "--path" => {
                 if i + 1 >= args.len() {
                     eprintln!("Missing value for --path\n\n{HELP}");
@@ -103,10 +100,10 @@ pub fn run(args: Vec<String>) -> anyhow::Result<std::process::ExitCode> {
         }
         i += 1;
     }
-    // Annotations are workflow commands on stdout, which `--json` reserves
-    // for the payload alone.
-    if json_output && github_output {
-        eprintln!("--json and --github cannot be combined\n\n{HELP}");
+    // `--full-report` shapes the console table only; `--json` reserves stdout
+    // for the payload alone, so combining them would be a silent no-op.
+    if json_output && full_report {
+        eprintln!("--json and --full-report cannot be combined\n\n{HELP}");
         return Ok(std::process::ExitCode::from(2));
     }
 
@@ -132,8 +129,12 @@ pub fn run(args: Vec<String>) -> anyhow::Result<std::process::ExitCode> {
         );
     }
 
-    let regression = SigmahqRegression::new_from_path(&sigma_path.join("regression_data"))?;
-    if regression.is_empty() {
+    // The denominator comes from the files on disk, not from `load_all`: an
+    // unparsable `info.yml` is dropped by `load_all` with only a warning, and
+    // must still count as a failed file here rather than vanish from Y/X.
+    let regression_dir = sigma_path.join("regression_data");
+    let candidates = list_candidates(&regression_dir);
+    if candidates.is_empty() {
         let msg = "No regression entries found — nothing to validate";
         eprintln!("{msg}");
         // An empty corpus is a failure in every mode: a CI pointed at the
@@ -143,6 +144,8 @@ pub fn run(args: Vec<String>) -> anyhow::Result<std::process::ExitCode> {
                 "version": VERSION,
                 "error": msg,
                 "total": 0,
+                "total_files": 0,
+                "valid_files": 0,
                 "passed": 0,
                 "failed_count": 0,
             });
@@ -151,18 +154,16 @@ pub fn run(args: Vec<String>) -> anyhow::Result<std::process::ExitCode> {
                 serde_json::to_string_pretty(&output)
                     .expect("serde_json Value serialization is infallible")
             );
-        }
-        if github_output {
+        } else {
             println!(
                 "::error title=regressiondata-check::{}",
-                escape_data(&format!(
-                    "{msg} in {}",
-                    display_path(&sigma_path.join("regression_data"))
-                ))
+                escape_data(&format!("{msg} in {}", display_path(&regression_dir)))
             );
         }
         return Ok(std::process::ExitCode::from(1));
     }
+
+    let regression = SigmahqRegression::new_from_path(&regression_dir)?;
 
     // SigmaHQ/sigma#6471 replaced the rule-side `regression_tests_path` with
     // id references: every `rules[].id` in an `info.yml` must resolve to a
@@ -247,7 +248,29 @@ pub fn run(args: Vec<String>) -> anyhow::Result<std::process::ExitCode> {
             .iter()
             .map(|p| Some(display_path(p))),
     );
-    let mut ignored = 0usize;
+
+    // Every on-disk `info.yml` `load_all` refused (unparsable YAML, no
+    // `rules`, ...) becomes a failure attached to its path.
+    let loaded_paths: HashSet<PathBuf> = (0..regression.len())
+        .filter_map(|idx| regression.get_info_path(idx).map(PathBuf::from))
+        .collect();
+    for path in &candidates {
+        if loaded_paths.contains(path) {
+            continue;
+        }
+        let error = match InfoYml::load(path) {
+            Ok(_) => "invalid info.yml — no 'rules' entry".to_string(),
+            Err(e) => format!("invalid info.yml — {e}"),
+        };
+        // `load_all` already logged the parse error; the table below reports
+        // the failure with its path and the `::error` annotation points at it.
+        failed.push(CheckFail {
+            rule_name: "<invalid info.yml>".to_string(),
+            error,
+        });
+        failed_files.push(Some(display_path(path)));
+    }
+    let candidate_failures = failed.len() - reference_failures;
 
     // Ids the replay can attribute a hit to. A rule named by an entry but
     // absent from the set is reported once, by `validate_references`.
@@ -263,65 +286,47 @@ pub fn run(args: Vec<String>) -> anyhow::Result<std::process::ExitCode> {
     loaded.extend(correlation_ids.iter().copied());
 
     let n_entries = regression.len();
-    // The `[i/n]` counter and the stdout lock inside `println!` make the stream
-    // safe from parallel closures; entries themselves stay in index order
-    // (rayon's indexed par-iter collects ordered).
-    let progress = AtomicUsize::new(0);
-    let results: Vec<(usize, EntryResult)> = (0..n_entries)
+    // Entries are evaluated in parallel; rayon's indexed par-iter collects in
+    // index order so the report stays deterministic.
+    let results: Vec<EntryResult> = (0..n_entries)
         .into_par_iter()
-        .map(|idx| {
-            let r = check_entry(
-                idx,
-                &regression,
-                &rules,
-                &engine,
-                &loaded,
-                &correlation_ids,
-                ignore_invalid,
-            );
-            let n = progress.fetch_add(1, Ordering::SeqCst) + 1;
-            let name = regression
-                .get_entry(idx)
-                .map(|e| e.rule_name.clone())
-                .unwrap_or_else(|| format!("entry {idx}"));
-            // `--json` replaces the console stream: the payload on stdout is
-            // the only console output, so a consumer piping stdout into `jq`
-            // must never see the `[i/n]` lines mixed in.
-            if !json_output {
-                let status = entry_status(&r);
-                let line = match r.failed.first() {
-                    Some(fail) => format!("[{n}/{n_entries}] {status} {name} — {}", fail.error),
-                    None => format!("[{n}/{n_entries}] {status} {name}"),
-                };
-                println!("{line}");
-            }
-            (idx, r)
-        })
+        .map(|idx| check_entry(idx, &regression, &rules, &engine, &loaded, &correlation_ids))
         .collect();
 
-    for (idx, r) in results {
+    let mut skipped_counts: BTreeMap<String, usize> = BTreeMap::new();
+    for (idx, r) in results.into_iter().enumerate() {
         total += r.total;
         passed += r.passed;
         skipped += r.skipped;
-        ignored += r.ignored;
         let file = regression.get_info_path(idx).map(display_path);
+        if r.skipped > 0
+            && let Some(ref file) = file
+        {
+            *skipped_counts.entry(file.clone()).or_default() += r.skipped;
+        }
         failed_files.extend(std::iter::repeat_n(file, r.failed.len()));
         failed.extend(r.failed);
     }
 
-    // Reference failures are checks too: they belong in `total`, so that
-    // `total == passed + failed_count + skipped` holds for one payload.
-    total += reference_failures;
+    // Reference and candidate failures are checks too: they belong in `total`,
+    // so that `total == passed + failed_count + skipped` holds for one payload.
+    total += reference_failures + candidate_failures;
 
     // `total` already counts every skipped check (`total == passed + failed +
     // skipped`), so the denominator is the evaluated checks only — adding
     // `skipped` a second time would understate the rate whenever one is.
     let evaluated = total - skipped;
-    let pass_rate = if evaluated > 0 {
+    let check_pass_rate = if evaluated > 0 {
         (passed as f64 / evaluated as f64) * 100.0
     } else {
         0.0
     };
+
+    let candidate_display: Vec<String> = candidates.iter().map(|p| display_path(p)).collect();
+    let files = report_files(&candidate_display, &failed, &failed_files, &skipped_counts);
+    let total_files = files.len();
+    let valid_files = files.iter().filter(|f| f.status != "FAIL").count();
+    let skipped_files = files.iter().filter(|f| f.status == "SKIP").count();
 
     if json_output {
         let failed_json: Vec<JsonValue> = failed
@@ -338,12 +343,13 @@ pub fn run(args: Vec<String>) -> anyhow::Result<std::process::ExitCode> {
         let output = serde_json::json!({
             "version": VERSION,
             "total": total,
+            "total_files": total_files,
+            "valid_files": valid_files,
             "passed": passed,
             "skipped": skipped,
-            "ignored": ignored,
             "missing_rule": missing_rule,
             "failed_count": failed.len(),
-            "pass_rate": pass_rate,
+            "pass_rate": check_pass_rate,
             "failed": failed_json,
             "warning_count": warnings.len(),
             "warnings": warnings,
@@ -354,39 +360,17 @@ pub fn run(args: Vec<String>) -> anyhow::Result<std::process::ExitCode> {
                 .expect("serde_json Value serialization is infallible")
         );
     } else {
-        println!("\n{}", "=".repeat(60));
-        println!(
-            "  {} passed, {} failed, {} ignored, {} skipped — pass rate {:.1}%",
-            passed,
-            failed.len(),
-            ignored,
-            skipped,
-            pass_rate
-        );
-        if !warnings.is_empty() {
-            println!("  Warnings:        {}", warnings.len());
-        }
-        println!("{}", "=".repeat(60));
-        if !failed.is_empty() {
-            println!("\nFailed rules:");
-            for f in &failed {
-                println!("  FAIL {} — {}", f.rule_name, f.error);
-            }
-        }
-    }
-
-    if github_output {
+        println!("{}", console_report(&files, full_report, warnings.len()));
         for (f, file) in failed.iter().zip(&failed_files) {
             println!("{}", github_annotation(f, file.as_deref()));
         }
         let summary = RunSummary {
-            passed,
+            valid: valid_files,
+            total_files,
             failed: &failed,
             failed_files: &failed_files,
-            ignored,
-            skipped,
+            skipped_files,
             warnings: warnings.len(),
-            pass_rate,
         };
         if let Some(target) = std::env::var_os("GITHUB_STEP_SUMMARY").filter(|v| !v.is_empty()) {
             use std::io::Write;
