@@ -118,7 +118,7 @@ annotations and a step summary. `--full-report` adds one row for every
 `VALID` or `SKIP` file too:
 
 ```text
-regressiondata-check 0.10.2
+regressiondata-check 0.11.0
 474/476 Pass (99.6%) — 2 failed, 0 skipped, 3 warnings
 
 | Path (info.yml) | Status | Error |
@@ -150,7 +150,7 @@ regressiondata-check --path .
 
 ```json
 {
-  "version": "0.10.2",
+  "version": "0.11.0",
   "total": 202,
   "total_files": 100,
   "valid_files": 98,
@@ -231,6 +231,11 @@ release that commit belongs to. Inputs:
 | `version` | the action's release | sigmacatch release tag to download |
 | `sha256` | empty | Expected digest of the binary. Set: the binary is checked against it, and nothing but the download is contacted. Empty: the GitHub build provenance is verified instead |
 
+Releases up to `v0.10.2` predate the default `::error` annotations and step
+summary (`--github` was opt-in then): with such a tag the action still gates on
+the exit code, but prints the legacy console stream and writes no summary. The
+action's default version is `v0.11.0` and upwards.
+
 There is no unverified mode: a binary that fails its check is deleted and the
 step fails.
 
@@ -259,7 +264,7 @@ chmod +x regressiondata-check
 ./regressiondata-check --path .
 ```
 
-Release tags carry the `v` prefix (`v0.10.2`). Take the digest from the
+Release tags carry the `v` prefix (`v0.11.0`). Take the digest from the
 release's `regressiondata-check.sha256` once, when you pin the version.
 
 ## Parity with the SigmaHQ runner
