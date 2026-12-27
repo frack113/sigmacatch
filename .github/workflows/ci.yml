@@ -74,6 +74,9 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2.9.3
         with:
+          # PR runs restore the cache only; main saves it after merge, so a PR
+          # does not spend the post-step uploading an unreachable cache.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           # Share the dependency cache with the Linux test job, which starts
           # only after this one succeeds.
           shared-key: linux
@@ -117,6 +120,9 @@ jobs:
           toolchain: stable
       - uses: Swatinem/rust-cache@v2.9.3
         with:
+          # PR runs restore the cache only; main saves it after merge, so a PR
+          # does not spend the post-step uploading an unreachable cache.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           shared-key: linux
       - name: Test (default features)
         run: cargo test --locked -p sigmacatch
@@ -234,6 +240,9 @@ jobs:
           toolchain: "1.97.1"
       - uses: Swatinem/rust-cache@v2.9.3
         with:
+          # PR runs restore the cache only; main saves it after merge, so a PR
+          # does not spend the post-step uploading an unreachable cache.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           key: msrv-1.97.1-${{ hashFiles('**/Cargo.lock') }}
       - name: Test (Linux input set)
         run: >
@@ -282,6 +291,9 @@ jobs:
           targets: x86_64-pc-windows-msvc
       - uses: Swatinem/rust-cache@v2.9.3
         with:
+          # PR runs restore the cache only; main saves it after merge, so a PR
+          # does not spend the post-step uploading an unreachable cache.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           key: windows-${{ hashFiles('**/Cargo.lock') }}
       - run: cargo clippy --locked --all-targets -- -W warnings
       - run: >
@@ -295,12 +307,18 @@ jobs:
         run: >
           cargo test --locked --no-fail-fast -p sigmacatch
           --no-default-features --features winevt,evtx,etw,driver
+      # No `--target` here: `windows-latest` builds for its host triple
+      # already, and passing it would move the artifacts to a separate
+      # `target/x86_64-pc-windows-msvc/` tree, rebuilding everything the
+      # clippy and test steps above just compiled. `.cargo/config.toml`'s
+      # `[target.x86_64-pc-windows-msvc]` rustflags (+crt-static, /IGNORE)
+      # apply to the host build all the same.
       - name: Build flavours
         shell: bash
         run: |
-          cargo build --locked --target x86_64-pc-windows-msvc -p sigmacatch \
+          cargo build --locked -p sigmacatch \
             --no-default-features --features winevt,evtx --all-targets
-          cargo build --locked --target x86_64-pc-windows-msvc -p sigmacatch \
+          cargo build --locked -p sigmacatch \
             --no-default-features --features winevt,evtx,etw,driver
 
   # The macOS binary cannot be linked from Linux (no macOS SDK), so the ES
@@ -328,6 +346,9 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2.9.3
         with:
+          # PR runs restore the cache only; main saves it after merge, so a PR
+          # does not spend the post-step uploading an unreachable cache.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           key: macos-${{ matrix.arch }}-${{ hashFiles('**/Cargo.lock') }}
       - run: cargo clippy --locked --all-targets --no-default-features --features macos -- -W warnings
       - name: Test (macOS Endpoint Security)
@@ -361,6 +382,9 @@ jobs:
           components: llvm-tools-preview
       - uses: Swatinem/rust-cache@v2.9.3
         with:
+          # PR runs restore the cache only; main saves it after merge, so a PR
+          # does not spend the post-step uploading an unreachable cache.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           key: coverage-stable-${{ hashFiles('**/Cargo.lock') }}
       - uses: taiki-e/install-action@v2.91.1
         with:
