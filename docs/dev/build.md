@@ -162,7 +162,7 @@ Releases attach the same image, unsigned.
 `.github/workflows/driver.yml` is the gate: it pins WDK 10.0.22621 and LLVM
 17.0.6, and the local [Windows dev VM](windows/vm.md) builds with the same
 settings. Driver and collector both depend on `sensor/windows/protocol/`
-(`sigmacatch-driver-protocol`: wire record + IOCTLs, protocol version 6): a
+(`sigmacatch-driver-protocol`: wire record + IOCTLs, protocol version 7): a
 mismatched pair logs a warning and the collector runs on ETW alone.
 
 > The Windows CI job clippies, tests and builds both Windows flavours,

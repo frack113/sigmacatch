@@ -117,6 +117,7 @@ to `.sys` for the service.
 |---|---|---|
 | `IOCTL_SIGMACATCH_GET_VERSION` (`0x00222000`) | — | `u32` protocol version |
 | `IOCTL_READ_EVENTS` (`0x00222004`) | — | array of `SensorEvent` (kind-tagged) |
+| `IOCTL_GET_STATS` (`0x00222008`) | — | `SensorStats` (`pushed`, `overwritten`, `occupancy`) — the ring's loss counter |
 
 The user-mode side refuses a version it does not know, so a driver and a
 collector from different builds cannot silently mismatch.

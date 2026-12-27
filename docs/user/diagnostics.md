@@ -63,3 +63,115 @@ needs captured data.
 sigmacatch list-rules
 sigmacatch list-rules --json --coverage
 ```
+
+## `--diagnostics` — run diagnostics file
+
+```bash
+sigmacatch --diagnostics [OPTIONS]
+```
+
+A live or one-shot run with `--diagnostics` writes **one file** for the
+session — the artifact retrieved afterwards — to `logs/diagnostics.jsonl`
+(relative to the working directory, the `logs/` directory the logger already
+creates). The file is truncated at start: one file per run. At start the
+binary prints one notice line on stderr with the path; no per-cycle stderr
+line, nothing on stdout. It is not a subcommand, so `check-filter` and
+`list-rules` never write it, and `--dry-run` (before logger init, no engine, no
+loop) creates neither the file nor the notice.
+
+JSON Lines, not one JSON document: a crash mid-run keeps every cycle written
+so far; each record is flushed as it is written.
+
+### Records
+
+`schema` is the format version, bumped on breaking changes. Timestamps are
+inside the objects (the file is not stamped by a terminal).
+
+**Session header** — written once the rules are loaded and the sources are
+resolved:
+
+```json
+{"schema":1,"kind":"session","ts":"2026-12-27T12:00:00Z","version":"0.11.0","collector":"sigmacatch","sources":["driver","etw-main","winevt"],
+ "rules":{"loaded":412,"candidates":3700,"existing_skipped":3210,"filtered":78,"parse_failed":0,"engine_skipped":1,"correlations_loaded":14}}
+```
+
+- `collector` is the collector's own name (`sigmacatch`, `macos-es`); the
+  platform and the inputs are in `sources`.
+- `rules.loaded` is the set actually loaded into the engine; `candidates` is the
+  total before any filter, the existing-data skip included
+  (`candidates == loaded + filtered + existing_skipped`); `existing_skipped` is
+  what already had regression data; `filtered` collapses the
+  product/status/level/author filters; `parse_failed` and `engine_skipped` are
+  the silent coverage losses (a rule file that did not parse, a rule the engine
+  rejected at build time).
+
+**Cycle object** — one per 30-second generation cycle:
+
+```json
+{
+  "schema":1,"kind":"cycle","cycle":1,"ts":"2026-12-27T12:00:30Z","interval_ms":30000,
+  "generation_ms":412,
+  "events":{"received":1234,"processed":1200,"dropped":0,"alerts_generated":3},
+  "rules":{"matched":3,"retired":2,"active":410},
+  "regression":{"files_written":5},
+  "process":{"rss_peak_bytes":52428800,"cpu_user_ms":1200,"cpu_sys_ms":300},
+  "sources":[
+    {"name":"driver","measurable":true,"events_read":900,"mapped":898,"map_failed":2,"ring_overwritten":0,"ring_occupancy":12},
+    {"name":"etw-main","measurable":true,"events_lost":0,"realtime_buffers_lost":0,"buffers_written":128},
+    {"name":"winevt","measurable":false}
+  ]
+}
+```
+
+- `events.*` and `process.cpu_*` are cumulative since start; `rss_peak_bytes`
+  and `ring_occupancy` are peaks/current values; `rules.matched`,
+  `rules.retired` and `regression.files_written` are per cycle; `rules.active`
+  is the rule set still evaluated after retirement. `events.received` counts
+  every event taken from the fan-in channel, the dropped ones included;
+  `events.dropped` counts those that arrived while a generation was running. `process.cpu_*` is read
+  from `getrusage` on Unix and `GetProcessTimes` on Windows (milliseconds);
+  `rss_peak_bytes` from `ru_maxrss` (KiB on Linux, bytes on macOS, normalised)
+  and `GetProcessMemoryInfo` on Windows.
+- There is no "rules processed" counter: every active rule is evaluated against
+  every event. `active` (how many are in the engine), `matched` (how many
+  produced an alert this cycle) and `retired` (how many left the engine this
+  cycle) are the honest numbers.
+- There is no rate key: throughput is the delta of two `events.*` counts over
+  the delta of two `ts` values.
+
+**Final object** — `kind: "final"`, written after the final flush, repeating the
+cycle object shape so a consumer knows the totals are final (its `cycle` number
+continues the sequence).
+
+### Sources
+
+`sources` lists every source the run feeds, in the orchestrator's order. A
+source that cannot measure its losses reports `"measurable": false` and no
+counter key — never a fake 0.
+
+Two shapes exist, kept apart on purpose (no common `lost` key that would hide
+which stage lost the events):
+
+| Shape | Keys | Source |
+|---|---|---|
+| Driver | `events_read`, `mapped`, `map_failed`, `ring_overwritten`, `ring_occupancy` | kernel sensor (`driver`): records read from the ring, mapped (or not) into events, overwritten when the 1024-record ring was full, and currently held |
+| ETW | `events_lost`, `realtime_buffers_lost`, `buffers_written` | one ETW session (`etw-process`, `etw-main`): the kernel's own loss counters, sampled once a second |
+
+Driver counts (`events_read`, `mapped`, `map_failed`) are cumulative over the
+run and `ring_overwritten` is the kernel's counter since the driver loaded
+(`IOCTL_GET_STATS`); `ring_occupancy` is the ring's current fill. ETW counters
+are the kernel's cumulative session counters.
+
+### Loss warnings
+
+A source reporting a loss — `map_failed > 0` or `ring_overwritten > 0` for the
+driver, `events_lost > 0` or `realtime_buffers_lost > 0` for ETW — is logged
+once per source per run as a warning (`source '<name>' lost events: …`), with
+or without `--diagnostics`: the generated regression data may be incomplete.
+It is a `warn!`, so it lands in the log file at the default level and on stderr
+with `-v/--verbose`.
+
+```bash
+sigmacatch --diagnostics
+jq -c 'select(.kind == "final") | .sources' logs/diagnostics.jsonl
+```

@@ -69,7 +69,7 @@ sensor/windows/                 # kernel sensor (outside the workspace)
 │                                 #   IOCTLs, ring buffer, process/image/thread/registry callbacks
 ├── src/flt.rs                    # hand-written fltmgr FFI + minifilter (file/pipe events)
 └── protocol/                     # sigmacatch-driver-protocol, workspace member
-    └── src/protocol.rs           # wire record + IOCTLs (v6), shared with the client
+    └── src/protocol.rs           # wire record + IOCTLs (v7), shared with the client
 
 crates/collector/etw-common/src/ # sigmacatch-input-etw-common: NT paths,
                                  #   signature and PE version helpers

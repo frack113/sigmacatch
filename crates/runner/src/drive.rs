@@ -6,7 +6,7 @@
 //! batch every 30 seconds, then drain and flush once on shutdown.
 
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use sigmacatch_core::repo::SigmaRepo;
@@ -17,10 +17,11 @@ use tokio::task::JoinHandle;
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
+use crate::diagnostics::{CycleSample, Monitor};
 use crate::{Pipeline, PushStatus, process_and_generate, upload_regression};
 
 /// Generation interval, in both modes.
-const CYCLE: Duration = Duration::from_secs(30);
+pub(crate) const CYCLE: Duration = Duration::from_secs(30);
 
 /// 10 000 events of headroom is ~10x less buffered memory than the old
 /// 100 000 cap while keeping the same backpressure semantics: the collector
@@ -161,18 +162,30 @@ pub(crate) struct Driven {
     pub(crate) collector_error: Option<ProducerError>,
 }
 
+/// Loop options: capture mode and optional cycle bound.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct LoopOptions {
+    /// Live (streaming) capture, as opposed to a one-shot input.
+    pub(crate) live: bool,
+    /// Stop after this many cycles (`--max-runs`).
+    pub(crate) max_runs: Option<u32>,
+}
+
 /// Feed events to `pipeline` and generate a batch every [`CYCLE`] until
 /// shutdown, the end of a one-shot input, `max_runs` cycles, a generation
-/// panic or, in live mode, a collector failure.
+/// panic or, in live mode, a collector failure. Every cycle is recorded in
+/// `monitor` (counters, source losses) and one more record is written by
+/// [`final_flush`].
 pub(crate) async fn drive(
-    live: bool,
+    options: LoopOptions,
     pipeline: Pipeline,
     collection: &mut Collection,
     shutdown_tx: &watch::Sender<bool>,
     shutdown_rx: &mut watch::Receiver<bool>,
     upload: &mut Upload<'_>,
-    max_runs: Option<u32>,
+    monitor: &mut Monitor,
 ) -> Driven {
+    let LoopOptions { live, max_runs } = options;
     let mut collector_done = if live { collection.done.take() } else { None };
     let mut interval = tokio::time::interval(CYCLE);
     if !live {
@@ -213,6 +226,7 @@ pub(crate) async fn drive(
                 // `None`: the one-shot collector finished (channel closed);
                 // it should not happen in live mode.
                 let Some(event) = event else { break };
+                monitor.event_received();
                 if let Some(pipeline) = slot.as_mut() {
                     if live && tracing::enabled!(tracing::Level::DEBUG) {
                         let product = event.event_json.get("product").map(|v| v.to_string());
@@ -222,6 +236,7 @@ pub(crate) async fn drive(
                 } else {
                     // Pipeline is being generated; log and count dropped events.
                     dropped_while_generating += 1;
+                    monitor.event_dropped();
                     if dropped_while_generating == 1 {
                         warn!("Pipeline generation in progress — incoming events will be dropped until generation completes");
                     }
@@ -231,8 +246,10 @@ pub(crate) async fn drive(
                 let Some(taken) = slot.take() else {
                     continue;
                 };
+                let started = Instant::now();
                 match tokio::task::spawn_blocking(move || process_and_generate(taken)).await {
-                    Ok((returned, batches)) => {
+                    Ok((returned, generation)) => {
+                        let generation_ms = started.elapsed().as_millis() as u64;
                         slot = Some(returned);
                         runs += 1;
                         if live {
@@ -246,12 +263,28 @@ pub(crate) async fn drive(
                             dropped_while_generating = 0;
                         }
 
-                        if !batches.is_empty() {
+                        if let Some(pipeline) = slot.as_ref() {
+                            let stats = pipeline.engine.stats();
+                            let sample = CycleSample {
+                                generation_ms,
+                                events_processed: stats.events_processed,
+                                alerts_generated: stats.alerts_generated,
+                                matched: generation.outcome.matched,
+                                retired: generation.outcome.retired,
+                                active: pipeline.engine.rule_count(),
+                                files_written: generation.outcome.files_written,
+                            };
+                            if let Err(e) = monitor.record(false, &sample) {
+                                warn!("Diagnostics record not written: {e:#}");
+                            }
+                        }
+
+                        if !generation.batches.is_empty() {
                             let _ = if live {
                                 let shutdown = shutdown_rx.clone();
-                                upload.send(batches, &move || *shutdown.borrow())
+                                upload.send(generation.batches, &move || *shutdown.borrow())
                             } else {
-                                upload.send(batches, &|| false)
+                                upload.send(generation.batches, &|| false)
                             };
                         }
                     }
@@ -289,6 +322,7 @@ pub(crate) async fn final_flush(
     pipeline: Option<Pipeline>,
     upload: &mut Upload<'_>,
     propagate: bool,
+    monitor: &mut Monitor,
 ) -> Result<()> {
     info!("Final flush — draining remaining events");
     let Collection {
@@ -328,6 +362,7 @@ pub(crate) async fn final_flush(
 
     if tokio::time::timeout(DRAIN_STOP, async {
         while let Some(event) = rx.recv().await {
+            monitor.event_received();
             pipeline.engine.put_event(event);
         }
     })
@@ -341,8 +376,25 @@ pub(crate) async fn final_flush(
     }
     drop(rx);
 
+    let started = Instant::now();
     let batches = match tokio::task::spawn_blocking(move || process_and_generate(pipeline)).await {
-        Ok((_, batches)) => batches,
+        Ok((pipeline, generation)) => {
+            let generation_ms = started.elapsed().as_millis() as u64;
+            let stats = pipeline.engine.stats();
+            let sample = CycleSample {
+                generation_ms,
+                events_processed: stats.events_processed,
+                alerts_generated: stats.alerts_generated,
+                matched: generation.outcome.matched,
+                retired: generation.outcome.retired,
+                active: pipeline.engine.rule_count(),
+                files_written: generation.outcome.files_written,
+            };
+            if let Err(e) = monitor.record(true, &sample) {
+                warn!("Diagnostics final record not written: {e:#}");
+            }
+            generation.batches
+        }
         Err(e) => {
             error!("Final generation task failed (panicked): {}", e);
             Vec::new()

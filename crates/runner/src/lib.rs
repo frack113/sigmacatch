@@ -7,9 +7,11 @@
 //! Each input implements [`CollectorKind`] (defined in `sigmacatch-core`, so
 //! the input crates never depend on this crate or the detection engine).
 
+mod diagnostics;
 mod drive;
 mod fan_in;
 
+pub use diagnostics::CycleOutcome;
 pub use fan_in::FanIn;
 
 use std::collections::HashSet;
@@ -213,7 +215,7 @@ pub async fn run_with_cli<C: CollectorKind>(
     regression.set_add_json_output(config.regression.add_json_output);
 
     let existing_rules = existing_rule_ids(&cli, &config, regression.as_ref(), &sigma_repo);
-    let rules = load_rules(&mut config, &sigma_repo_path, &existing_rules)?;
+    let (rules, load_stats) = load_rules(&mut config, &sigma_repo_path, &existing_rules)?;
 
     let custom_map = sigmacatch_core::config::load_custom_channel_mapping(
         PathBuf::from("custom_channels.yaml").as_path(),
@@ -242,8 +244,37 @@ pub async fn run_with_cli<C: CollectorKind>(
 
     sigmacatch_core::regression::clean_partial_artifacts(&sigma_repo_path.join("regression_data"));
 
-    let mut collection =
-        drive::spawn_collector(kind.build(&cycle_channels)?, live, shutdown_rx.clone());
+    // The collector is built before the monitor so its sources (names and
+    // counter handles) are known for the session header.
+    let producer = kind.build(&cycle_channels)?;
+    let sources = {
+        let own = producer.sources();
+        if own.is_empty() {
+            vec![diagnostics::Source::new(kind.name(), producer.counters())]
+        } else {
+            own.into_iter()
+                .map(|(name, counters)| diagnostics::Source::new(name, counters))
+                .collect()
+        }
+    };
+    let mut monitor = diagnostics::Monitor::start(cli.diagnostics, sources)?;
+    monitor.write_session(
+        kind.name(),
+        &diagnostics::RulesSummary {
+            loaded: load_stats.rules_loaded,
+            candidates: load_stats.rules_total_candidate + existing_rules.len() as u64,
+            existing_skipped: existing_rules.len() as u64,
+            filtered: load_stats.rules_filtered_product
+                + load_stats.rules_filtered_status
+                + load_stats.rules_filtered_level
+                + load_stats.rules_filtered_author,
+            parse_failed: load_stats.rules_parse_failed,
+            engine_skipped: engine.skipped_rules().len() as u64,
+            correlations_loaded: load_stats.correlations_loaded,
+        },
+    )?;
+
+    let mut collection = drive::spawn_collector(producer, live, shutdown_rx.clone());
     info!(
         "{} started ({})",
         kind.name(),
@@ -260,7 +291,10 @@ pub async fn run_with_cli<C: CollectorKind>(
         branch_pushed: false,
     };
     let driven = drive::drive(
-        live,
+        drive::LoopOptions {
+            live,
+            max_runs: cli.max_runs,
+        },
         Pipeline {
             engine,
             rules,
@@ -270,7 +304,7 @@ pub async fn run_with_cli<C: CollectorKind>(
         &shutdown_tx,
         &mut shutdown_rx,
         &mut upload,
-        cli.max_runs,
+        &mut monitor,
     )
     .await;
     drive::final_flush(
@@ -278,6 +312,7 @@ pub async fn run_with_cli<C: CollectorKind>(
         driven.pipeline,
         &mut upload,
         kind.propagate_final_flush_error(),
+        &mut monitor,
     )
     .await?;
     if let Some(error) = driven.collector_error {
@@ -334,11 +369,12 @@ fn existing_rule_ids(
 
 /// Load the rules under `sigma_repo_path` minus `existing`, apply the
 /// configured filters and log the load statistics. Fails when no rule is left.
+/// Returns the rule set and the load counters, for the diagnostics header.
 fn load_rules(
     config: &mut Config,
     sigma_repo_path: &Path,
     existing: &HashSet<Uuid>,
-) -> Result<SigmahqRules> {
+) -> Result<(SigmahqRules, LoadStats)> {
     let mut rules = SigmahqRules::new_from_path_with_correlations(
         sigma_repo_path,
         correlation_load_config(config),
@@ -372,7 +408,8 @@ fn load_rules(
     );
 
     ensure_rules_loaded(config, stats)?;
-    Ok(rules)
+    let stats = stats.clone();
+    Ok((rules, stats))
 }
 
 /// Fail when the filters left no rule to capture.
@@ -573,14 +610,25 @@ fn upload_regression(
     }
 }
 
+/// What one generation cycle produced: the batches to commit and the numbers
+/// the diagnostics record reports for it.
+#[derive(Debug, Default)]
+pub struct Generation {
+    /// Per-rule batches to commit (rule id, generated files), empty when no
+    /// alert produced new data.
+    pub batches: Vec<(Uuid, Vec<String>)>,
+    /// Matching rules, retired rules and written files of this cycle.
+    pub outcome: CycleOutcome,
+}
+
 /// Process buffered events and write every match through the sink. Returns the
-/// pipeline (with retired rules removed) and the generated batches.
-pub fn process_and_generate(mut pipeline: Pipeline) -> (Pipeline, Vec<(Uuid, Vec<String>)>) {
+/// pipeline (with retired rules removed) and what the cycle generated.
+pub fn process_and_generate(mut pipeline: Pipeline) -> (Pipeline, Generation) {
     pipeline.engine.process_events();
     let alerts = pipeline.engine.get_alerts();
 
     if alerts.is_empty() {
-        return (pipeline, Vec::new());
+        return (pipeline, Generation::default());
     }
 
     pipeline.regression.begin_cycle();
@@ -694,7 +742,17 @@ pub fn process_and_generate(mut pipeline: Pipeline) -> (Pipeline, Vec<(Uuid, Vec
         rules_retired = retired_ids.len(),
         "batch complete"
     );
-    (pipeline, batches)
+    (
+        pipeline,
+        Generation {
+            batches,
+            outcome: CycleOutcome {
+                matched: unique_match_count,
+                retired: retired_ids.len(),
+                files_written: created_files,
+            },
+        },
+    )
 }
 
 #[cfg(test)]

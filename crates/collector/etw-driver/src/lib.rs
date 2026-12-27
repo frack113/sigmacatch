@@ -35,8 +35,8 @@ use sigmacatch_input_etw_common::signature::Signature;
 use sigmacatch_sysmon_format::sysmon_utc;
 
 pub use sigmacatch_driver_protocol::{
-    IOCTL_GET_VERSION, IOCTL_READ_EVENTS, RING_CAPACITY, SIGMACATCH_PROTOCOL_VERSION, SensorEvent,
-    kind,
+    IOCTL_GET_STATS, IOCTL_GET_VERSION, IOCTL_READ_EVENTS, RING_CAPACITY,
+    SIGMACATCH_PROTOCOL_VERSION, SensorEvent, SensorStats, kind,
 };
 
 /// The control device, opened via its DOS alias.
@@ -92,6 +92,28 @@ impl Device {
         }
         .ok()?;
         (returned as usize == size_of::<u32>()).then_some(output)
+    }
+
+    /// Ring counters of the driver: records pushed since it loaded, records
+    /// overwritten when the ring was full, and current occupancy.
+    pub fn stats(&self) -> Option<SensorStats> {
+        let mut output = SensorStats::default();
+        let mut returned = 0u32;
+        // SAFETY: `output` is writable for its size; `returned` is out-only.
+        unsafe {
+            DeviceIoControl(
+                self.handle,
+                IOCTL_GET_STATS,
+                None,
+                0,
+                Some(std::ptr::addr_of_mut!(output).cast::<c_void>()),
+                size_of::<SensorStats>() as u32,
+                Some(&mut returned),
+                None,
+            )
+        }
+        .ok()?;
+        (returned as usize == size_of::<SensorStats>()).then_some(output)
     }
 
     /// Drain up to one full ring of events. Returns the number copied.
@@ -772,12 +794,17 @@ pub fn is_available() -> bool {
 pub struct EventCollector {
     /// Image paths published to the other producers (see [`ImageCache`]).
     images: ImageCache,
+    /// Ring and mapping counters, read by the runner at each cycle boundary.
+    counters: std::sync::Arc<sigmacatch_core::types::SourceCounters>,
 }
 
 impl EventCollector {
     /// Create the producer, sharing `images` with the ETW mappers.
     pub fn new(images: ImageCache) -> Self {
-        Self { images }
+        Self {
+            images,
+            counters: sigmacatch_core::types::SourceCounters::driver(),
+        }
     }
 }
 
@@ -807,6 +834,7 @@ impl sigmacatch_core::types::EventProducer for EventCollector {
             return Ok(());
         }
 
+        let counters = std::sync::Arc::clone(&self.counters);
         let mut mapper = Mapper::with_images(self.images.clone());
         let mut events = Vec::new();
 
@@ -863,7 +891,8 @@ impl sigmacatch_core::types::EventProducer for EventCollector {
                 break;
             }
             match device.read_events(&mut events) {
-                Ok(_) => {
+                Ok(count) => {
+                    counters.add_events_read(count as u64);
                     for record in &events {
                         if record.kind == kind::FILE_CREATE {
                             let path = wide(&record.primary, record.primary_length);
@@ -871,14 +900,20 @@ impl sigmacatch_core::types::EventProducer for EventCollector {
                                 let _ = pe_tx.send((record.pid, path));
                             }
                         }
-                        if let Some(event) = mapper.map(record)
-                            && tx.send(event).await.is_err()
-                        {
-                            return Ok(());
+                        if let Some(event) = mapper.map(record) {
+                            counters.add_mapped(1);
+                            if tx.send(event).await.is_err() {
+                                return Ok(());
+                            }
+                        } else {
+                            counters.add_map_failed(1);
                         }
                     }
                 }
                 Err(error) => tracing::warn!("kernel sensor read failed: {error:#}"),
+            }
+            if let Some(stats) = device.stats() {
+                counters.set_ring(stats.overwritten, stats.occupancy);
             }
             tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         }
@@ -888,5 +923,9 @@ impl sigmacatch_core::types::EventProducer for EventCollector {
         }
         let _ = &mut stop;
         Ok(())
+    }
+
+    fn counters(&self) -> Option<std::sync::Arc<sigmacatch_core::types::SourceCounters>> {
+        Some(std::sync::Arc::clone(&self.counters))
     }
 }

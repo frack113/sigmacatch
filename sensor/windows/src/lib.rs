@@ -44,8 +44,8 @@ use wdk_sys::{
 };
 
 use sigmacatch_driver_protocol::{
-    IOCTL_GET_VERSION, IOCTL_READ_EVENTS, RING_CAPACITY, SIGMACATCH_PROTOCOL_VERSION, SensorEvent,
-    kind,
+    IOCTL_GET_STATS, IOCTL_GET_VERSION, IOCTL_READ_EVENTS, RING_CAPACITY,
+    SIGMACATCH_PROTOCOL_VERSION, SensorEvent, SensorStats, kind,
 };
 
 // `PsProcessType` is not bound by wdk-sys; it is an exported kernel variable.
@@ -182,6 +182,10 @@ struct Ring {
     events: [SensorEvent; RING_CAPACITY],
     head: usize,
     count: usize,
+    /// Records pushed since the driver loaded, and how many of them replaced
+    /// an unread one — reported by [`IOCTL_GET_STATS`].
+    pushed: u64,
+    overwritten: u64,
 }
 
 // SAFETY: every access is guarded by `EVENT_LOCK` (producer = the notify
@@ -190,6 +194,8 @@ static mut RING: Ring = Ring {
     events: [SensorEvent::empty(); RING_CAPACITY],
     head: 0,
     count: 0,
+    pushed: 0,
+    overwritten: 0,
 };
 
 /// KMDF spinlock serialising [`RING`]. Created in `evt_device_add`, before
@@ -238,10 +244,12 @@ pub(crate) unsafe fn ring_push(event: &SensorEvent) {
         let ring = &mut *core::ptr::addr_of_mut!(RING);
         let slot = (ring.head + ring.count) % RING_CAPACITY;
         ring.events[slot] = *event;
+        ring.pushed += 1;
         if ring.count < RING_CAPACITY {
             ring.count += 1;
         } else {
             ring.head = (ring.head + 1) % RING_CAPACITY;
+            ring.overwritten += 1;
         }
     }
     // SAFETY: paired with the acquire above.
@@ -864,6 +872,48 @@ unsafe extern "C" fn evt_io_device_control(
                 request,
                 STATUS_SUCCESS,
                 core::mem::size_of::<u32>() as u64,
+            );
+            return;
+        }
+
+        if io_control_code == IOCTL_GET_STATS {
+            let mut memory: WDFMEMORY = core::ptr::null_mut();
+            let status = call_unsafe_wdf_function_binding!(
+                WdfRequestRetrieveOutputMemory,
+                request,
+                &mut memory,
+            );
+            if status != STATUS_SUCCESS {
+                call_unsafe_wdf_function_binding!(WdfRequestComplete, request, status);
+                return;
+            }
+            call_unsafe_wdf_function_binding!(WdfSpinLockAcquire, EVENT_LOCK);
+            // SAFETY: the lock is held, and the counters are plain values.
+            let stats = {
+                let ring = &*core::ptr::addr_of!(RING);
+                SensorStats {
+                    pushed: ring.pushed,
+                    overwritten: ring.overwritten,
+                    occupancy: ring.count as u64,
+                }
+            };
+            call_unsafe_wdf_function_binding!(WdfSpinLockRelease, EVENT_LOCK);
+            let status = call_unsafe_wdf_function_binding!(
+                WdfMemoryCopyFromBuffer,
+                memory,
+                0,
+                (&raw const stats).cast_mut().cast::<core::ffi::c_void>(),
+                core::mem::size_of::<SensorStats>(),
+            );
+            if status != STATUS_SUCCESS {
+                call_unsafe_wdf_function_binding!(WdfRequestComplete, request, status);
+                return;
+            }
+            call_unsafe_wdf_function_binding!(
+                WdfRequestCompleteWithInformation,
+                request,
+                STATUS_SUCCESS,
+                core::mem::size_of::<SensorStats>() as u64,
             );
             return;
         }

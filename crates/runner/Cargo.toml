@@ -12,15 +12,21 @@ license.workspace = true
 [lib]
 doctest = false
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = [
   "Win32_Foundation",
   "Win32_System_Console",
+  "Win32_System_ProcessStatus",
+  "Win32_System_Threading",
 ] }
 
 [dependencies]
 anyhow.workspace = true
 async-trait.workspace = true
+serde_json.workspace = true
 sigmacatch-core = { path = "../common/core" }
 sigmacatch-detection = { path = "../detection" }
 time = { workspace = true, features = ["local-offset"] }
@@ -39,9 +45,10 @@ tracing.workspace = true
 uuid = { workspace = true, features = ["v4", "serde"] }
 
 [dev-dependencies]
-serde_json.workspace = true
 sigmacatch-output-regression = { path = "../persist/regression" }
 tempfile.workspace = true
+# `start_paused` on the interval tests: tokio's auto-advance skips the 30 s tick.
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

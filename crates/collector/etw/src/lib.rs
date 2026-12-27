@@ -63,6 +63,11 @@ pub struct EventCollector {
     process: bool,
     /// Image paths shared with the kernel sensor.
     images: sigmacatch_input_etw_common::etw_process::ImageCache,
+    /// Kernel loss counters of the process session (sampled by its sampler
+    /// thread while it runs).
+    process_counters: std::sync::Arc<sigmacatch_core::types::SourceCounters>,
+    /// Kernel loss counters of the main session.
+    main_counters: std::sync::Arc<sigmacatch_core::types::SourceCounters>,
 }
 
 impl EventCollector {
@@ -71,6 +76,8 @@ impl EventCollector {
         Self {
             process: true,
             images,
+            process_counters: sigmacatch_core::types::SourceCounters::etw(),
+            main_counters: sigmacatch_core::types::SourceCounters::etw(),
         }
     }
 
@@ -82,6 +89,8 @@ impl EventCollector {
         Self {
             process: false,
             images,
+            process_counters: sigmacatch_core::types::SourceCounters::etw(),
+            main_counters: sigmacatch_core::types::SourceCounters::etw(),
         }
     }
 }
@@ -171,6 +180,7 @@ impl sigmacatch_core::types::EventProducer for EventCollector {
                     PROCESS_SESSION_PROVIDERS,
                     sink,
                     Some(std::time::Duration::from_millis(5)),
+                    Some(std::sync::Arc::clone(&self.process_counters)),
                 )
                 .map_err(|e| {
                     sigmacatch_core::types::ProducerError::Message(format!(
@@ -202,6 +212,7 @@ impl sigmacatch_core::types::EventProducer for EventCollector {
                         router.route(record, &tx);
                     }),
                     Some(std::time::Duration::from_millis(20)),
+                    Some(std::sync::Arc::clone(&self.main_counters)),
                 ) {
                     Ok(running) => Some(running),
                     Err(error) if self.process => {
@@ -266,5 +277,20 @@ impl sigmacatch_core::types::EventProducer for EventCollector {
         }
         let _ = &mut stop;
         Ok(())
+    }
+
+    /// One named source per session this collector runs: `etw-process` and
+    /// `etw-main` (only `etw-main` in `main_only` mode), each with the handle
+    /// its kernel loss counters are sampled into.
+    fn sources(&self) -> Vec<sigmacatch_core::types::SourceEntry> {
+        let mut sources = Vec::with_capacity(2);
+        if self.process {
+            sources.push((
+                "etw-process",
+                Some(std::sync::Arc::clone(&self.process_counters)),
+            ));
+        }
+        sources.push(("etw-main", Some(std::sync::Arc::clone(&self.main_counters))));
+        sources
     }
 }

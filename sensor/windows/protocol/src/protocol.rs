@@ -20,12 +20,29 @@
 
 /// Bumped whenever the layout or the IOCTL set changes; both sides refuse to
 /// talk across a mismatch.
-pub const SIGMACATCH_PROTOCOL_VERSION: u32 = 6;
+pub const SIGMACATCH_PROTOCOL_VERSION: u32 = 7;
 
 /// `CTL_CODE(FILE_DEVICE_UNKNOWN, 0x800, METHOD_BUFFERED, FILE_READ_DATA)`.
 pub const IOCTL_GET_VERSION: u32 = 0x0022_2000;
 /// `CTL_CODE(FILE_DEVICE_UNKNOWN, 0x801, METHOD_BUFFERED, FILE_READ_DATA)`.
 pub const IOCTL_READ_EVENTS: u32 = 0x0022_2004;
+/// `CTL_CODE(FILE_DEVICE_UNKNOWN, 0x802, METHOD_BUFFERED, FILE_READ_DATA)`.
+pub const IOCTL_GET_STATS: u32 = 0x0022_2008;
+
+/// Ring counters returned by [`IOCTL_GET_STATS`].
+///
+/// `overwritten` is the driver's information loss: the ring is fixed-size and
+/// [`SensorEvent`] records pushed while it was full replace the oldest one.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct SensorStats {
+    /// Records pushed into the ring since the driver loaded.
+    pub pushed: u64,
+    /// Records silently overwritten because the ring was full.
+    pub overwritten: u64,
+    /// Records held in the ring at the time of the query.
+    pub occupancy: u64,
+}
 
 /// Event kinds carried by [`SensorEvent::kind`].
 ///
