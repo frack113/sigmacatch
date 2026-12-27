@@ -42,7 +42,7 @@ cycle object per 30-second generation cycle and a final object after the final
 flush. One line naming the file is printed on stderr at start; nothing else
 changes (`-v`, `RUST_LOG` and `log.level_file` keep their meaning, nothing goes
 to stdout, and `--dry-run` writes no file). The schema and the counters are on
-[Diagnostic subcommands](diagnostics.md#--diagnostics--run-diagnostics-file).
+[Diagnostic subcommands](diagnostics.md#-diagnostics-run-diagnostics-file).
 Source losses (ETW lost events, driver ring overwritten records) are logged as
 a warning once per source whether or not the flag is set: the generated
 regression data may be incomplete.
