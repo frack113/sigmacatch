@@ -631,8 +631,9 @@ fn entry_without_test_cases_is_skipped_with_a_warning() {
     .unwrap();
 
     let out = run(&["--path", sigma.to_str().unwrap()]);
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    let stdout = String::from_utf8_lossy(&out.stdout);
+    // Normalise the Windows separator so the path substring is platform-neutral.
+    let stderr = String::from_utf8_lossy(&out.stderr).replace('\\', "/");
+    let stdout = String::from_utf8_lossy(&out.stdout).replace('\\', "/");
     assert!(
         out.status.success(),
         "the empty entry must not fail the run: {stdout}{stderr}"
@@ -647,7 +648,7 @@ fn entry_without_test_cases_is_skipped_with_a_warning() {
     );
 
     let out = run(&["--full-report", "--path", sigma.to_str().unwrap()]);
-    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stdout = String::from_utf8_lossy(&out.stdout).replace('\\', "/");
     assert!(
         stdout.contains("rules/empty/info.yml | SKIP |"),
         "full report must show the entry as SKIP, got:\n{stdout}"
