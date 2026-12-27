@@ -126,7 +126,9 @@ resolved:
 - `events.*` and `process.cpu_*` are cumulative since start; `rss_peak_bytes`
   and `ring_occupancy` are peaks/current values; `rules.matched`,
   `rules.retired` and `regression.files_written` are per cycle; `rules.active`
-  is the rule set still evaluated after retirement. `process.cpu_*` is read
+  is the rule set still evaluated after retirement. `events.received` counts
+  every event taken from the fan-in channel, the dropped ones included;
+  `events.dropped` counts those that arrived while a generation was running. `process.cpu_*` is read
   from `getrusage` on Unix and `GetProcessTimes` on Windows (milliseconds);
   `rss_peak_bytes` from `ru_maxrss` (KiB on Linux, bytes on macOS, normalised)
   and `GetProcessMemoryInfo` on Windows.
