@@ -29,10 +29,12 @@ not a commitment, just the current intent.
   pre-#6471 shape. Until schema and #6471 agree, sigmacatch `info.yml` files
   fail the schema and `log`/`raw` cannot join the `type` enum.
 - Close the parity gaps between `regressiondata-check` and the SigmaHQ
-  runner ([#210](https://github.com/frack113/sigmacatch/issues/210)): legacy
-  `info.yml` schema until #6471 lands, an entry with no `test_cases`,
-  per-test-case counts in the JSON, the rule directories loaded, and the
-  `Mimikatz Use` double count of evtx-sigma-checker. Measured parity is in
+  runner ([#210](https://github.com/frack113/sigmacatch/issues/210)): the
+  pre-6471 `info.yml` keys are read, an entry with no `test_cases` is skipped
+  with a warning, the JSON payload carries per-test-case hit counts,
+  `--rules <DIR>` restricts the rule directories loaded. What remains is the
+  `Mimikatz Use` double count of evtx-sigma-checker, an upstream decision.
+  Measured parity is in
   [regressiondata-check](user/regressiondata-check.md#parity-with-the-sigmahq-runner).
 
 ## Sigma specification
