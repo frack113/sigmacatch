@@ -1068,6 +1068,9 @@ pub struct CliArgs {
     /// `--inputs <LIST>`: Linux sources to run, comma-separated. `None` means
     /// every compiled and available source (the historical behaviour).
     pub inputs: Option<Vec<String>>,
+    /// `--diagnostics`: write one JSONL diagnostics object per generation
+    /// cycle to `logs/diagnostics.jsonl` (truncated at start).
+    pub diagnostics: bool,
 }
 
 const HELP: &str = "\
@@ -1094,6 +1097,8 @@ OPTIONS:
                               recompilation on next run; None = compile every run)
     --inputs <LIST>           Linux sources to run, comma-separated
                               (auditd, syslog, sysmon, ebpf; default: all available)
+    --diagnostics             Write one JSONL diagnostics object per cycle to
+                              logs/diagnostics.jsonl (truncated at start)
 ";
 
 /// Parse CLI arguments from environment.
@@ -1121,6 +1126,7 @@ fn parse_args_from(args: &[String]) -> CliArgs {
     let mut branch = None;
     let mut hir_cache: Option<PathBuf> = None;
     let mut inputs: Option<Vec<String>> = None;
+    let mut diagnostics = false;
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
@@ -1202,6 +1208,7 @@ fn parse_args_from(args: &[String]) -> CliArgs {
                     }
                 }
             }
+            "--diagnostics" => diagnostics = true,
             unknown => {
                 eprintln!("Error: unknown flag `{}`", unknown);
                 std::process::exit(1);
@@ -1221,6 +1228,7 @@ fn parse_args_from(args: &[String]) -> CliArgs {
         branch,
         hir_cache,
         inputs,
+        diagnostics,
     }
 }
 
@@ -1258,6 +1266,12 @@ mod cli_tests {
     fn test_parse_author_takes_next_token() {
         let parsed = parse_args_from(&args(&["--author", "frack113"]));
         assert_eq!(parsed.author.as_deref(), Some("frack113"));
+    }
+
+    #[test]
+    fn test_parse_diagnostics_flag_is_opt_in() {
+        assert!(!parse_args_from(&args(&[])).diagnostics);
+        assert!(parse_args_from(&args(&["--diagnostics"])).diagnostics);
     }
 
     #[test]

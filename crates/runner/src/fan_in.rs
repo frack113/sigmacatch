@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use async_trait::async_trait;
-use sigmacatch_core::types::{Event, EventProducer, ProducerError};
+use sigmacatch_core::types::{Event, EventProducer, ProducerError, SourceEntry};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
 
@@ -77,16 +77,36 @@ impl EventProducer for FanIn {
         }
         Ok(())
     }
+
+    /// Each child's own source list when it has one (a producer that runs
+    /// several named sources), else the child's fan-in label with its counter
+    /// handle — `None` when it cannot measure its losses.
+    fn sources(&self) -> Vec<SourceEntry> {
+        self.0
+            .iter()
+            .flat_map(|(name, producer)| {
+                let own = producer.sources();
+                if own.is_empty() {
+                    vec![(*name, producer.counters())]
+                } else {
+                    own
+                }
+            })
+            .collect()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::Value as JsonValue;
+    use std::sync::Arc;
 
     struct FakeProducer {
         events: usize,
         fail: bool,
+        counters: Option<Arc<sigmacatch_core::types::SourceCounters>>,
+        sources: Vec<sigmacatch_core::types::SourceEntry>,
     }
 
     impl FakeProducer {
@@ -94,6 +114,8 @@ mod tests {
             Box::new(FakeProducer {
                 events,
                 fail: false,
+                counters: None,
+                sources: Vec::new(),
             })
         }
 
@@ -101,6 +123,8 @@ mod tests {
             Box::new(FakeProducer {
                 events: 0,
                 fail: true,
+                counters: None,
+                sources: Vec::new(),
             })
         }
     }
@@ -125,6 +149,55 @@ mod tests {
             }
             Ok(())
         }
+
+        fn counters(&self) -> Option<Arc<sigmacatch_core::types::SourceCounters>> {
+            self.counters.clone()
+        }
+
+        fn sources(&self) -> Vec<sigmacatch_core::types::SourceEntry> {
+            self.sources.clone()
+        }
+    }
+
+    /// `FanIn::sources` keeps the fan-in label for a plain child (with its
+    /// counter handle, `None` when it measures nothing) and flattens a child
+    /// that names its own sources (an ETW collector runs two sessions).
+    #[test]
+    fn fan_in_sources_flatten_named_children_and_keep_labels() {
+        let driver = sigmacatch_core::types::SourceCounters::driver();
+        let etw = sigmacatch_core::types::SourceCounters::etw();
+        let children: Vec<(&'static str, Box<dyn EventProducer>)> = vec![
+            (
+                "driver",
+                Box::new(FakeProducer {
+                    events: 0,
+                    fail: false,
+                    counters: Some(Arc::clone(&driver)),
+                    sources: Vec::new(),
+                }),
+            ),
+            (
+                "etw",
+                Box::new(FakeProducer {
+                    events: 0,
+                    fail: false,
+                    counters: None,
+                    sources: vec![("etw-process", None), ("etw-main", Some(Arc::clone(&etw)))],
+                }),
+            ),
+            ("winevt", FakeProducer::ok(0)),
+        ];
+        let fan_in = FanIn::new(children);
+        let sources = fan_in.sources();
+        assert_eq!(sources.len(), 4);
+        assert_eq!(sources[0].0, "driver");
+        assert!(sources[0].1.is_some());
+        assert_eq!(sources[1].0, "etw-process");
+        assert!(sources[1].1.is_none());
+        assert_eq!(sources[2].0, "etw-main");
+        assert!(sources[2].1.is_some());
+        assert_eq!(sources[3].0, "winevt");
+        assert!(sources[3].1.is_none());
     }
 
     async fn drain(mut rx: mpsc::Receiver<Event>) -> usize {

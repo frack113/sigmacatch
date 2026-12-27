@@ -83,7 +83,8 @@ fn process_and_generate_writes_batch_for_matching_event() {
         rules,
         regression,
     };
-    let (returned, batches) = process_and_generate(pipeline);
+    let (returned, generation) = process_and_generate(pipeline);
+    let batches = generation.batches;
 
     assert_eq!(batches.len(), 1, "one matching rule -> one batch");
     let (rule_id, files) = &batches[0];
@@ -100,7 +101,8 @@ fn process_and_generate_writes_batch_for_matching_event() {
         "rule must be retired from the returned pipeline"
     );
 
-    let (_returned2, batches2) = process_and_generate(returned);
+    let (_returned2, generation2) = process_and_generate(returned);
+    let batches2 = generation2.batches;
     assert!(
         batches2.is_empty(),
         "no further alerts -> no further batches"
@@ -138,6 +140,6 @@ fn process_and_generate_without_alerts_returns_no_batches() {
         rules,
         regression,
     };
-    let (_returned, batches) = process_and_generate(pipeline);
-    assert!(batches.is_empty());
+    let (_returned, generation) = process_and_generate(pipeline);
+    assert!(generation.batches.is_empty());
 }

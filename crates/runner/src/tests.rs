@@ -298,7 +298,8 @@ correlation:
             .put_event(Event::from_xml(&xml).expect("synthetic XML parses"));
     }
 
-    let (pipeline, batches) = process_and_generate(pipeline);
+    let (pipeline, generation) = process_and_generate(pipeline);
+    let batches = generation.batches;
     assert!(
         batches.is_empty(),
         "correlation files must be excluded from the PR batches"
@@ -424,14 +425,16 @@ fn process_and_generate_retires_a_written_base_rule_after_the_capture() {
     let (_tmp, mut pipeline) = correlation_pipeline(false);
 
     put_sysmon_events(&mut pipeline, 1..=2);
-    let (mut pipeline, batches) = process_and_generate(pipeline);
+    let (mut pipeline, generation) = process_and_generate(pipeline);
+    let batches = generation.batches;
     assert_eq!(batches.len(), 1, "the base rule's own entry is batched");
     assert_eq!(batches[0].0, base_id);
     assert!(pipeline.rules.get(&base_id).is_some(), "kept: still locked");
     assert!(pipeline.engine.is_locked_rule(&base_id));
 
     put_sysmon_events(&mut pipeline, 3..=3);
-    let (pipeline, batches) = process_and_generate(pipeline);
+    let (pipeline, generation) = process_and_generate(pipeline);
+    let batches = generation.batches;
     assert!(batches.is_empty(), "the correlation is never batched");
     assert!(pipeline.rules.correlations().is_empty());
     assert!(

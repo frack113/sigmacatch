@@ -587,6 +587,9 @@ unsafe extern "system" fn on_event(record: *mut EVENT_RECORD) {
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| sink(record)));
 }
 
+/// How often the kernel loss counters are sampled into the shared handle.
+const STATS_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
+
 /// Convenience wrapper: start and consume one session on a background thread.
 ///
 /// Stops the session when the returned guard is dropped, which unblocks
@@ -595,6 +598,8 @@ pub struct RunningSession {
     session: Option<Arc<TraceSession>>,
     thread: Option<std::thread::JoinHandle<(u32, std::time::Duration)>>,
     flusher: Option<std::thread::JoinHandle<()>>,
+    /// Samples the kernel loss counters into the shared handle once a second.
+    sampler: Option<std::thread::JoinHandle<()>>,
     flush_stop: Arc<AtomicBool>,
 }
 
@@ -607,10 +612,12 @@ impl RunningSession {
         providers: &[ProviderSpec],
         sink: Sink,
     ) -> Result<Self> {
-        Self::spawn_with_flush(session, name, providers, sink, None)
+        Self::spawn_with_flush(session, name, providers, sink, None, None)
     }
 
-    /// Same as [`spawn`](Self::spawn), with a periodic forced flush.
+    /// Same as [`spawn`](Self::spawn), with a periodic forced flush and an
+    /// optional counter handle kept up to date with the session's kernel
+    /// counters.
     ///
     /// `EVENT_TRACE_CONTROL_FLUSH` is what makes a short-lived process's
     /// records reach the consumer before the process exits; without it the
@@ -621,6 +628,7 @@ impl RunningSession {
         providers: &[ProviderSpec],
         sink: Sink,
         flush_interval: Option<std::time::Duration>,
+        counters: Option<Arc<sigmacatch_core::types::SourceCounters>>,
     ) -> Result<Self> {
         for provider in providers {
             session.enable_provider(provider)?;
@@ -657,11 +665,43 @@ impl RunningSession {
                 )
             }
         };
+        let sampler = match counters {
+            None => None,
+            Some(counters) => {
+                let session = Arc::clone(&session);
+                let stop = Arc::clone(&flush_stop);
+                Some(
+                    std::thread::Builder::new()
+                        .name(format!("etw-stats-{name}"))
+                        .spawn(move || {
+                            // Short sleeps between samples so a stop joins the
+                            // thread promptly instead of waiting out a second.
+                            let mut slept = std::time::Duration::ZERO;
+                            while !stop.load(Ordering::Relaxed) {
+                                if slept >= STATS_INTERVAL {
+                                    slept = std::time::Duration::ZERO;
+                                    if let Some(stats) = session.stats() {
+                                        counters.set_etw(
+                                            u64::from(stats.events_lost),
+                                            u64::from(stats.realtime_buffers_lost),
+                                            u64::from(stats.buffers_written),
+                                        );
+                                    }
+                                }
+                                std::thread::sleep(std::time::Duration::from_millis(100));
+                                slept += std::time::Duration::from_millis(100);
+                            }
+                        })
+                        .context("spawn ETW stats thread")?,
+                )
+            }
+        };
 
         Ok(Self {
             session: Some(session),
             thread: Some(thread),
             flusher,
+            sampler,
             flush_stop,
         })
     }
@@ -681,6 +721,9 @@ impl RunningSession {
         if let Some(flusher) = self.flusher.take() {
             let _ = flusher.join();
         }
+        if let Some(sampler) = self.sampler.take() {
+            let _ = sampler.join();
+        }
         if let Some(session) = self.session.take() {
             session.stop();
         }
@@ -698,6 +741,9 @@ impl Drop for RunningSession {
         self.flush_stop.store(true, Ordering::Relaxed);
         if let Some(flusher) = self.flusher.take() {
             let _ = flusher.join();
+        }
+        if let Some(sampler) = self.sampler.take() {
+            let _ = sampler.join();
         }
         if let Some(session) = self.session.take() {
             session.stop();
