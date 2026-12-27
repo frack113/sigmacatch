@@ -45,7 +45,7 @@ cargo xwin build --release --target x86_64-pc-windows-msvc -p sigmacatch-regress
 ## Usage
 
 ```text
-regressiondata-check [--json | --full-report] [--path <DIR>]
+regressiondata-check [--json | --full-report] [--path <DIR>] [--rules <DIR>]...
 ```
 
 - `--json` — output one JSON payload instead of the console report.
@@ -53,6 +53,11 @@ regressiondata-check [--json | --full-report] [--path <DIR>]
   in the console table, instead of only the failures. Exclusive with `--json`
   (exit 2).
 - `--path <DIR>` — root of the sigma repository (default: `./sigma`).
+- `--rules <DIR>` — load Sigma rules from `DIR` only, resolved against `--path`
+  when relative (an absolute path is taken as-is); repeatable. Default: every
+  `rules*` directory under the root. Reproduces the upstream workflow's
+  `--rules-paths rules rules-emerging-threats rules-threat-hunting`; a
+  directory that does not exist (or holds no rule file) exits 1.
 - `--version`, `-V` — print `regressiondata-check <version>` and exit.
 - `--help`, `-h` — print usage and exit.
 - An unknown or removed flag (`--fix`, `--lint`, `--ci`, `--ci-jsonl`,
@@ -72,7 +77,7 @@ logtype is skipped.
 
 ### Pipeline
 
-1. Loads all Sigma rules from the sigma root (`./sigma` by default, `--path <DIR>` to override)
+1. Loads the Sigma rules from the sigma root (`./sigma` by default, `--path <DIR>` to override; `--rules <DIR>` loads only the named directories)
 2. Builds the `DetectionEngine` once in **lenient** mode (`new_lenient_with_placeholders`,
    with the `placeholders:` of `<DIR>/config.yaml` when it exists): rules that fail to
    compile — an unresolved `|expand` placeholder included — are skipped with a warning,
@@ -91,9 +96,12 @@ logtype is skipped.
    warned, never failed) and rules that failed to compile (lenient mode)
 6. For each `info.yml` entry, for every test case in it, against every rule it names:
    - Validates the `info.yml`: non-empty `rules` (always a failure), SigmaHQ
-     4-space indentation, non-empty `test_cases` (empty → failure). A pre-6471
-     document never reaches this step: it is rejected at load as an invalid
-     `info.yml`, the error naming the unknown key
+     4-space indentation, at least one `test_cases` entry — an entry with none
+     (`cisco_cli_dot1x_disabled` upstream) has nothing to replay and is skipped
+     with a warning, as the upstream runner does. A pre-6471 document
+     (`rule_metadata`/`regression_tests_info`) is read through that key mapping,
+     its indentation checked under the key it loads into, and counted in one
+     warning line (see [`info.yml`](../regression_data/info-yml.md#reading-a-pre-6471-entry))
    - Validates the auxiliary `<rule_id>.json` if present: valid **JSON or NDJSON**
      (one object per line), exactly one trailing newline
    - Resolves `test_cases[].path` from the entry directory upwards, then rejects a missing,
@@ -127,10 +135,12 @@ regressiondata-check 0.11.0
 | regression_data/rules/windows/registry/registry_event/registry_event_add_local_hidden_user/info.yml | FAIL | test[0] Positive Detection Test: MATCH COUNT MISMATCH — expected 2 hit(s), got 1 |
 ```
 
-A `VALID` row has an empty error cell; `SKIP` marks an entry whose sample type
-is `raw` (skipped by the upstream runner too). Warnings (non-v4 rule ids, rules
-that failed to compile in lenient mode, out-of-spec test types) are counted on
-the `Y/X Pass` line but never fail the run. GitHub shows at most 10
+A `VALID` row has an empty error cell; `SKIP` marks an entry the run could not
+replay: a sample whose type is `raw`, or an `info.yml` with no `test_cases` —
+skipped by the upstream runner too. Warnings (non-v4 rule ids, rules that
+failed to compile in lenient mode, out-of-spec test types, pre-6471 key names,
+entries with no `test_cases`) are counted on the `Y/X Pass` line but never fail
+the run. GitHub shows at most 10
 `::error` annotations per step; the table and `$GITHUB_STEP_SUMMARY` (first 200
 failures) keep the rest.
 
@@ -171,6 +181,16 @@ regressiondata-check --path .
       "file": "regression_data/rules/network/cisco/aaa/cisco_cli_dot1x_disabled/info.yml"
     }
   ],
+  "test_cases": [
+    {
+      "file": "regression_data/rules/windows/registry/registry_event/registry_event_add_local_hidden_user/info.yml",
+      "test": "test[0] Positive Detection Test",
+      "rule_id": "460479f3-...",
+      "hits": 1,
+      "expected": 2,
+      "passed": false
+    }
+  ],
   "warning_count": 1,
   "warnings": [
     "1 rule(s) failed to compile (lenient mode): [7]"
@@ -178,9 +198,13 @@ regressiondata-check --path .
 }
 ```
 
-`warnings` collects non-v4 rule ids and rules that failed to compile
-(lenient mode); they never trigger exit 1. `file` is the `info.yml` behind the
-failure, as reached from `--path`.
+`test_cases` lists every replayed (test case, rule) check with its hit count,
+the declared `match_count` (`expected`, `null` when omitted) and the verdict,
+passing and failing alike, so a count mismatch can be diagnosed from the
+numbers without rewriting the entry. `warnings` collects non-v4 rule ids, rules
+that failed to compile (lenient mode), out-of-spec test types, pre-6471 key
+names and entries with no `test_cases`; they never trigger exit 1. `file` is
+the `info.yml` behind the failure or the check, as reached from `--path`.
 
 A corpus with no `info.yml` at all (a wrong `--path`, or a `regression_data/`
 the tool cannot read) exits 1 in every mode; `--json` then prints
@@ -279,13 +303,19 @@ master `5ba74f2` and on the head of
   reports its single Sysmon EID 1 event twice (once per matching `thor.yml`
   logsource), sigmacatch once; #6471 set `match_count: 2` to absorb the
   duplicate, so sigmacatch fails that entry.
-- **Schema.** sigmacatch reads only the #6471 `info.yml` schema (`rules:`,
-  `test_cases:`): on master, which still uses `rule_metadata:` and
-  `regression_tests_info:`, it loads no entry and exits 1.
-- **By design, stricter.** An `info.yml` with no `test_cases`
-  (`cisco_cli_dot1x_disabled`) fails instead of being skipped; `match_count`
-  is exact; `info.yml` sequences must use the 4-space style; the auxiliary
-  `.json` must be valid.
+- **Schema.** Both shapes load: the #6471 `info.yml` (`rules:`, `test_cases:`)
+  and the pre-6471 one master still ships (`rule_metadata:`,
+  `regression_tests_info:`), mapped onto the current model and reported in one
+  warning line.
+- **By design, stricter.** `match_count` is exact (upstream only warns on
+  excess); `info.yml` sequences must use the 4-space style; the auxiliary
+  `.json` must be valid. An `info.yml` with no `test_cases`
+  (`cisco_cli_dot1x_disabled`) and a `raw` sample are skipped with a warning,
+  as upstream does.
+- **Rule directories.** The default loads every `rules*` directory under the
+  root, which on master includes `rules-placeholder`; `--rules rules --rules
+  rules-emerging-threats --rules rules-threat-hunting` loads exactly the
+  upstream `--rules-paths` set.
 - **JSON test cases with `pipelines`/`filters`** are replayed like the upstream
   JSON test: raw documents, the rule compiled with exactly those pipelines and
   filters (see [Validation](../regression_data/validation.md)). A JSON case

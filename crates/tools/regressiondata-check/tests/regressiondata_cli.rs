@@ -81,10 +81,11 @@ fn path_option_missing_value_flag_rejected() {
     );
 }
 
-/// A pre-6471 entry is invalid, not converted: the run names the unknown key,
-/// fails, and — the tool is read-only — leaves the file byte-identical.
+/// A pre-6471 entry is read through its legacy key names: the run validates it
+/// to a pass, warns once about the key names, and — the tool is read-only —
+/// leaves the file byte-identical in its own shape.
 #[test]
-fn legacy_info_yml_is_invalid_and_never_rewritten() {
+fn legacy_info_yml_is_validated_and_never_rewritten() {
     let tmp = std::env::temp_dir().join("regressiondata-check-cli-legacy");
     let _ = fs::remove_dir_all(&tmp);
     let sigma = tmp.join("sigma");
@@ -93,27 +94,33 @@ fn legacy_info_yml_is_invalid_and_never_rewritten() {
     fs::create_dir_all(sigma.join("rules")).unwrap();
     fs::write(
         sigma.join("rules").join("fixture_rule.yml"),
-        "title: Fixture Rule\nid: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\nstatus: test\nlevel: low\nlogsource:\n  product: windows\ndetection:\n  selection:\n    EventID: 1\n  condition: selection\n",
+        "title: Fixture Rule\nid: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\nstatus: test\nlevel: low\nlogsource:\n  product: windows\ndetection:\n  selection:\n    event_id: 1\n  condition: selection\n",
     )
     .unwrap();
-    let legacy = "id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\ndescription: test\ndate: 2026-01-01\nauthor: test\nrule_metadata:\n    - id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\n      title: Test Rule\nregression_tests_info:\n    - name: test\n      type: json\n      path: a.json\n";
+    let legacy = "id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\ndescription: test\ndate: 2026-01-01\nauthor: test\nrule_metadata:\n    - id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\n      title: Test Rule\nregression_tests_info:\n    - name: test\n      type: json\n      match_count: 1\n      path: a.json\n";
     let info = info_dir.join("info.yml");
     fs::write(&info, legacy).unwrap();
+    fs::write(info_dir.join("a.json"), "{\"event_id\": 1}\n").unwrap();
 
     let out = run(&["--path", sigma.to_str().unwrap()]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "the legacy entry must be validated to a pass, got:\n{stdout}{stderr}"
+    );
     assert_eq!(
         fs::read_to_string(&info).unwrap(),
         legacy,
         "a validation run must never rewrite an entry"
     );
-    assert!(!out.status.success(), "an invalid entry must fail the run");
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
-        stderr.contains("invalid info.yml")
-            && stderr.contains("unknown field `rule_metadata`")
-            && stdout.contains("| FAIL | invalid info.yml"),
-        "the error must name the unknown field and fail in the table, got:\n{stdout}{stderr}"
+        stdout.contains("1/1 Pass"),
+        "the entry must be validated, got:\n{stdout}{stderr}"
+    );
+    assert!(
+        stderr.contains("pre-6471") && stderr.contains("rule_metadata"),
+        "the legacy key names must be reported once, got: {stderr}"
     );
     let _ = fs::remove_dir_all(&tmp);
 }
@@ -489,5 +496,214 @@ fn unparsable_info_yml_is_counted_as_a_failure() {
         .unwrap()
         .replace('\\', "/");
     assert!(file.ends_with("broken/info.yml"), "got: {file}");
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+const MATCH_RULE_YML: &str = "title: Fixture Rule\nid: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\nstatus: test\nlevel: low\nlogsource:\n  product: windows\ndetection:\n  selection:\n    event_id: 1\n  condition: selection\n";
+
+/// A one-rule, one-entry, passing fixture under `root/sigma`: the rule id is
+/// `aaaaaaaa-…`, the sample is `data.json` holding one matching event.
+fn make_passing_fixture(tmp: &std::path::Path) -> PathBuf {
+    let sigma = tmp.join("sigma");
+    fs::create_dir_all(sigma.join("rules")).unwrap();
+    fs::write(sigma.join("rules").join("fixture_rule.yml"), MATCH_RULE_YML).unwrap();
+    let info_dir = sigma.join("regression_data").join("rules").join("fixture");
+    fs::create_dir_all(&info_dir).unwrap();
+    fs::write(
+        info_dir.join("info.yml"),
+        "id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\ndescription: test\ndate: 2026-01-01\nauthor: test\nrules:\n    - id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\ntest_cases:\n    - name: test\n      type: json\n      match_count: 1\n      path: data.json\n",
+    )
+    .unwrap();
+    fs::write(info_dir.join("data.json"), "{\"event_id\": 1}\n").unwrap();
+    sigma
+}
+
+/// `--rules` restricts the loaded rule set to the named directories, resolved
+/// against `--path` and repeatable: the upstream workflow's `--rules-paths
+/// rules rules-emerging-threats rules-threat-hunting` is reproduced exactly.
+#[test]
+fn rules_option_restricts_the_loaded_rule_set() {
+    let tmp = std::env::temp_dir().join("regressiondata-check-cli-rules");
+    let _ = fs::remove_dir_all(&tmp);
+    let sigma = tmp.join("sigma");
+    fs::create_dir_all(sigma.join("rules")).unwrap();
+    fs::create_dir_all(sigma.join("rules-extra")).unwrap();
+    fs::write(
+        sigma.join("rules").join("base_rule.yml"),
+        "title: Base Rule\nid: cccccccc-cccc-4ccc-9ccc-cccccccccccc\nstatus: test\nlevel: low\nlogsource:\n  product: windows\ndetection:\n  selection:\n    event_id: 3\n  condition: selection\n",
+    )
+    .unwrap();
+    fs::write(
+        sigma.join("rules-extra").join("extra_rule.yml"),
+        "title: Extra Rule\nid: bbbbbbbb-bbbb-4bbb-9bbb-bbbbbbbbbbbb\nstatus: test\nlevel: low\nlogsource:\n  product: windows\ndetection:\n  selection:\n    event_id: 1\n  condition: selection\n",
+    )
+    .unwrap();
+    let info_dir = sigma.join("regression_data").join("rules").join("extra");
+    fs::create_dir_all(&info_dir).unwrap();
+    fs::write(
+        info_dir.join("info.yml"),
+        "id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\ndescription: test\ndate: 2026-01-01\nauthor: test\nrules:\n    - id: bbbbbbbb-bbbb-4bbb-9bbb-bbbbbbbbbbbb\ntest_cases:\n    - name: test\n      type: json\n      match_count: 1\n      path: data.json\n",
+    )
+    .unwrap();
+    fs::write(info_dir.join("data.json"), "{\"event_id\": 1}\n").unwrap();
+    let root = sigma.to_str().unwrap();
+
+    // Default: every `rules*` directory, so `rules-extra` is loaded.
+    let out = run(&["--path", root]);
+    assert!(
+        out.status.success(),
+        "the default run loads rules-extra: {}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // `--rules rules` excludes it: the entry's rule is not in the loaded set.
+    let out = run(&["--path", root, "--rules", "rules"]);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "--rules must leave the rule out"
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("not in the loaded rule set"),
+        "got: {stderr}"
+    );
+
+    // Naming both directories restores the rule; the option is repeatable.
+    let out = run(&["--path", root, "--rules", "rules", "--rules", "rules-extra"]);
+    assert!(
+        out.status.success(),
+        "both rule directories must load: {}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn rules_option_rejects_a_missing_or_unknown_value() {
+    let out = run(&["--rules"]);
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("Missing value for --rules") && err.contains("--rules <DIR>"),
+        "got: {err}"
+    );
+
+    let out = run(&["--rules", "--json"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("Invalid value for --rules"),
+        "got: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let tmp = std::env::temp_dir().join("regressiondata-check-cli-rules-missing");
+    let _ = fs::remove_dir_all(&tmp);
+    let sigma = make_passing_fixture(&tmp);
+    let out = run(&["--path", sigma.to_str().unwrap(), "--rules", "no-such-dir"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("--rules: not a directory"),
+        "got: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+/// An entry with no `test_cases` (`cisco_cli_dot1x_disabled` upstream) is
+/// skipped with a warning, as the upstream runner does, instead of failing a
+/// file the upstream CI passes.
+#[test]
+fn entry_without_test_cases_is_skipped_with_a_warning() {
+    let tmp = std::env::temp_dir().join("regressiondata-check-cli-empty-cases");
+    let _ = fs::remove_dir_all(&tmp);
+    let sigma = tmp.join("sigma");
+    fs::create_dir_all(sigma.join("rules")).unwrap();
+    fs::write(sigma.join("rules").join("fixture_rule.yml"), MATCH_RULE_YML).unwrap();
+    let info_dir = sigma.join("regression_data").join("rules").join("empty");
+    fs::create_dir_all(&info_dir).unwrap();
+    fs::write(
+        info_dir.join("info.yml"),
+        "id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\ndescription: test\ndate: 2026-01-01\nauthor: test\nrules:\n    - id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\n",
+    )
+    .unwrap();
+
+    let out = run(&["--path", sigma.to_str().unwrap()]);
+    // Normalise the Windows separator so the path substring is platform-neutral.
+    let stderr = String::from_utf8_lossy(&out.stderr).replace('\\', "/");
+    let stdout = String::from_utf8_lossy(&out.stdout).replace('\\', "/");
+    assert!(
+        out.status.success(),
+        "the empty entry must not fail the run: {stdout}{stderr}"
+    );
+    assert!(
+        stdout.contains("1/1 Pass") && stdout.contains("0 failed, 1 skipped"),
+        "got:\n{stdout}"
+    );
+    assert!(
+        stderr.contains("declare no test_cases") && stderr.contains("rules/empty/info.yml"),
+        "the skipped entry must be named in a warning, got: {stderr}"
+    );
+
+    let out = run(&["--full-report", "--path", sigma.to_str().unwrap()]);
+    let stdout = String::from_utf8_lossy(&out.stdout).replace('\\', "/");
+    assert!(
+        stdout.contains("rules/empty/info.yml | SKIP |"),
+        "full report must show the entry as SKIP, got:\n{stdout}"
+    );
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+/// `--json` reports the hit count of every (test case, rule) check, passing or
+/// failing, so a count mismatch is diagnosable from the numbers alone.
+#[test]
+fn json_payload_carries_per_test_case_counts() {
+    let tmp = std::env::temp_dir().join("regressiondata-check-cli-counts");
+    let _ = fs::remove_dir_all(&tmp);
+    let sigma = make_passing_fixture(&tmp);
+
+    let out = run(&["--json", "--path", sigma.to_str().unwrap()]);
+    assert!(out.status.success());
+    let payload: serde_json::Value =
+        serde_json::from_slice(&out.stdout).expect("stdout must be one JSON payload");
+    let cases = payload["test_cases"]
+        .as_array()
+        .expect("the payload must carry the per-test-case counts");
+    assert_eq!(cases.len(), 1, "one (test case, rule) check: {cases:?}");
+    let case = &cases[0];
+    assert_eq!(case["test"], "test[0] test");
+    assert_eq!(case["rule_id"], "aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa");
+    assert_eq!(case["hits"], 1);
+    assert_eq!(case["expected"], 1);
+    assert_eq!(case["passed"], true);
+    assert!(
+        case["file"]
+            .as_str()
+            .unwrap()
+            .replace('\\', "/")
+            .ends_with("rules/fixture/info.yml"),
+        "got: {case}"
+    );
+
+    // A mismatch still carries both numbers (here: declared 2, got 1).
+    let info = sigma
+        .join("regression_data")
+        .join("rules")
+        .join("fixture")
+        .join("info.yml");
+    let bumped = fs::read_to_string(&info)
+        .unwrap()
+        .replace("match_count: 1", "match_count: 2");
+    fs::write(&info, bumped).unwrap();
+    let out = run(&["--json", "--path", sigma.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+    let payload: serde_json::Value =
+        serde_json::from_slice(&out.stdout).expect("stdout must be one JSON payload");
+    let case = &payload["test_cases"][0];
+    assert_eq!(case["hits"], 1);
+    assert_eq!(case["expected"], 2);
+    assert_eq!(case["passed"], false);
     let _ = fs::remove_dir_all(&tmp);
 }

@@ -113,6 +113,30 @@ impl SigmahqRules {
         }
         Ok(loader.finish())
     }
+
+    /// Load rules from an explicit list of rule directories, with the
+    /// correlation-loading policy applied. Unlike
+    /// [`Self::new_from_path_with_correlations`] the directories are taken as
+    /// given — no `rules*` discovery, no `rules-compliance` exclusion — so a
+    /// third-party layout or the upstream workflow's `--rules-paths` set is
+    /// reproduced exactly. Directories holding no rule file are refused with
+    /// [`RulesError::NoRulesDirs`].
+    pub fn new_from_dirs_with_correlations(
+        dirs: &[PathBuf],
+        correlation_config: CorrelationLoadConfig,
+    ) -> Result<Self, RulesError> {
+        let files = rule_files(dirs)?;
+        if files.is_empty() {
+            return Err(RulesError::NoRulesDirs(
+                dirs.first().cloned().unwrap_or_default(),
+            ));
+        }
+        let mut loader = Loader::new(correlation_config);
+        for path in files {
+            loader.load_file(&path);
+        }
+        Ok(loader.finish())
+    }
 }
 
 /// Every `.yml`/`.yaml` rule file under `dirs` except `index.yml`, in walk

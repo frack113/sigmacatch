@@ -144,14 +144,20 @@ test_cases:
       path: regression_data/rules/linux/builtin/lnx_sudo_privilege_escalation_cve_2019_14287/f74107df-b6c6-4e80-bf00-4170b658162b.log
 ```
 
-## A pre-6471 entry is invalid
+## Reading a pre-6471 entry
 
-There is no compatibility mode: `rule_metadata` and `regression_tests_info` are
-**unknown fields**, so an old entry is rejected with an error naming the key
-rather than read as if it were current. The reader refuses the document,
-`regressiondata-check` reports it as invalid, and the rule it was supposed to
-cover is reported without tests. Rewrite the entry with `rules` and
-`test_cases`; sigmacatch never converts one shape into the other, because a
-rewrite it cannot justify is how a validator corrupts the data it was asked to
-check. (`rules[].title` is the one carried-over key: upstream keeps it during
-the migration, so it is accepted as informational.)
+The pre-6471 key names are **read**, never written: `rule_metadata` is loaded
+as `rules`, `regression_tests_info` as `test_cases`, and the entry is validated
+in the #6471 model. That is what lets `regressiondata-check` validate a SigmaHQ
+checkout whose default branch still ships the old shape instead of dropping
+its whole corpus. The provenance is kept: the validator warning line counts the
+entries that still use the old key names, and the file is never rewritten —
+the validator is read-only and the collector only writes an entry it is
+generating, never an existing one.
+
+A document that mixes the two key sets (`rules` next to `rule_metadata`, or
+`test_cases` next to `regression_tests_info`) is ambiguous and refused with an
+error naming the conflicting key, as is any other unknown key. There is no
+blanket acceptance of old documents, only this one key mapping. (`rules[].title`
+is separately accepted as informational: upstream keeps it during the
+migration.)

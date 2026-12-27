@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::Serialize;
+use uuid::Uuid;
 
 use crate::args::VERSION;
 
@@ -14,6 +15,18 @@ use crate::args::VERSION;
 pub(crate) struct CheckFail {
     pub(crate) rule_name: String,
     pub(crate) error: String,
+}
+
+/// Hit count of one (test case, rule) check. Carried in the JSON payload so a
+/// count mismatch can be diagnosed from the numbers without rewriting the
+/// entry's `match_count`.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct CaseCount {
+    pub(crate) test: String,
+    pub(crate) rule_id: Uuid,
+    pub(crate) hits: usize,
+    pub(crate) expected: Option<usize>,
+    pub(crate) passed: bool,
 }
 
 /// Counters and output of one regression entry, so entries can be evaluated in
@@ -24,6 +37,7 @@ pub(crate) struct EntryResult {
     pub(crate) passed: usize,
     pub(crate) skipped: usize,
     pub(crate) failed: Vec<CheckFail>,
+    pub(crate) cases: Vec<CaseCount>,
 }
 
 /// One `info.yml` on disk and every failure found in it.

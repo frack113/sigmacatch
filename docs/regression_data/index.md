@@ -92,4 +92,6 @@ generated set now commits only the data file and `info.yml`.
 
 An `info.yml` this schema cannot read is **occupied**: the generator leaves it
 untouched and logs a warning rather than replacing a committed entry it does not
-understand. Rewrite a pre-6471 document by hand; nothing converts it.
+understand. A pre-6471 entry (`rule_metadata`, `regression_tests_info`) is read
+through that key mapping, so it is owned like any other and left byte-identical
+in its own shape; see [`info.yml`](info-yml.md#reading-a-pre-6471-entry).

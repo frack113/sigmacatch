@@ -15,6 +15,9 @@ pub(crate) const HELP: &str = "regressiondata-check — validate regression data
       --full-report        List every info.yml (VALID / SKIP / error) instead of\n\
                            only the failures\n\
       --path <DIR>         Root of the sigma repository (default: ./sigma)\n\
+      --rules <DIR>        Load rules from DIR only (relative paths resolve\n\
+                           against --path); repeatable. Default: every rules*\n\
+                           directory under --path\n\
       --version, -V        Print the version and exit\n\
       --help, -h           Print this help and exit\n\
     \n\
