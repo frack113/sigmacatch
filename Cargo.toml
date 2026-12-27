@@ -86,6 +86,12 @@ undocumented_unsafe_blocks = "deny"
 todo = "deny"
 dbg_macro = "deny"
 
+# Line tables only: enough for backtraces and stepping by line, without the
+# full DWARF that the default (`debug = true`) makes rustc emit and every link
+# merge. `test` inherits `dev`, so `cargo test` gets the same setting.
+[profile.dev]
+debug = "line-tables-only"
+
 [profile.release]
 strip = true
 lto = true

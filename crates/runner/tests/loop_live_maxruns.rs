@@ -22,7 +22,9 @@ use std::time::Duration;
 use sigmacatch_core::config::CliArgs;
 use sigmacatch_runner::run_with_cli;
 
-#[tokio::test]
+// Paused time: the runtime auto-advances to the 30-second interval tick, so
+// the test does not wait a real cycle.
+#[tokio::test(start_paused = true)]
 async fn live_max_runs_interval_cycle_generates_uploads_and_exits() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let sigma = write_sigma_root(tmp.path(), "", "");
@@ -39,7 +41,6 @@ async fn live_max_runs_interval_cycle_generates_uploads_and_exits() {
         run_with_cli(&kind, cli, PathBuf::from("config.yaml"), sink_factory()).await
     });
 
-    // The live generation interval is 30 s, so the full run takes ~30 s.
     tokio::time::timeout(Duration::from_secs(60), task)
         .await
         .expect("live max-runs run must not hang")
