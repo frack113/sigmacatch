@@ -7,13 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-27
+
 ### Added
 
 - `regressiondata-check`: `--full-report` lists every `info.yml` on disk (`VALID`, `SKIP` or its errors) in the console table, where the default lists only failures. Unparsable `info.yml` files now appear as failures and count in `X` instead of vanishing from both `Y` and `X`.
+- `regressiondata-check`: reads the pre-6471 `info.yml` key names (`rule_metadata`, `regression_tests_info`) into the current model instead of rejecting the document — the entry is validated as before, one warning line counts them, and a document mixing both key sets is refused. `--rules <DIR>` (repeatable, relative to `--path`) loads only the named rule directories, reproducing the upstream workflow's `--rules-paths` set. `--json` gains a `test_cases` array with the hit count, expected `match_count` and verdict of every replayed (test case, rule) check. (#210, #238)
+- `--diagnostics`: writes `logs/diagnostics.jsonl` for the session, one JSON object per line — a `session` header, one `cycle` object per 30-second generation cycle (process cost, events received/processed/dropped, rules matched/retired/active, regression files written, per-source counters) and a `final` object after the final flush. A driver source reports `events_read`/`mapped`/`map_failed`/`ring_overwritten`/`ring_occupancy`, an ETW source the session's `events_lost`/`realtime_buffers_lost`/`buffers_written`, a source that cannot measure its losses `measurable: false`. A source that reports a loss is logged once per source and per run, with or without the flag. (#236, #240)
 
 ### Changed
 
 - `regressiondata-check`: the default output is now a failed-`info.yml` table, one `Y/X Pass` line, `::error` annotations and a `$GITHUB_STEP_SUMMARY` summary; exit 0 iff `X > 0` and no `info.yml` failed, 1 otherwise. `--json` gains `total_files` and `valid_files` and drops `ignored`. The workspace version is 0.11.0.
+- `regressiondata-check`: an `info.yml` with no `test_cases` is skipped with a warning instead of failing the file, as the upstream runner does. (#210, #238)
+- Windows kernel driver: protocol version bumped to 7; a new `IOCTL_GET_STATS` exposes the ring's pushed, overwritten and occupied counters, so driver and collector must be rebuilt together (a mismatched pair logs a warning and the collector runs on ETW alone). (#236, #240)
+- Development builds (`cargo test`, `cargo build`) emit line tables only instead of full DWARF, and the two runner tests that wait out the 30 s generation cycle run under paused tokio time. (#239, #241)
 
 ### Fixed
 
