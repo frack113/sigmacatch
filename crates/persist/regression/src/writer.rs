@@ -123,10 +123,12 @@ impl RegressionData {
     /// made a re-capture overwrite an entry whose sample was named otherwise,
     /// dropping whatever else the document carried.
     ///
-    /// An `info.yml` this build cannot parse is **occupied**: it may be a
-    /// pre-6471 entry, which this schema rejects, and replacing it would destroy
-    /// committed data the writer never understood. Measured on a stock SigmaHQ
-    /// clone before this guard: 60 upstream entries overwritten in one pass.
+    /// An `info.yml` this build cannot parse is **occupied**: replacing it
+    /// would destroy committed data the writer never understood. Measured on a
+    /// stock SigmaHQ clone before this guard: 60 upstream entries overwritten
+    /// in one pass. A pre-6471 entry is read through its legacy keys (see
+    /// [`InfoYml::load`]) and owned like any other when its rule and sample
+    /// resolve.
     pub(crate) fn occupancy(&self) -> Occupancy {
         let Ok(dir) = self.rule_dir() else {
             return Occupancy::Absent;

@@ -72,6 +72,54 @@ fn test_ruleset_reports_no_parse_failures_on_clean_dir() {
     assert_eq!(set.stats().rules_parse_failed, 0);
 }
 
+/// An explicit list of rule directories is loaded as given: a directory name
+/// `rules*` discovery would never pick up is read, and a `rules*` directory
+/// left out of the list is not.
+#[test]
+fn test_explicit_rule_directories_are_loaded_as_given() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("sigma");
+    let listed = root.join("custom-rules");
+    let skipped = root.join("rules");
+    fs::create_dir_all(&listed).unwrap();
+    fs::create_dir_all(&skipped).unwrap();
+    write_rules(&listed, &[("good.yml", MINIMAL_RULE)]);
+    let other = MINIMAL_RULE.replace(
+        "11111111-1111-1111-1111-111111111111",
+        "22222222-2222-2222-2222-222222222222",
+    );
+    write_rules(&skipped, &[("other.yml", &other)]);
+
+    let set = SigmahqRules::new_from_dirs_with_correlations(
+        std::slice::from_ref(&listed),
+        CorrelationLoadConfig::default(),
+    )
+    .unwrap();
+
+    assert_eq!(set.len(), 1);
+    assert_eq!(set.stats().rules_loaded, 1);
+    assert!(
+        set.get(&Uuid::parse_str("11111111-1111-1111-1111-111111111111").unwrap())
+            .is_some(),
+        "the listed directory's rule must load"
+    );
+    assert!(
+        set.get(&Uuid::parse_str("22222222-2222-2222-2222-222222222222").unwrap())
+            .is_none(),
+        "a rules* directory outside the list must stay out"
+    );
+
+    // A directory holding no rule file is refused instead of yielding an
+    // empty set that would then report every entry as a missing rule.
+    fs::create_dir_all(root.join("empty")).unwrap();
+    let err = SigmahqRules::new_from_dirs_with_correlations(
+        &[root.join("empty")],
+        CorrelationLoadConfig::default(),
+    )
+    .unwrap_err();
+    assert!(matches!(err, RulesError::NoRulesDirs(_)), "got: {err}");
+}
+
 /// Sigma v1.x aggregation. sigmacatch has no correlation engine, so the
 /// window is dead weight and the rule degrades to a per-event match.
 const TIMEFRAME_RULE: &str = r#"title: Aggregated Rule

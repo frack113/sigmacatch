@@ -67,6 +67,7 @@ pub fn run(args: Vec<String>) -> anyhow::Result<std::process::ExitCode> {
     let mut json_output = false;
     let mut full_report = false;
     let mut sigma_path = PathBuf::from("./sigma");
+    let mut rules_dirs: Vec<PathBuf> = Vec::new();
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
@@ -84,6 +85,19 @@ pub fn run(args: Vec<String>) -> anyhow::Result<std::process::ExitCode> {
                     return Ok(std::process::ExitCode::from(1));
                 }
                 sigma_path = PathBuf::from(value);
+            }
+            "--rules" => {
+                if i + 1 >= args.len() {
+                    eprintln!("Missing value for --rules\n\n{HELP}");
+                    return Ok(std::process::ExitCode::from(1));
+                }
+                i += 1;
+                let value = args[i].as_str();
+                if value.is_empty() || value.starts_with('-') {
+                    eprintln!("Invalid value for --rules: expected a directory path\n\n{HELP}");
+                    return Ok(std::process::ExitCode::from(1));
+                }
+                rules_dirs.push(PathBuf::from(value));
             }
             "--help" | "-h" => {
                 println!("{HELP}");
@@ -109,14 +123,34 @@ pub fn run(args: Vec<String>) -> anyhow::Result<std::process::ExitCode> {
 
     // Correlations are loaded for replay; the checker has no capture limits
     // (it reads the whole sample at once).
-    let rules = SigmahqRules::new_from_path_with_correlations(
-        &sigma_path,
-        sigmacatch_core::rule::CorrelationLoadConfig {
-            enabled: true,
-            max_timespan_secs: u64::MAX,
-            event_count_max: usize::MAX,
-        },
-    )?;
+    let correlation_config = sigmacatch_core::rule::CorrelationLoadConfig {
+        enabled: true,
+        max_timespan_secs: u64::MAX,
+        event_count_max: usize::MAX,
+    };
+    // `--rules` names the directories explicitly — resolved against the sigma
+    // root when relative, like the upstream workflow's `--rules-paths rules
+    // rules-emerging-threats rules-threat-hunting`. Without it, every `rules*`
+    // directory under the root is loaded, as before.
+    let rules = if rules_dirs.is_empty() {
+        SigmahqRules::new_from_path_with_correlations(&sigma_path, correlation_config)?
+    } else {
+        let dirs: Vec<PathBuf> = rules_dirs
+            .iter()
+            .map(|dir| {
+                if dir.is_absolute() {
+                    dir.clone()
+                } else {
+                    sigma_path.join(dir)
+                }
+            })
+            .collect();
+        if let Some(missing) = dirs.iter().find(|dir| !dir.is_dir()) {
+            eprintln!("--rules: not a directory: {}", display_path(missing));
+            return Ok(std::process::ExitCode::from(1));
+        }
+        SigmahqRules::new_from_dirs_with_correlations(&dirs, correlation_config)?
+    };
 
     // A rule that fails to parse never enters the set, so its regression entry
     // would be reported as a missing rule rather than a real mismatch. Refuse
@@ -196,6 +230,38 @@ pub fn run(args: Vec<String>) -> anyhow::Result<std::process::ExitCode> {
             "{count} test(s) declare type '{declared}', a sigmacatch extension outside the \
              SigmaHQ regression spec ({}); the upstream runner skips them",
             SIGMA_SPEC_TYPES.join("/")
+        );
+        eprintln!("[WARN] {msg}");
+        warnings.push(msg);
+    }
+
+    // Pre-6471 entries load through the compatibility keys; say how many so
+    // the rewrite stays visible instead of being silently absorbed.
+    let legacy_entries = regression
+        .iter_entries()
+        .filter(|(_, info, _)| info.legacy_shape)
+        .count();
+    if legacy_entries > 0 {
+        let msg = format!(
+            "{legacy_entries} info.yml file(s) use the pre-6471 keys \
+             (rule_metadata/regression_tests_info), read as rules/test_cases"
+        );
+        eprintln!("[WARN] {msg}");
+        warnings.push(msg);
+    }
+
+    // An entry with no test case has nothing to replay: the upstream runner
+    // skips it too, so `check_entry` skips it and the file is named here once.
+    let empty_cases: Vec<String> = regression
+        .iter_entries()
+        .filter(|(_, info, _)| info.test_cases.is_empty())
+        .map(|(path, _, _)| display_path(path))
+        .collect();
+    if !empty_cases.is_empty() {
+        let msg = format!(
+            "{} info.yml file(s) declare no test_cases and are skipped: {}",
+            empty_cases.len(),
+            empty_cases.join(", ")
         );
         eprintln!("[WARN] {msg}");
         warnings.push(msg);
@@ -294,11 +360,24 @@ pub fn run(args: Vec<String>) -> anyhow::Result<std::process::ExitCode> {
         .collect();
 
     let mut skipped_counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut cases_json: Vec<JsonValue> = Vec::new();
     for (idx, r) in results.into_iter().enumerate() {
         total += r.total;
         passed += r.passed;
         skipped += r.skipped;
         let file = regression.get_info_path(idx).map(display_path);
+        if json_output {
+            for case in &r.cases {
+                cases_json.push(serde_json::json!({
+                    "file": file.as_deref(),
+                    "test": case.test,
+                    "rule_id": case.rule_id.to_string(),
+                    "hits": case.hits,
+                    "expected": case.expected,
+                    "passed": case.passed,
+                }));
+            }
+        }
         if r.skipped > 0
             && let Some(ref file) = file
         {
@@ -351,6 +430,7 @@ pub fn run(args: Vec<String>) -> anyhow::Result<std::process::ExitCode> {
             "failed_count": failed.len(),
             "pass_rate": check_pass_rate,
             "failed": failed_json,
+            "test_cases": cases_json,
             "warning_count": warnings.len(),
             "warnings": warnings,
         });

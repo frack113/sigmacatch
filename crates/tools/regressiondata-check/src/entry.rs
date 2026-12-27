@@ -17,7 +17,7 @@ use sigmacatch_detection::{DetectionEngine, NamedYaml, count_raw_json_matches};
 use sigmacatch_output_regression::SigmahqRegression;
 use uuid::Uuid;
 
-use crate::report::{CheckFail, EntryResult};
+use crate::report::{CaseCount, CheckFail, EntryResult};
 use crate::sample::{
     extend_counted, json_values_to_events, parse_json_values, parse_log_sample,
     validate_json_auxiliary, validate_json_file,
@@ -72,16 +72,16 @@ pub(crate) fn check_entry(
         return r;
     }
 
-    // Detect info.yml with empty/commented test_cases section.
+    // An entry with no test case at all (`cisco_cli_dot1x_disabled` upstream)
+    // has nothing to replay: the upstream runner skips it, so this tool skips
+    // it too — one skipped check, so the file reports as SKIP — and the caller
+    // warns once instead of failing a file the upstream CI passes.
     if regression
         .get_info(idx)
         .is_some_and(|i| i.test_cases.is_empty())
     {
         r.total += 1;
-        r.failed.push(CheckFail {
-            rule_name: entry.rule_name.clone(),
-            error: "invalid info.yml — empty or missing test_cases".to_string(),
-        });
+        r.skipped += 1;
         return r;
     }
 
@@ -307,14 +307,22 @@ pub(crate) fn check_entry(
                 }
                 r.total += 1;
                 let hits = counts.get(&rule.id).copied().unwrap_or(0);
-                match verdict(
+                let failure = verdict(
                     &label,
                     rule.id,
                     hits,
                     case.match_count,
                     produced,
                     &matched.join(", "),
-                ) {
+                );
+                r.cases.push(CaseCount {
+                    test: label.clone(),
+                    rule_id: rule.id,
+                    hits,
+                    expected: case.match_count,
+                    passed: failure.is_none(),
+                });
+                match failure {
                     None => r.passed += 1,
                     Some(error) => r.failed.push(CheckFail {
                         rule_name: entry.rule_name.clone(),
@@ -371,14 +379,22 @@ pub(crate) fn check_entry(
             }
             r.total += 1;
             let hits = alerts.iter().filter(|a| a.rule_id == rule.id).count();
-            match verdict(
+            let failure = verdict(
                 &label,
                 rule.id,
                 hits,
                 case.match_count,
                 alerts.len(),
                 &matched_ids(&alerts),
-            ) {
+            );
+            r.cases.push(CaseCount {
+                test: label.clone(),
+                rule_id: rule.id,
+                hits,
+                expected: case.match_count,
+                passed: failure.is_none(),
+            });
+            match failure {
                 None => r.passed += 1,
                 Some(error) => r.failed.push(CheckFail {
                     rule_name: entry.rule_name.clone(),
@@ -686,6 +702,14 @@ pub(crate) fn validate_yaml_indentation(
     };
 
     for (template, indent) in yaml_lines(&raw) {
+        // A pre-6471 file names the same two blocks differently; its lines
+        // are still held to the canonical layout of the 6471 key they load
+        // into, so the compatibility path validates indentation too.
+        let template = match template {
+            (key, false) if key == "rule_metadata" => ("rules".to_string(), false),
+            (key, false) if key == "regression_tests_info" => ("test_cases".to_string(), false),
+            other => other,
+        };
         match canonical_indent(&canonical, &template) {
             Some(expected) if expected != indent => {
                 return Some(format!(

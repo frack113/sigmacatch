@@ -1110,10 +1110,11 @@ fn test_mirror_path_leaves_the_rule_yaml_untouched() {
 /// An `info.yml` that names another rule is never overwritten: the new
 /// format lets one entry list several rules, so a blind rewrite would drop
 /// the committed reference — and the sample it describes.
-/// A pre-6471 entry is unreadable to this build; `add()` must leave it
-/// alone rather than replace it with generated data.
+/// A pre-6471 entry is read through its legacy key names and owns its rule:
+/// `add()` must leave it alone — byte-identical, still in its own key names —
+/// rather than replace it with generated data.
 #[test]
-fn test_an_unreadable_entry_blocks_a_recapture() {
+fn test_a_pre_6471_entry_blocks_a_recapture() {
     let tmp = tempfile::tempdir().unwrap();
     let repo = tmp.path();
     let rule_dir = repo.join("regression_data").join("rules").join("win");

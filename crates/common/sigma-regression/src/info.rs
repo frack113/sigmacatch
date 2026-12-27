@@ -3,16 +3,19 @@
 
 //! Parsed representation of a SigmaHQ `info.yml` file.
 //!
-//! The schema follows SigmaHQ/sigma#6471: an `info.yml` names the rule(s) it
-//! tests by `id` under `rules`, and describes its samples under `test_cases`.
+//! The canonical schema follows SigmaHQ/sigma#6471: an `info.yml` names the
+//! rule(s) it tests by `id` under `rules`, and describes its samples under
+//! `test_cases`.
 //!
-//! The pre-6471 shape (`rule_metadata`, `regression_tests_info`) is
-//! **rejected**, not converted: unknown keys are refused by serde, so an old
-//! entry is reported invalid and has to be rewritten. Silently reading one
-//! shape and writing another is how a validator ends up rewriting a document
-//! it never understood. Two keys are accepted as informational because
-//! upstream ships them and its runner ignores them: `rules[].title` (kept
-//! during the migration) and the top-level `modified` date.
+//! The pre-6471 key names (`rule_metadata`, `regression_tests_info`) are
+//! **read**, never written: [`InfoYml::load`] maps them onto `rules` and
+//! `test_cases` so the entries upstream still ships on its default branch are
+//! validated instead of losing the corpus, and records that provenance in
+//! [`InfoYml::legacy_shape`]. The model and every document this crate writes
+//! stay in the 6471 shape; a document mixing both key sets is refused rather
+//! than half-read. Two keys are accepted as informational because upstream
+//! ships them and its runner ignores them: `rules[].title` (kept during the
+//! migration) and the top-level `modified` date.
 
 use serde::{Deserialize, Serialize};
 use std::io::Write;
@@ -245,9 +248,79 @@ pub struct InfoYml {
     /// Declared regression test entries.
     #[serde(default)]
     pub test_cases: Vec<TestCase>,
+    /// True when the document was loaded through the pre-6471 key names
+    /// (`rule_metadata`, `regression_tests_info`). Never serialized: the model
+    /// is always the 6471 shape.
+    #[serde(skip)]
+    pub legacy_shape: bool,
+}
+
+/// The document as it sits on disk: the 6471 keys and the pre-6471 ones, both
+/// optional so [`InfoYml::load`] can tell which shape a file uses.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawInfoYml {
+    id: Uuid,
+    description: String,
+    date: String,
+    #[serde(default)]
+    modified: Option<String>,
+    author: String,
+    #[serde(default)]
+    pipelines: Vec<String>,
+    #[serde(default)]
+    rules: Option<Vec<RuleRef>>,
+    #[serde(default)]
+    test_cases: Option<Vec<TestCase>>,
+    #[serde(default)]
+    rule_metadata: Option<Vec<RuleRef>>,
+    #[serde(default)]
+    regression_tests_info: Option<Vec<TestCase>>,
+}
+
+/// Pick the sequence a document declares under its 6471 key or its pre-6471
+/// one, and say whether the legacy key was the one read. Both at once is an
+/// ambiguous document, refused rather than resolved in either direction.
+fn resolve_key<T>(
+    modern: Option<Vec<T>>,
+    legacy: Option<Vec<T>>,
+    modern_key: &str,
+    legacy_key: &str,
+) -> crate::Result<(Vec<T>, bool)> {
+    match (modern, legacy) {
+        (Some(_), Some(_)) => Err(crate::Error::Invalid(format!(
+            "info.yml mixes `{modern_key}` with the pre-6471 `{legacy_key}`"
+        ))),
+        (Some(values), None) => Ok((values, false)),
+        (None, Some(values)) => Ok((values, true)),
+        (None, None) => Ok((Vec::new(), false)),
+    }
 }
 
 impl InfoYml {
+    /// Resolve a parsed document into the canonical model.
+    fn from_raw(raw: RawInfoYml) -> crate::Result<Self> {
+        let (rules, legacy_rules) =
+            resolve_key(raw.rules, raw.rule_metadata, "rules", "rule_metadata")?;
+        let (test_cases, legacy_tests) = resolve_key(
+            raw.test_cases,
+            raw.regression_tests_info,
+            "test_cases",
+            "regression_tests_info",
+        )?;
+        Ok(Self {
+            id: raw.id,
+            description: raw.description,
+            date: raw.date,
+            modified: raw.modified,
+            author: raw.author,
+            pipelines: raw.pipelines,
+            rules,
+            test_cases,
+            legacy_shape: legacy_rules || legacy_tests,
+        })
+    }
+
     /// Create a new `InfoYml` with a single rule and test entry.
     pub fn new(
         rule_id: &Uuid,
@@ -277,6 +350,7 @@ impl InfoYml {
                 filters: None,
                 path: SamplePath::Single(sigma_data_path.to_string()),
             }],
+            legacy_shape: false,
         }
     }
 
@@ -380,8 +454,9 @@ impl InfoYml {
             chars.next();
             content = chars.as_str().to_string();
         }
-        let info: Self =
+        let raw: RawInfoYml =
             serde_yaml::from_str(&content).map_err(|e| crate::Error::Yaml(e.to_string()))?;
+        let info = Self::from_raw(raw)?;
         if info.rules.is_empty() {
             return Err(crate::Error::Invalid(
                 "info.yml: 'rules' must be a non-empty sequence".to_string(),
@@ -560,22 +635,58 @@ mod tests {
         }
     }
 
-    /// A pre-6471 document is **rejected**, not converted: the old keys are
-    /// unknown fields and the error names them.
+    /// A pre-6471 document is read through its own key names and lands in the
+    /// 6471 model: `rule_metadata` becomes `rules`, `regression_tests_info`
+    /// becomes `test_cases`, and the provenance is recorded so a caller can
+    /// say the file still needs its rewrite.
     #[test]
-    fn load_rejects_the_legacy_key_names() {
-        for (legacy, key) in [
+    fn load_reads_the_pre_6471_key_names() {
+        let content = "id: a1b2c3d4-e5f6-7890-abcd-ef1234567890\ndescription: N/A\ndate: 2024-01-15\nauthor: sigmacatch\nrule_metadata:\n    - id: d059842b-6b9d-4ed1-b5c3-5b89143c6ede\n      title: Legacy Rule\nregression_tests_info:\n    - name: Positive Detection Test\n      type: evtx\n      match_count: 1\n      path: regression_data/rules/x/data.evtx\n";
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("info.yml");
+        std::fs::write(&path, content).unwrap();
+
+        let info = InfoYml::load(&path).unwrap();
+        assert!(info.legacy_shape);
+        assert_eq!(info.rules.len(), 1);
+        assert_eq!(
+            info.rules[0].title.as_deref(),
+            Some("Legacy Rule"),
+            "the carried-over title must survive the key mapping"
+        );
+        assert_eq!(info.test_cases.len(), 1);
+        assert_eq!(info.test_cases[0].match_count, Some(1));
+        assert_eq!(
+            info.test_cases[0].path.first(),
+            Some("regression_data/rules/x/data.evtx")
+        );
+
+        // The model is the 6471 shape: the canonical document writes the new
+        // key names, never the legacy ones, and does not serialize the flag.
+        let yaml = info.canonical_yaml().unwrap();
+        assert!(yaml.contains("\nrules:\n    - id: "), "got: {yaml}");
+        assert!(yaml.contains("\ntest_cases:\n"), "got: {yaml}");
+        assert!(!yaml.contains("legacy_shape"), "got: {yaml}");
+        let reparsed: InfoYml = serde_yaml::from_str(&yaml).unwrap();
+        assert!(!reparsed.legacy_shape);
+    }
+
+    /// A document mixing the two key sets is ambiguous: refused, not read in
+    /// either direction.
+    #[test]
+    fn load_rejects_a_document_mixing_both_key_sets() {
+        for (blocks, key) in [
             (
-                "rule_metadata:\n  - id: d059842b-6b9d-4ed1-b5c3-5b89143c6ede\n",
+                "rule_metadata:\n  - id: d059842b-6b9d-4ed1-b5c3-5b89143c6ede\nrules:\n  - id: d059842b-6b9d-4ed1-b5c3-5b89143c6ede\n",
                 "rule_metadata",
             ),
             (
-                "rules:\n  - id: d059842b-6b9d-4ed1-b5c3-5b89143c6ede\nregression_tests_info:\n  - path: x.json\n",
+                "rules:\n  - id: d059842b-6b9d-4ed1-b5c3-5b89143c6ede\ntest_cases:\n  - type: json\n    path: x.json\nregression_tests_info:\n  - type: json\n    path: y.json\n",
                 "regression_tests_info",
             ),
         ] {
             let content = format!(
-                "id: a1b2c3d4-e5f6-7890-abcd-ef1234567890\ndescription: N/A\ndate: 2024-01-15\nauthor: sigmacatch\n{legacy}"
+                "id: a1b2c3d4-e5f6-7890-abcd-ef1234567890\ndescription: N/A\ndate: 2024-01-15\nauthor: sigmacatch\n{blocks}"
             );
             let tmp = tempfile::tempdir().unwrap();
             let path = tmp.path().join("info.yml");
@@ -583,10 +694,26 @@ mod tests {
 
             let err = InfoYml::load(&path).unwrap_err().to_string();
             assert!(
-                err.contains("unknown field") && err.contains(key),
-                "{key} must be reported as unknown, got: {err}"
+                err.contains("mixes") && err.contains(key),
+                "the mixed document must be refused naming {key}, got: {err}"
             );
         }
+    }
+
+    /// An unknown key is still refused: reading the pre-6471 names is a
+    /// deliberate mapping, not a blanket acceptance of old documents.
+    #[test]
+    fn load_still_rejects_unknown_keys() {
+        let content = "id: a1b2c3d4-e5f6-7890-abcd-ef1234567890\ndescription: N/A\ndate: 2024-01-15\nauthor: sigmacatch\nrule_metadata:\n  - id: d059842b-6b9d-4ed1-b5c3-5b89143c6ede\nsomething_else: x\n";
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("info.yml");
+        std::fs::write(&path, content).unwrap();
+
+        let err = InfoYml::load(&path).unwrap_err().to_string();
+        assert!(
+            err.contains("unknown field") && err.contains("something_else"),
+            "got: {err}"
+        );
     }
 
     /// The optional `rules[].title` is accepted and kept as informational:
