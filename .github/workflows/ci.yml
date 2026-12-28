@@ -179,7 +179,8 @@ jobs:
           jq -e '.total == 25 and .failed_count == 0' <<<"$out"
       # The regression-check action's script against a local release server:
       # the verified path passes, every tampered or unverifiable one fails.
-      # It also proves the action's default version is this build's version.
+      # The local binary is served under its own version; the action default
+      # only has to be a release tag, since it trails the workspace version.
       - name: Test the regression-check action
         env:
           GH_TOKEN: ${{ github.token }}
