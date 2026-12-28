@@ -180,7 +180,8 @@ detect "a pull request without rule changes only notifies" 0 "nothing to check" 
     "$(printf '%s\n%s' \
         'regression_data/rules/windows/builtin/security/mr_win_failed_logon_event_count/info.yml' \
         'README.md')"
-run "empty rules outside a pull request fail" 1 "pass rules explicitly" OC_RULES=""
+run "empty rules outside a pull request fail" 1 "pass rules explicitly" \
+    OC_RULES="" GITHUB_EVENT_NAME=
 
 if [ -n "${GH_TOKEN:-}" ]; then
     # A binary without a release attestation: the provenance path must refuse it.
