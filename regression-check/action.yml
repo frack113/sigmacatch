@@ -13,10 +13,10 @@ inputs:
     default: .
   version:
     description: >
-      sigmacatch release tag to download. The default is the release this
-      action ships with; keep it unless you know why. Releases up to v0.10.2
-      predate the default `::error` annotations and step summary (they only
-      gate on the exit code).
+      sigmacatch release tag to download. The default is the latest published
+      release; keep it unless you know why. Releases up to v0.10.2 predate the
+      default `::error` annotations and step summary (they only gate on the
+      exit code).
     required: false
     default: v0.11.0
   sha256:

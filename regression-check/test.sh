@@ -6,14 +6,18 @@
 # verified path must pass, and every tampered or unverifiable path must fail.
 #
 # Usage: regression-check/test.sh <regressiondata-check binary> <sigma root>
-# The binary must report the version in regression-check/action.yml. With
+# The local release server serves the binary under its own reported version.
+# The action default must be a release tag: it stays on the latest published
+# release and trails the workspace version until the release is cut. With
 # GH_TOKEN set, the provenance path is also checked to fail closed.
 set -euo pipefail
 
 src_bin=$(realpath "$1")
 sigma_root=$(realpath "$2")
 here=$(cd "$(dirname "$0")" && pwd)
-version=$(sed -n '/^  version:/,/default:/s/^    default: //p' "${here}/action.yml")
+reported=$("${src_bin}" --version)
+version="v${reported#regressiondata-check }"
+action_version=$(sed -n '/^  version:/,/default:/s/^    default: //p' "${here}/action.yml")
 
 work=$(mktemp -d)
 server_pid=""
@@ -36,6 +40,12 @@ for _ in $(seq 50); do
 done
 
 failures=0
+if [[ "${action_version}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]; then
+    echo "ok   action default is a release tag (${action_version})"
+else
+    echo "FAIL action default is not a release tag: '${action_version}'"
+    failures=$((failures + 1))
+fi
 # run <name> <expected exit> <expected output fragment> [VAR=value ...]
 run() {
     local name=$1 want=$2 fragment=$3

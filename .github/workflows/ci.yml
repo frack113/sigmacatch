@@ -94,7 +94,7 @@ jobs:
       - run: >
           cargo clippy --locked --all-targets --no-default-features
           --features auditd,builtin,sysmon,evtx -- -W warnings
-      - uses: taiki-e/install-action@v2.91.1
+      - uses: taiki-e/install-action@v2.91.5
         with:
           tool: cargo-machete@0.10.1
       - run: cargo machete
@@ -179,7 +179,8 @@ jobs:
           jq -e '.total == 25 and .failed_count == 0' <<<"$out"
       # The regression-check action's script against a local release server:
       # the verified path passes, every tampered or unverifiable one fails.
-      # It also proves the action's default version is this build's version.
+      # The local binary is served under its own version; the action default
+      # only has to be a release tag, since it trails the workspace version.
       - name: Test the regression-check action
         env:
           GH_TOKEN: ${{ github.token }}
@@ -386,7 +387,7 @@ jobs:
           # does not spend the post-step uploading an unreachable cache.
           save-if: ${{ github.ref == 'refs/heads/main' }}
           key: coverage-stable-${{ hashFiles('**/Cargo.lock') }}
-      - uses: taiki-e/install-action@v2.91.1
+      - uses: taiki-e/install-action@v2.91.5
         with:
           tool: cargo-llvm-cov@0.9.4
       - name: Coverage gate (auditd+builtin+sysmon+evtx)
@@ -413,7 +414,7 @@ jobs:
       - uses: $/.github/actions/setup-ebpf
         with:
           rust-cache-key: coverage-ebpf-${{ hashFiles('**/Cargo.lock') }}
-      - uses: taiki-e/install-action@v2.91.1
+      - uses: taiki-e/install-action@v2.91.5
         with:
           tool: cargo-llvm-cov@0.9.4
       - name: Coverage gate (auditd+builtin+ebpf)
