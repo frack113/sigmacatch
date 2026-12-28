@@ -35,11 +35,19 @@ pipelines/filters is replayed both ways, and the hit counts are merged. A
 root-level `pipelines:` fallback applies to the JSON test cases that declare
 none; a case's own `pipelines` take precedence.
 
-## Build it
+## Get it
+
+Each release attaches a static Linux x86-64 build, `overlapdata-check`
+(musl, no glibc requirement, so any runner image runs it), with its `.sha256`,
+a Sigstore `.bundle` and a GitHub build provenance attestation.
+
+To build it:
 
 ```bash
 # Linux
 cargo build --release -p overlapdata-check
+# Linux, static (needs musl-gcc, package musl-tools)
+cargo build --release --target x86_64-unknown-linux-musl -p overlapdata-check
 # Windows
 cargo xwin build --release --target x86_64-pc-windows-msvc -p overlapdata-check
 ```

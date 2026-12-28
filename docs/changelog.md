@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `overlapdata-check`: standalone binary (`crates/tools/overlapdata-check`, package `overlapdata-check`) that reports which corpus rules also match a proposed Sigma rule or its regression data as evidence — rule id, title, level, logsource, coverage, fired selections and matched fields — never a verdict. `--rule` replays the rule's sample against the corpus (candidate rules prefiltered by a `(logsource, field, value)` index) and the rule against the corpus samples; `--rule-id` resolves the rule by id against the corpus; `--all-entries` lists the rules matching every regression entry (`under_test` for the entry's own rule, `match` for the others). Markdown and JSON renderings. (#252)
+- `overlapdata-check`: standalone binary (`crates/tools/overlapdata-check`, package `overlapdata-check`) that reports which corpus rules also match a proposed Sigma rule or its regression data as evidence — rule id, title, level, logsource, coverage, fired selections and matched fields — never a verdict. `--rule` replays the rule's sample against the corpus (candidate rules prefiltered by a `(logsource, field, value)` index) and the rule against the corpus samples; `--rule-id` resolves the rule by id against the corpus; `--all-entries` lists the rules matching every regression entry (`under_test` for the entry's own rule, `match` for the others). Markdown and JSON renderings; the release ships it as a static musl Linux build. (#252)
 
 ### Changed
 
