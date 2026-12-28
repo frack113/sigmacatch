@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.12.0] - 202X-XX-XX
 
+### Added
+
+- `overlapdata-check`: standalone binary (`crates/tools/overlapdata-check`, package `overlapdata-check`) that reports which corpus rules also match a proposed Sigma rule or its regression data as evidence — rule id, title, level, logsource, coverage, fired selections and matched fields — never a verdict. `--rule` replays the rule's sample against the corpus (candidate rules prefiltered by a `(logsource, field, value)` index) and the rule against the corpus samples; `--rule-id` resolves the rule by id against the corpus; `--all-entries` lists the rules matching every regression entry (`under_test` for the entry's own rule, `match` for the others). Markdown and JSON renderings; the release ships it as a static musl Linux build, and an `overlap-check` composite action wraps it with the same verified release download as `regression-check`. (#252)
+
 ### Changed
 
 - Dependency updates: `cargo update` over the root workspace refreshes 25 packages within their declared ranges — `async-trait` 0.1.92 → 0.1.95, `cc` 1.14.0 → 1.16.0, `flate2` 1.1.11 → 1.2.0, `libc` 0.2.191 → 0.2.192, `linux-audit-parser` 0.3.0 → 0.3.1, `ssh-key` 0.7.0 → 0.7.1, `thiserror` 2.0.21 → 2.0.27, `tokio` 1.54.2 → 1.55.1 (the Windows bindings move from `windows-sys` to `windows-link`), `uuid` 1.29.3 → 1.30.0, plus patch-level bumps (`block-buffer`, `cipher`, `curve25519-dalek`, `proc-macro2`, `rustix`, `siphasher`, `smallvec`, `ssh-encoding`, `syn`, `toml`, `wasm-bindgen`, …). The `sensor/ebpf` and `sensor/windows` lockfiles are refreshed too. CI actions: `taiki-e/install-action` 2.91.1 → 2.91.5 and `actions/upload-pages-artifact` 5.0.0 → 5.0.1, with `actions.lock` regenerated. The workspace version is 0.12.0; the `regression-check` action default stays `v0.11.0` until 0.12.0 is released.

@@ -1672,6 +1672,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
+name = "overlapdata-check"
+version = "0.12.0"
+dependencies = [
+ "anyhow",
+ "rayon",
+ "rsigma-parser",
+ "serde",
+ "serde_json",
+ "sigma-regression",
+ "sigmacatch-core",
+ "sigmacatch-detection",
+ "tempfile",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
 name = "pem-rfc7468"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

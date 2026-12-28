@@ -7,10 +7,10 @@ Reference page: the directory tree and the module dependency graph. Read
 
 <!-- markdownlint-disable MD033 -->
 <iframe src="../media/interactive/repository-layout.html?embed=1" loading="lazy" title="Repository layout, interactive (Flow + Live)"
-        style="display:block;width:100%;aspect-ratio:2158/1256;border:0;margin:0 auto"></iframe>
+        style="display:block;width:100%;aspect-ratio:2220/1256;border:0;margin:0 auto"></iframe>
 <!-- markdownlint-enable MD033 -->
 
-*Twenty-two workspace crates; the eBPF probe and the Windows KMDF driver are
+*Twenty-three workspace crates; the eBPF probe and the Windows KMDF driver are
 built outside it.*
 
 ## Crate dependency graph
@@ -37,11 +37,14 @@ by their orchestrator, whose sources merge through the runner's `FanIn`.
 renderings the collectors and the engine share. `sigma-regression` handles
 `info.yml`, and `sigmacatch-output-regression` (`crates/persist/regression`) writes
 the sets. `regressiondata-check` (`crates/tools/regressiondata-check`) reuses the
-detection engine plus the common modules according to each entry's `LogType`.
+detection engine plus the common modules according to each entry's `LogType`;
+`overlapdata-check` (`crates/tools/overlapdata-check`) reuses the same sample
+loading and detection engine to report which rules overlap a proposed rule.
 
 Tests sit with the crate they exercise: unit tests in each module's
 `tests.rs`, integration tests under the crate's `tests/` (the runner loop in
 `crates/runner/tests/`, with one shared fake input in `crates/runner/tests/common/`; the
 field-mapping cases in `crates/detection/tests/`; the validator CLI and its minimal
-Sigma root in `crates/tools/regressiondata-check/tests/`). `crates/sigmacatch/tests/` keeps
+Sigma root in `crates/tools/regressiondata-check/tests/`; the overlap checker CLI in
+`crates/tools/overlapdata-check/tests/`). `crates/sigmacatch/tests/` keeps
 the end-to-end cases that need the binary's inputs.

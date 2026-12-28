@@ -18,9 +18,10 @@
 
 The `sigmacatch` package builds one `sigmacatch` binary; the **cargo features**
 select which inputs are compiled in, and `--inputs` narrows the Linux set at
-runtime. The standalone `regressiondata-check` validator is its own package,
-`sigmacatch-regressiondata-check` (`crates/tools/regressiondata-check`), with no
-input and no feature:
+runtime. The standalone tools are their own packages with no input and no
+feature: `regressiondata-check` (`sigmacatch-regressiondata-check` in
+`crates/tools/regressiondata-check`) and `overlapdata-check`
+(`crates/tools/overlapdata-check`):
 
 | Feature | Input | Platform | Default? |
 |---|---|---|---|
@@ -70,9 +71,10 @@ dropping those features; the release ships the standard superset.
 The Linux release binaries follow the `ubuntu-latest` runner image, so their
 glibc requirement moves with that image (Ubuntu 26.04 currently means glibc
 2.42). Build locally on an older LTS if you need broader compatibility. The
-release ships `sigmacatch-linux-sysmon` (standard), `sigmacatch-linux-ebpf`
-and `regressiondata-check`. The last one is a static musl build with no glibc
-requirement: it runs in other projects' CI, on any runner image.
+release ships `sigmacatch-linux-sysmon` (standard), `sigmacatch-linux-ebpf`,
+`regressiondata-check` and `overlapdata-check`. The last two are static musl
+builds with no glibc requirement: they run in other projects' CI and on any
+runner image.
 
 Every release file is a bare binary with a `<file>.sha256` (`sha256sum -c`
 format) and a Sigstore `<file>.bundle` next to it:
@@ -211,6 +213,8 @@ cargo xwin build --release --target x86_64-pc-windows-msvc -p sigmacatch \
   --no-default-features --features winevt,etw
 # the standalone validator
 cargo xwin build --release --target x86_64-pc-windows-msvc -p sigmacatch-regressiondata-check
+# the standalone overlap checker
+cargo xwin build --release --target x86_64-pc-windows-msvc -p overlapdata-check
 ```
 
 The resulting binaries are under `target/x86_64-pc-windows-msvc/release/`.

@@ -1,0 +1,73 @@
+name: sigmacatch overlap-check
+
+description: >
+  Replay the rules proposed by a pull request against the other regression_data
+  entries of the Sigma repository with sigmacatch's overlapdata-check,
+  downloaded from a release and verified before it runs. The Markdown evidence
+  report is written cleanly to the step log and the step summary; an overlap
+  never fails the step. Linux x64 runners only.
+
+inputs:
+  path:
+    description: Root of the Sigma repository (the directory holding rules*/ and regression_data/).
+    required: false
+    default: .
+  rules:
+    description: >
+      Rule files proposed by the pull request, one per line or space separated
+      (relative to the workspace or absolute). When empty, the rule files the
+      pull request changes (rules*/**/*.yml, removed files excluded) are
+      detected from the pull request files API, which needs the
+      `pull-requests: read` permission. Each rule is replayed against every
+      other regression_data entry of the corpus; its own entry is excluded by
+      the id binding.
+    required: false
+    default: ''
+  max-events:
+    description: Cap of events replayed per regression_data entry.
+    required: false
+    default: '1000'
+  version:
+    description: >
+      sigmacatch release tag to download. The default is the first release
+      carrying overlapdata-check; keep it unless you know why.
+    required: false
+    default: v0.12.0
+  sha256:
+    description: >
+      Expected SHA-256 of the overlapdata-check binary of that release
+      (its .sha256 file). When set, the binary is checked against it and no
+      other service is contacted. When empty, the GitHub build provenance is
+      verified instead (gh attestation verify). There is no unverified mode.
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Check the runner
+      if: runner.os != 'Linux' || runner.arch != 'X64'
+      shell: bash
+      run: |
+        echo "::error title=overlap-check::overlapdata-check ships for Linux x64 only (runner: ${RUNNER_OS} ${RUNNER_ARCH})"
+        exit 1
+
+    # Keyed by the expected digest (or the tag): a restored binary is verified
+    # again before it runs, so a poisoned cache entry fails the step.
+    - name: Restore the binary
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+      with:
+        path: ${{ runner.temp }}/sigmacatch-overlap-check
+        key: sigmacatch-overlapdata-check-${{ inputs.version }}-${{ inputs.sha256 || 'attested' }}
+
+    - name: Download, verify and run overlapdata-check
+      shell: bash
+      env:
+        OC_VERSION: ${{ inputs.version }}
+        OC_SHA256: ${{ inputs.sha256 }}
+        OC_PATH: ${{ inputs.path }}
+        OC_RULES: ${{ inputs.rules }}
+        OC_MAX_EVENTS: ${{ inputs.max-events }}
+        OC_DIR: ${{ runner.temp }}/sigmacatch-overlap-check
+        GH_TOKEN: ${{ github.token }}
+      run: '"$GITHUB_ACTION_PATH/run.sh"'

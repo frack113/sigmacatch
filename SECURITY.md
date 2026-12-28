@@ -33,7 +33,7 @@ Do not attach live credentials, private keys or third-party event data.
 
 In scope:
 
-- the `sigmacatch` and `regressiondata-check` binaries;
+- the `sigmacatch`, `regressiondata-check` and `overlapdata-check` binaries;
 - the kernel driver (`sensor/windows/`) and the eBPF probes
   (`sensor/ebpf/`);
 - parsing of untrusted input (EVTX files, event XML, syslog lines, audit

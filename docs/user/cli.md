@@ -6,7 +6,8 @@ native ETW otherwise — or the selected Linux inputs in parallel) and writes
 SigmaHQ regression data. The one-shot EVTX pass is the `--evtx` flag below.
 
 The standalone validator has its own page:
-[`regressiondata-check`](regressiondata-check.md). The diagnostic subcommands
+[`regressiondata-check`](regressiondata-check.md); the overlap checker has
+[`overlapdata-check`](overlapdata-check.md). The diagnostic subcommands
 (`check-filter`, `list-rules`) are in [Diagnostic subcommands](diagnostics.md).
 
 The settings come from a single `config.yaml` in the working directory — there

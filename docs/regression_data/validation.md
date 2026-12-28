@@ -110,3 +110,9 @@ they cannot fall out of the skip set unnoticed.
 - Nothing is filtered by file name: a file nobody references is simply never
   opened — the run is read-only, so nothing outside the references is ever
   touched either.
+
+## Overlaps
+
+An overlap is not a validation failure: a sample may legitimately match several
+rules. To see which other rules also match a proposed rule or a regression
+sample, run [`overlapdata-check`](../user/overlapdata-check.md).

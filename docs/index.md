@@ -10,13 +10,13 @@ Linux **auditd**, **builtin syslog** (central, authpriv and cron files),
 regression data ready for SigmaHQ PRs.
 
 One collector binary named `sigmacatch` (plus the `regressiondata-check`
-validator): the inputs are selected at compile time by cargo features and at
+validator and the `overlapdata-check` overlap checker): the inputs are selected at compile time by cargo features and at
 runtime by `--evtx` (one-shot EVTX) or `--inputs` (a Linux source subset). Otherwise the Windows
 collector runs the Event Log channels next to exactly one process source (the
 kernel driver when it is loaded, native ETW otherwise), and on Linux every
 compiled, available input runs in parallel.
 
-The cargo workspace has 22 members: the binary, the validator, the common
+The cargo workspace has 23 members: the binary, the validator, the overlap checker, the common
 library, the detection engine, the runner, one crate per collector and per
 persist backend, the git and regression crates, the shared Sysmon field formats
 and the shared driver-protocol crate. The
@@ -45,8 +45,8 @@ cargo build --release -p sigmacatch --no-default-features --features evtx
 ```
 
 The eBPF variant and the kernel-driver build, the `regressiondata-check`
-validation binary and the full build/test commands are in
-[build.md](dev/build.md). The first run generates a `config.yaml` that must be
+validation binary, the `overlapdata-check` overlap checker and the full
+build/test commands are in [build.md](dev/build.md). The first run generates a `config.yaml` that must be
 edited before the next run — the end-to-end setup is in
 [Getting started](getting-started.md).
 
@@ -54,7 +54,7 @@ edited before the next run — the end-to-end setup is in
 
 <!-- markdownlint-disable MD033 -->
 <iframe src="media/interactive/docs-map-user.html?embed=1" loading="lazy" title="User documentation map, interactive (Flow + Live)"
-        style="display:block;width:100%;aspect-ratio:988/554;border:0;margin:0 auto"></iframe>
+        style="display:block;width:100%;aspect-ratio:988/609;border:0;margin:0 auto"></iframe>
 <!-- markdownlint-enable MD033 -->
 
 *Use, configure and fix: the everyday pages.*
@@ -67,7 +67,7 @@ edited before the next run — the end-to-end setup is in
 *Architecture, collectors and the three telemetry stacks (Windows, macOS,
 Linux), with the reference pages kept apart.*
 
-One question per page: 39 pages — four landing pages, then three groups
+One question per page: 40 pages — four landing pages, then three groups
 (User, Regression Data, Dev). The
 [complete map](media/interactive/docs-map.html) puts both halves in one
 diagram; drag to pan, scroll to zoom, and the Flow animation starts on its own.
