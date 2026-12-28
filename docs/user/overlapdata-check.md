@@ -103,3 +103,60 @@ carries `rule`, `role`, `hits`, `events`, `coverage`, `selections` and
 The Markdown report also lists warnings, such as corpus rules that failed to
 compile, `regression_data` entries that declare no test cases, or a sample type
 that cannot be replayed.
+
+## Running it in a CI
+
+The `overlap-check` action downloads the binary of a sigmacatch release,
+verifies it, replays the rule files proposed by a pull request against the
+other `regression_data` entries of a Sigma repository checkout, and prints the
+clean Markdown report to the step log and the step summary. An overlap never
+fails the step: the report is evidence for a person.
+
+```yaml
+name: Rule overlap (sigmacatch)
+on: [pull_request]
+
+permissions:
+  contents: read
+  pull-requests: read  # lists the pull request's changed files
+
+jobs:
+  overlap:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@<sha>  # pin by commit
+        with:
+          persist-credentials: false
+      - uses: frack113/sigmacatch/overlap-check@<sha>  # vX.Y.Z
+        with:
+          path: .
+          # The `overlapdata-check.sha256` of that release.
+          sha256: <64 hex characters>
+```
+
+With `rules` empty, the action lists the pull request's changed files through
+the GitHub API and keeps the `rules*/**/*.yml` ones (removed files excluded).
+Pass `rules` explicitly (one per line or space separated) to check a fixed
+list instead, or outside a pull request event.
+
+Each rule is checked on its own (`--rule` without `--regression-data`): the
+rule is replayed against every corpus `regression_data`, and its own entry is
+excluded by the id binding. Warnings stay out of the report. A pull request
+that changes no rule file only gets a notice and passes.
+
+Pin the action by the commit of a release tag: its default `version` is the
+first release carrying `overlapdata-check`. Inputs:
+
+| Input | Default | Meaning |
+|---|---|---|
+| `path` | `.` | Root of the Sigma repository (`rules*/` and `regression_data/`) |
+| `rules` | empty | Rule files of the pull request, one per line or space separated; empty detects the changed `rules*/**/*.yml` files via the pull request files API |
+| `max-events` | `1000` | Cap of events replayed per entry |
+| `version` | the action's release | sigmacatch release tag to download |
+| `sha256` | empty | Expected digest of the binary. Set: checked against it and nothing but the download is contacted. Empty: GitHub build provenance is verified instead |
+
+There is no unverified mode: a binary that fails its check is deleted and the
+step fails, and the same modes as `regression-check` apply (digest pin, or
+`gh attestation verify` with `attestations: read`, which needs the GitHub API
+and Sigstore). The binary is cached under its digest (or the tag) and verified
+again on every restore. The action runs on Linux x64 runners only.

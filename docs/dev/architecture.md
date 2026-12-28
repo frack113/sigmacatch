@@ -22,9 +22,9 @@ product's building blocks: `collector/` (adapters in), `detection/` (domain),
 `runner/` (orchestration), `persist/` (adapters out), `common/` (the shared
 data models and services), `tools/` (the standalone validator and overlap checker) and
 `sigmacatch/` (the binary). Outside it sit `sensor/` (the eBPF probe and the
-Windows kernel driver, with their own toolchains), `regression-check/` (the
-published GitHub Action), `tests/sigma-rules/` (the replayed test corpus) and
-`docs/`.
+Windows kernel driver, with their own toolchains), `regression-check/` and
+`overlap-check/` (the published GitHub Actions), `tests/sigma-rules/` (the
+replayed test corpus) and `docs/`.
 
 ## System overview
 
