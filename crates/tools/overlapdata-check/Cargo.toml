@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: MIT
+# SPDX-FileCopyrightText: 2026 sigmacatch contributors
+
+[package]
+name = "overlapdata-check"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "overlapdata-check — report which corpus rules also match a proposed Sigma rule or its regression data"
+license.workspace = true
+
+[lib]
+name = "overlapdata_check"
+doctest = false
+
+[[bin]]
+name = "overlapdata-check"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+rayon.workspace = true
+rsigma-parser.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+sigma-regression = { path = "../../common/sigma-regression" }
+sigmacatch-core = { path = "../../common/core" }
+sigmacatch-detection = { path = "../../detection" }
+tracing-subscriber.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

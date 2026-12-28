@@ -30,6 +30,7 @@ members = [
   "crates/persist/evtx",
   "crates/persist/regression",
   "crates/tools/regressiondata-check",
+  "crates/tools/overlapdata-check",
 ]
 
 # The ebpf probe (sensor/ebpf) is excluded: built separately by build.rs.

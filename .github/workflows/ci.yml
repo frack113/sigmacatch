@@ -151,6 +151,7 @@ jobs:
           -p sigmacatch-input-macos
           -p sigmacatch-sysmon-format
           -p sigmacatch-regressiondata-check
+          -p overlapdata-check
       - name: Test (auditd+builtin+sysmon)
         run: cargo test --locked -p sigmacatch --no-default-features --features auditd,builtin,sysmon
       - name: Test (evtx)
