@@ -10,13 +10,13 @@ Linux **auditd**, **builtin syslog** (central, authpriv and cron files),
 regression data ready for SigmaHQ PRs.
 
 One collector binary named `sigmacatch` (plus the `regressiondata-check`
-validator): the inputs are selected at compile time by cargo features and at
+validator and the `overlapdata-check` overlap checker): the inputs are selected at compile time by cargo features and at
 runtime by `--evtx` (one-shot EVTX) or `--inputs` (a Linux source subset). Otherwise the Windows
 collector runs the Event Log channels next to exactly one process source (the
 kernel driver when it is loaded, native ETW otherwise), and on Linux every
 compiled, available input runs in parallel.
 
-The cargo workspace has 22 members: the binary, the validator, the common
+The cargo workspace has 23 members: the binary, the validator, the overlap checker, the common
 library, the detection engine, the runner, one crate per collector and per
 persist backend, the git and regression crates, the shared Sysmon field formats
 and the shared driver-protocol crate. The
@@ -45,8 +45,8 @@ cargo build --release -p sigmacatch --no-default-features --features evtx
 ```
 
 The eBPF variant and the kernel-driver build, the `regressiondata-check`
-validation binary and the full build/test commands are in
-[build.md](dev/build.md). The first run generates a `config.yaml` that must be
+validation binary, the `overlapdata-check` overlap checker and the full
+build/test commands are in [build.md](dev/build.md). The first run generates a `config.yaml` that must be
 edited before the next run — the end-to-end setup is in
 [Getting started](getting-started.md).
 

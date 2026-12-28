@@ -148,4 +148,5 @@ pass/fail summary (exit 1 on any failure). Full reference:
 - [Configuration](user/config.md) — every `config.yaml` key
 - [Troubleshooting](user/troubleshooting.md) — when the run refuses to go
 - [regressiondata-check](user/regressiondata-check.md) — validate what was produced
+- [overlapdata-check](user/overlapdata-check.md) — see which other rules also match a sample or a rule
 - [Windows telemetry](dev/windows/index.md) — ETW and kernel-driver telemetry

@@ -5,9 +5,11 @@ events, matches them against [SigmaHQ](https://github.com/SigmaHQ/sigma) rules
 and writes regression data. Cargo features select which inputs are compiled in,
 `main.rs` picks the runtime input, and `--inputs` narrows the Linux set. A
 second binary, `regressiondata-check` (its own package in
-`crates/tools/regressiondata-check`), validates regression data without a collector.
+`crates/tools/regressiondata-check`), validates regression data without a collector,
+and a third, `overlapdata-check` (`crates/tools/overlapdata-check`), reports
+which corpus rules also match a proposed rule or its regression data.
 
-The cargo workspace has 22 members: the binary, the validator, the common
+The cargo workspace has 23 members: the binary, the validator, the overlap checker, the common
 library, the detection engine, the runner, one crate per collector and per
 persist backend, the git and regression crates, the shared Sysmon field formats
 and the shared driver-protocol crate. The
@@ -18,7 +20,7 @@ in [Layout](layout.md).
 Every workspace crate lives under `crates/`, whose layout mirrors the
 product's building blocks: `collector/` (adapters in), `detection/` (domain),
 `runner/` (orchestration), `persist/` (adapters out), `common/` (the shared
-data models and services), `tools/` (the standalone validator) and
+data models and services), `tools/` (the standalone validator and overlap checker) and
 `sigmacatch/` (the binary). Outside it sit `sensor/` (the eBPF probe and the
 Windows kernel driver, with their own toolchains), `regression-check/` (the
 published GitHub Action), `tests/sigma-rules/` (the replayed test corpus) and

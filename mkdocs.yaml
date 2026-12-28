@@ -42,6 +42,7 @@ nav:
     - CLI: user/cli.md
     - Diagnostics: user/diagnostics.md
     - regressiondata-check: user/regressiondata-check.md
+    - overlapdata-check: user/overlapdata-check.md
     - Configuration: user/config.md
     - Troubleshooting:
       - Overview: user/troubleshooting.md

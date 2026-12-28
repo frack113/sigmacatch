@@ -18,9 +18,10 @@
 
 The `sigmacatch` package builds one `sigmacatch` binary; the **cargo features**
 select which inputs are compiled in, and `--inputs` narrows the Linux set at
-runtime. The standalone `regressiondata-check` validator is its own package,
-`sigmacatch-regressiondata-check` (`crates/tools/regressiondata-check`), with no
-input and no feature:
+runtime. The standalone tools are their own packages with no input and no
+feature: `regressiondata-check` (`sigmacatch-regressiondata-check` in
+`crates/tools/regressiondata-check`) and `overlapdata-check`
+(`crates/tools/overlapdata-check`):
 
 | Feature | Input | Platform | Default? |
 |---|---|---|---|
@@ -211,6 +212,8 @@ cargo xwin build --release --target x86_64-pc-windows-msvc -p sigmacatch \
   --no-default-features --features winevt,etw
 # the standalone validator
 cargo xwin build --release --target x86_64-pc-windows-msvc -p sigmacatch-regressiondata-check
+# the standalone overlap checker
+cargo xwin build --release --target x86_64-pc-windows-msvc -p overlapdata-check
 ```
 
 The resulting binaries are under `target/x86_64-pc-windows-msvc/release/`.
