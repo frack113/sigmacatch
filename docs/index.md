@@ -54,7 +54,7 @@ edited before the next run — the end-to-end setup is in
 
 <!-- markdownlint-disable MD033 -->
 <iframe src="media/interactive/docs-map-user.html?embed=1" loading="lazy" title="User documentation map, interactive (Flow + Live)"
-        style="display:block;width:100%;aspect-ratio:988/554;border:0;margin:0 auto"></iframe>
+        style="display:block;width:100%;aspect-ratio:988/609;border:0;margin:0 auto"></iframe>
 <!-- markdownlint-enable MD033 -->
 
 *Use, configure and fix: the everyday pages.*
@@ -67,7 +67,7 @@ edited before the next run — the end-to-end setup is in
 *Architecture, collectors and the three telemetry stacks (Windows, macOS,
 Linux), with the reference pages kept apart.*
 
-One question per page: 39 pages — four landing pages, then three groups
+One question per page: 40 pages — four landing pages, then three groups
 (User, Regression Data, Dev). The
 [complete map](media/interactive/docs-map.html) puts both halves in one
 diagram; drag to pan, scroll to zoom, and the Flow animation starts on its own.
