@@ -5,7 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.12.0] - 202X-XX-XX
+
+### Changed
+
+- Dependency updates: `cargo update` over the root workspace refreshes 25 packages within their declared ranges — `async-trait` 0.1.92 → 0.1.95, `cc` 1.14.0 → 1.16.0, `flate2` 1.1.11 → 1.2.0, `libc` 0.2.191 → 0.2.192, `linux-audit-parser` 0.3.0 → 0.3.1, `ssh-key` 0.7.0 → 0.7.1, `thiserror` 2.0.21 → 2.0.27, `tokio` 1.54.2 → 1.55.1 (the Windows bindings move from `windows-sys` to `windows-link`), `uuid` 1.29.3 → 1.30.0, plus patch-level bumps (`block-buffer`, `cipher`, `curve25519-dalek`, `proc-macro2`, `rustix`, `siphasher`, `smallvec`, `ssh-encoding`, `syn`, `toml`, `wasm-bindgen`, …). The `sensor/ebpf` and `sensor/windows` lockfiles are refreshed too. CI actions: `taiki-e/install-action` 2.91.1 → 2.91.5 and `actions/upload-pages-artifact` 5.0.0 → 5.0.1, with `actions.lock` regenerated. The workspace version is 0.12.0; the `regression-check` action default stays `v0.11.0` until 0.12.0 is released.
 
 ## [0.11.0] - 2026-12-27
 
