@@ -208,6 +208,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: regression-check/test.sh target/debug/regressiondata-check tests/sigma-rules
+      - name: Test the overlap-check action
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: overlap-check/test.sh target/debug/overlapdata-check tests/sigma-rules
       - name: Negative — broken fixture fails
         run: |
           neg="$RUNNER_TEMP/regress-negative"
