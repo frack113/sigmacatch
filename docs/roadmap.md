@@ -22,24 +22,25 @@ list is the current intent, not a commitment.
 
 ## Sigma specification
 
-- Correlation follow-up — deadman and chained correlations are not captured
-  yet; wait for the upstream v2.2.0 correlation changes
+- [issue #255](https://github.com/frack113/sigmacatch/issues/255) —
+  Correlation follow-up: capture deadman and chained correlations, waiting on
+  the upstream v2.2.0 correlation changes
   ([#196](https://github.com/SigmaHQ/sigma-specification/pull/196),
   [#205](https://github.com/SigmaHQ/sigma-specification/pull/205)).
   `detection.timeframe` stays ignored.
-- Apply global filter rules — `filter:` documents are dropped, counted and
-  warned about (zero in the corpus today), not applied: the rules they target
-  evaluate without their filter conditions. The regression-data side already
-  honours a JSON test case's `filters`
+- [issue #256](https://github.com/frack113/sigmacatch/issues/256) — Apply
+  global filter rules: `filter:` documents are dropped, counted and warned
+  about (zero in the corpus today), not applied. The regression-data side
+  already honours a JSON test case's `filters`
   ([#193](https://github.com/frack113/sigmacatch/issues/193)).
-- Route service-less generic `category: network` rules — they should cover
-  both taxonomy services (`connection` → Sysmon EID 3, `dns` → EID 22) and
-  stay out of scope (counted and warned) until the router splits them across
-  `network_connection` and `dns_query`.
-- Capture flow-level network fields — `event.duration`, byte/packet counters,
-  `network.state`/`history` and DNS ids/flags/answers TTL need flow accounting
-  (Zeek-style or packet input); macOS Endpoint Security exposes no IP network
-  event, so macOS network telemetry needs Network Extension or BPF.
+- [issue #257](https://github.com/frack113/sigmacatch/issues/257) — Route
+  service-less generic `category: network` rules across both taxonomy services
+  (`connection` → Sysmon EID 3, `dns` → EID 22); they stay out of scope
+  (counted and warned) until then.
+- [issue #258](https://github.com/frack113/sigmacatch/issues/258) — Capture
+  flow-level network fields (`event.duration`, byte/packet counters,
+  `network.state`/`history`, DNS ids/flags/answers TTL) and macOS network
+  telemetry (Network Extension or BPF).
 - [issue #199](https://github.com/frack113/sigmacatch/issues/199) — Watch the
   v2.2.0 branch: `output_fields` replacing `fields`, the MITRE ATLAS tag
   namespace, macOS ESF categories/fields and the Unified Log logsource;
