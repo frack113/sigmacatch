@@ -1,6 +1,7 @@
 # Layout
 
-Reference page: the directory tree and the module dependency graph. Read
+Reference page: the directory tree and the module dependency graph. How the
+graph is checked against the code is in [Code analysis](code-analysis.md). Read
 [Architecture](architecture.md) first — this page is for looking things up.
 
 ## Repository tree

@@ -67,7 +67,7 @@ edited before the next run — the end-to-end setup is in
 *Architecture, collectors and the three telemetry stacks (Windows, macOS,
 Linux), with the reference pages kept apart.*
 
-One question per page: 40 pages — two landing pages, then four groups
+One question per page: 41 pages — two landing pages, then four groups
 (User, Regression Data, Dev, Project). The
 [complete map](media/interactive/docs-map.html) puts both halves in one
 diagram; drag to pan, scroll to zoom, and the Flow animation starts on its own.

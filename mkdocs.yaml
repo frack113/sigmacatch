@@ -55,6 +55,7 @@ nav:
   - Dev:
     - Architecture: dev/architecture.md
     - Layout: dev/layout.md
+    - Code analysis: dev/code-analysis.md
     - Build: dev/build.md
     - Pipeline: dev/pipeline.md
     - Design Notes: dev/design-notes.md
