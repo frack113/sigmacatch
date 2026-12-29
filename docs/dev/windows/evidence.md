@@ -21,7 +21,7 @@ VM carries a **high-integrity token**, so kernel providers can be enabled.
 | Provider | Fields observed | Verdict |
 |---|---|---|
 | Kernel-Process 1 (ProcessStart) | `ProcessID`, `ParentProcessID`, `CreateTime`, `MandatoryLabel`, `ImageName` (device path), `ProcessTokenIsElevated` | no `CommandLine`, no `UserSID` |
-| Kernel-Process 2 (ProcessStop) | exit stats; `ImageName` is a **basename only** | usable for EID 5, image path via the start cache |
+| Kernel-Process 2 (ProcessStop) | exit stats; `ImageName` is a **basename only** | recorded in the exit set only (teardown filter for EID 25); EID 5 comes from the driver |
 | Kernel-Process 5 (ImageLoad) | `ImageName` (device path), `ImageBase`, `ImageChecksum`, `TimeDateStamp` | no signature fields |
 | Kernel-Network 10/11/12/15/42/43 | `PID`, `saddr`/`daddr`, `sport`/`dport`, `size` | EID 3 without hostnames/image |
 | Kernel-File 12/13/14/… | `FileName` as `\Device\HarddiskVolume3\...`, caller-preserved case, ~1 % empty | device→DOS mapping required |
@@ -246,7 +246,7 @@ sources:
   queried with `FltQueryInformationFile` on the same file object in the
   pre-op. `ChangeTime` must **not** be read: it is the metadata-change stamp,
   and at boot kernel components write it as `-1` ("now") across hundreds of
-  files — reading it produced 358 false EID 2 in eight seconds. Protocol v6
+  files — reading it produced 358 false EID 2 in eight seconds. Protocol v7
   carries both stamps in `value_a`/`value_b`; a `-1` ("now") set has
   `value_b == 0` and the mapper fills the event time in.
 - **EID 9** is an `IRP_MJ_READ` whose file object has **no name and no

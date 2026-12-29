@@ -98,5 +98,6 @@ catalog-signed images.
 
 The create-time, create/delete/rename, ACL/owner, truncate, raw-read, driver
 load and PE-detected events (EID 2/11/23/503/504/505/506/9/6/29) are covered by
-the minifilter and the image/process callbacks; their implementation details
-and measured traces are in [Measurements](evidence.md#vm-validation).
+the minifilter and the image/process callbacks; the measured traces of the
+ids it covers are in [Measurements](evidence.md#vm-validation) (EID 29 has no
+trace there yet).

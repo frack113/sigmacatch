@@ -72,9 +72,12 @@ A validation run goes like this:
    clone. To attribute a mismatch to a dependency change, build the same tool
    against the older revision and compare the two outputs.
 5. Check rule loading read-only: `./sigmacatch-new --dry-run --offline -v`.
-   Watch the `Loaded ...` line for `rules_parse_failed`,
-   `rules_timeframe_ignored`, `correlation_rules_dropped`,
-   `filter_rules_dropped` and `network_rules_out_of_scope`.
+   The `Loaded ...` line prints prose labels, not `LoadStats` field names:
+   rule files failed to parse, rules ignore their timeframe, correlation rules
+   dropped, filter rules dropped and generic network rules out of scope (the
+   `LoadStats` fields are `rules_parse_failed`, `rules_timeframe_ignored`,
+   `correlation_rules_dropped`, `filter_rules_dropped`,
+   `network_rules_out_of_scope`).
 6. Install the binary as `/usr/local/bin/sigmacatch-linux`, start a live
    capture with `sc_start.sh`, wait, then read `~/logs/sc_run.log` for the same
    counters. Stop with `sc_stop.sh`.
@@ -89,10 +92,11 @@ regression entries are pre-existing data, not collector output.
 ## Regenerating the committed auditd fixture
 
 The `passwd -S` sample in `crates/tools/regressiondata-check/tests/fixtures/sigma/` was captured on
-this VM. To reproduce it, run
-`sigmacatch --no-default-features --features auditd,builtin` with a filter
-config pointing at the rule, execute `passwd -S`, then stop gracefully with
-`touch .sigmacatch.stop`. Full details are in that directory's `README.md`.
+this VM. To reproduce it, build with
+`cargo build --release -p sigmacatch --no-default-features --features auditd,builtin`,
+run the binary with a filter config pointing at the rule, execute `passwd -S`,
+then stop gracefully with `touch .sigmacatch.stop`. Full details are in that
+directory's `README.md`.
 
 ## Operational pitfalls
 

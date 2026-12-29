@@ -44,12 +44,13 @@ All generation runs in `spawn_blocking` (the `Pipeline` state is moved out and r
 
 ## One-shot variant: `--evtx`
 
-The `evtx` input (`live_capture() = false`) reuses the shared `run()`
+The `evtx` input (`live_capture() = false`) reuses the shared `run_with_cli`
 pipeline in one-shot mode: the enumeration of `.evtx` files exhausts itself
 (mpsc sender dropped → `rx.recv()` yields `None`), with no `channels()` and no
 stop-file poller. It still generates every 30 s and still honours
-`--max-runs`; when the loop stops, a final flush drains the enumeration for up
-to 10 s and generates once more. Ctrl+C during an in-flight generation is not
+`--max-runs`; when the loop stops, a final flush waits up to 10 s for the
+collector to stop (`COLLECTOR_STOP`), then drains the channel for up to 5 s
+(`DRAIN_STOP`), and generates once more. Ctrl+C during an in-flight generation is not
 observed until the blocking cycle returns: that batch is written and committed
 anyway (the one-shot upload passes `should_abort = || false`), then the pass
 ends. The complete user-facing documentation (usage,

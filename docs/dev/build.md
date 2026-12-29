@@ -127,8 +127,10 @@ cargo build --release -p sigmacatch --features etw,driver  # + kernel sensor cli
 cargo build --release -p sigmacatch --no-default-features --features winevt  # winevt only
 ```
 
-On Windows the default feature set compiles `winevt` and `evtx`; its Linux and
-macOS inputs build as inert stubs there.
+On Windows the default feature set compiles `winevt` and `evtx`; the Linux
+input crates are empty shells there, and the macOS input compiles its
+cross-platform event model and returns "only available in a macOS build" at
+runtime.
 
 The release ships two Windows collector binaries:
 `sigmacatch-windows-sysmon.exe` (`winevt,evtx`, Event Log route) and
@@ -233,8 +235,9 @@ the release job hashes, Sigstore-signs, attests and publishes it.*
 
 ## Binary size
 
-Optimized release build: ~10 MB (observed on the x86_64-pc-windows-msvc
-cross: `sigmacatch.exe` ~10.4 MB, ~11.7 MB with `evtx`).
+Optimized release build: ~10 MB (a local observation on the
+x86_64-pc-windows-msvc cross: `sigmacatch.exe` ~10.4 MB, ~11.7 MB with `evtx`;
+not tracked per release).
 
 Applied profile:
 

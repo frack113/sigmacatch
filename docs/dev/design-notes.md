@@ -19,8 +19,8 @@ unmerged pending PRs — a fresh VM does not re-capture their data), built once 
 `engine.retire_rules`, which rebuilds from the already-compiled survivors and only falls back to
 a full `reload_rules` when a HIR cache is configured. The skip set only requires a data file whose
 extension matches the sink format and that is non-empty: a non-empty but structurally broken file
-stays in it — `DataFormat::cheap_validate` has no caller outside its tests, so
-`regressiondata-check` is what catches that case.
+stays in it — `regressiondata-check` is what catches that case, reusing
+`DataFormat::cheap_validate` for its structural check.
 
 ## Output always in the sigma repo
 
@@ -77,11 +77,12 @@ clone of the transformed tree. Measured on a constant-volume live stream:
 
 `regressiondata-check` and `overlapdata-check` replay samples instead of writing
 them back, so their events carry only the detection view:
-`Event::from_xml_replay`, `parse_evtx_bytes_replay`, `parse_syslog_lines_replay`
-and `parse_auditd_lines_replay` drop `event_json_raw`, `event_raw` and
-`event_json_raw_all`. Two pieces are kept where event-time extraction still
-reads them: a dateless RFC 3164 syslog line keeps its line, and an auditd record
-keeps a minimal `{stamp}` raw view. JSON events are built with
+`Event::from_xml_replay`, `parse_evtx_bytes_replay` and
+`parse_auditd_lines_replay` drop `event_json_raw`, `event_raw` and
+`event_json_raw_all`. Syslog replay keeps the original line for every event
+(`event_raw` — a dateless RFC 3164 line needs it to reconstruct its time) and
+nulls `event_json_raw`; an auditd record keeps a minimal `{stamp}` raw view and
+drops the group's lines. JSON events are built with
 `Event::new_injected(Value::Null, …)`.
 
 A non-correlation sample is replayed through `DetectionEngine::count_matches`,

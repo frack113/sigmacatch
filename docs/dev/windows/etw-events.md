@@ -13,7 +13,7 @@ driver (`EventCollector::main_only`).
 | Sysmon EID | ETW source | Mapping |
 | --- | --- | --- |
 | 3 | `Kernel-Network` 12 (TCP connect), 42 (UDP send) | `saddr`/`sport` → source, `daddr`/`dport` → destination, `Protocol` from the id |
-| 22 | `DNS-Client` 3008 | `QueryName`, `QueryStatus`, `QueryResults` |
+| 22 | `DNS-Client` 3008 | `QueryName`, `QueryStatus`, `QueryResults`, `QueryType` (from `dns_type_name`) |
 | 500 | `Kernel-Network` 15 (accept) | `saddr`/`sport` as the listening endpoint, `Initiated=false` |
 | 507 | `Kernel-Process` 6 (`ImageUnload`) | `ImageName` → `ModuleName` |
 | 25 | `Kernel-Process` 6, same record as 507 | emitted when the unloaded image is the process's *own* and it is still running |
@@ -36,9 +36,10 @@ happens **before** TDH decoding — the session carries dense providers whose
 records are dropped, and decoding each of them was pure cost.
 
 The image notify routine the driver registers only fires on **load**, so EID
-507 comes from `Kernel-Process` `ImageUnload` (event 6, keyword `0x40`) instead;
-that provider is enabled a second time on the main session for it alone. The
-same record yields **EID 25** when the unloaded image is the process's own and
+507 comes from `Kernel-Process` `ImageUnload` (event 6) instead; the session
+subscribes to that provider with keywords `0x40 | 0x10` (image unloads plus
+process exits — the exit set feeds the tampering filter below). The same
+record yields **EID 25** when the unloaded image is the process's own and
 the process is still running (hollowing). Two filters keep the teardown out,
 because ETW does not order `ProcessStop` before the unloads it explains: the
 pid must not be in the exit set *and* `GetExitCodeProcess` must still report
