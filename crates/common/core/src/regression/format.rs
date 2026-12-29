@@ -191,7 +191,9 @@ fn prefix_is_text(path: &Path, size: u64) -> bool {
     };
     match std::str::from_utf8(&buf) {
         Ok(_) => true,
-        Err(e) if e.valid_up_to() == buf.len() && buf.len() < size as usize => true,
+        // An incomplete sequence at the end of the prefix: the read boundary
+        // cut a multi-byte character, the file itself may still be valid.
+        Err(e) if e.error_len().is_none() && buf.len() < size as usize => true,
         Err(_) => {
             warn!(
                 "{} is not UTF-8 text — excluded from skip-set, will be re-captured",
@@ -324,6 +326,26 @@ mod tests {
 
         std::fs::write(&path, b"type=EXECVE msg=audit(1.2:3): argc=2\n").unwrap();
         assert!(DataFormat::Log.cheap_validate(&path));
+    }
+
+    /// A multi-byte UTF-8 character cut by the 64 KiB read prefix is accepted
+    /// (only the tail was cut); invalid UTF-8 inside the prefix is not.
+    #[test]
+    fn test_cheap_validate_log_accepts_a_cut_multibyte_tail() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("cut.log");
+        let mut content = vec![b'a'; 64 * 1024 - 1];
+        // "é" is 0xC3 0xA9: the read prefix ends on its first byte.
+        content.extend_from_slice("é".as_bytes());
+        content.extend_from_slice(b"tail\n");
+        std::fs::write(&path, &content).unwrap();
+        assert!(DataFormat::Log.cheap_validate(&path));
+
+        let bad = tmp.path().join("bad.log");
+        let mut invalid = vec![b'a'; 10];
+        invalid.push(0xFF);
+        std::fs::write(&bad, invalid).unwrap();
+        assert!(!DataFormat::Log.cheap_validate(&bad));
     }
 
     #[test]

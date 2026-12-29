@@ -109,9 +109,10 @@ pub(crate) fn setup_sparse_checkout(git_dir: &Path) -> Result<()> {
     } else {
         String::new()
     };
-    // Guard on the flags actually written below: a git config spells the key
-    // as `sparseCheckout` inside a `[core]` section, never `core.sparseCheckout`.
-    if !config.contains("sparseCheckout = true") {
+    // Guard on both flags actually written below: a git config spells the keys
+    // as `sparseCheckout` / `sparseCheckoutCone` inside a `[core]` section,
+    // never `core.sparseCheckout`.
+    if !(config.contains("sparseCheckout = true") && config.contains("sparseCheckoutCone = true")) {
         config.push_str("\n[core]\n");
         config.push_str("    sparseCheckout = true\n");
         config.push_str("    sparseCheckoutCone = true\n");
@@ -167,6 +168,28 @@ mod tests {
             config.matches("sparseCheckout = true").count(),
             1,
             "second call must not duplicate the [core] block, got:\n{config}"
+        );
+    }
+
+    /// A config carrying `sparseCheckout = true` without the cone flag still
+    /// gains cone mode: the guard checks both flags, not only the first.
+    #[test]
+    fn setup_sparse_checkout_adds_the_missing_cone_flag() {
+        let tmp = tempfile::tempdir().unwrap();
+        let git_dir = tmp.path().join(".git");
+        std::fs::create_dir_all(&git_dir).unwrap();
+        std::fs::write(
+            git_dir.join("config"),
+            "[core]\n    sparseCheckout = true\n",
+        )
+        .unwrap();
+
+        setup_sparse_checkout(&git_dir).unwrap();
+
+        let config = std::fs::read_to_string(git_dir.join("config")).unwrap();
+        assert!(
+            config.contains("sparseCheckoutCone = true"),
+            "cone mode must be enabled, got:\n{config}"
         );
     }
 }
