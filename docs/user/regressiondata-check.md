@@ -17,7 +17,7 @@ A SigmaHQ clone has none, so its `|expand` rules stay rejected.
 <!-- markdownlint-disable MD033 -->
 <iframe src="../media/interactive/validator-pipeline.html?embed=1" loading="lazy"
         title="regressiondata-check pipeline, interactive (Flow + Live)"
-        style="display:block;width:100%;aspect-ratio:1197/694;border:0;margin:0 auto"></iframe>
+        style="display:block;width:100%;aspect-ratio:1213/694;border:0;margin:0 auto"></iframe>
 <!-- markdownlint-enable MD033 -->
 
 *Load rules leniently and every `info.yml` on disk, validate references and

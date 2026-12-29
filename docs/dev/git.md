@@ -97,7 +97,7 @@ instead of blocking the run forever.
 <!-- markdownlint-disable MD033 -->
 <iframe src="../media/interactive/git-deadline.html?embed=1" loading="lazy"
         title="Git deadlines and retry, interactive (Flow + Live)"
-        style="display:block;width:100%;aspect-ratio:963/652;border:0;margin:0 auto"></iframe>
+        style="display:block;width:100%;aspect-ratio:1463/697;border:0;margin:0 auto"></iframe>
 <!-- markdownlint-enable MD033 -->
 
 ## Working branch

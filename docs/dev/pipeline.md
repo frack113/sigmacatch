@@ -9,7 +9,7 @@ runs the detection engine and the regression generation off it.
 <!-- markdownlint-disable MD033 -->
 <iframe src="../media/interactive/run-pipeline.html?embed=1" loading="lazy"
         title="The run pipeline, interactive (Flow + Live)"
-        style="display:block;width:100%;aspect-ratio:846/652;border:0;margin:0 auto"></iframe>
+        style="display:block;width:100%;aspect-ratio:1352/684;border:0;margin:0 auto"></iframe>
 <!-- markdownlint-enable MD033 -->
 
 *Startup → one collector → the event loop → the 30-second generation cycle.*
@@ -19,7 +19,7 @@ runs the detection engine and the regression generation off it.
 <!-- markdownlint-disable MD033 -->
 <iframe src="../media/interactive/shared-runner.html?embed=1" loading="lazy"
         title="The shared runner, interactive (Flow + Live)"
-        style="display:block;width:100%;aspect-ratio:920/748;border:0;margin:0 auto"></iframe>
+        style="display:block;width:100%;aspect-ratio:982/809;border:0;margin:0 auto"></iframe>
 <!-- markdownlint-enable MD033 -->
 
 *Startup, then one Event at a time, then the final flush — calls in order.*
@@ -33,7 +33,7 @@ file is polled every 500 ms.
 <!-- markdownlint-disable MD033 -->
 <iframe src="../media/interactive/process-and-generate.html?embed=1" loading="lazy"
         title="process_and_generate: from alerts to one commit per rule, interactive (Flow + Live)"
-        style="display:block;width:100%;aspect-ratio:925/652;border:0;margin:0 auto"></iframe>
+        style="display:block;width:100%;aspect-ratio:1218/652;border:0;margin:0 auto"></iframe>
 <!-- markdownlint-enable MD033 -->
 
 *Alerts → write (or skip) → batches → one commit per rule; a failed commit or

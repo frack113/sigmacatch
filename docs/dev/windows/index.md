@@ -7,7 +7,7 @@ sigmacatch 5xx extensions, under the `sigmacatch` provider and the
 
 <!-- markdownlint-disable MD033 -->
 <iframe src="../../media/interactive/windows-telemetry.html?embed=1" loading="lazy" title="Windows telemetry path, interactive (Flow + Live)"
-        style="display:block;width:100%;aspect-ratio:1068/512;border:0;margin:0 auto"></iframe>
+        style="display:block;width:100%;aspect-ratio:1144/512;border:0;margin:0 auto"></iframe>
 <!-- markdownlint-enable MD033 -->
 
 *User-mode ETW (`etw`) covers network, DNS, registry, WMI and unloads with no

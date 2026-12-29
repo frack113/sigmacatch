@@ -228,7 +228,7 @@ GitHub Actions CI builds natively on `windows-latest`.
 <!-- markdownlint-disable MD033 -->
 <iframe src="../media/interactive/release-pipeline.html?embed=1" loading="lazy"
         title="Release pipeline, interactive (Flow + Live)"
-        style="display:block;width:100%;aspect-ratio:972/884;border:0;margin:0 auto"></iframe>
+        style="display:block;width:100%;aspect-ratio:1098/1200;border:0;margin:0 auto"></iframe>
 <!-- markdownlint-enable MD033 -->
 
 *A tag passes the changelog preflight, builds each artefact in its own job, then

@@ -19,7 +19,7 @@ still matches, so a rule change that breaks a known detection is caught.
 <!-- markdownlint-disable MD033 -->
 <iframe src="../media/interactive/regression-lifecycle.html?embed=1" loading="lazy"
         title="Regression set lifecycle, interactive (Flow + Live)"
-        style="display:block;width:100%;aspect-ratio:1128/884;border:0;margin:0 auto"></iframe>
+        style="display:block;width:100%;aspect-ratio:1156/901;border:0;margin:0 auto"></iframe>
 <!-- markdownlint-enable MD033 -->
 
 *One alert becomes one rule directory and a per-rule commit (correlation

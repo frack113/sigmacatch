@@ -32,7 +32,7 @@ GitHub Actions), `tests/sigma-rules/` (the replayed test corpus) and `docs/`.
 <!-- markdownlint-disable MD033 -->
 <iframe src="../media/interactive/system-overview.html?embed=1" loading="lazy"
         title="System overview, interactive (Flow + Live)"
-        style="display:block;width:100%;aspect-ratio:1420/749;border:0;margin:0 auto"></iframe>
+        style="display:block;width:100%;aspect-ratio:1420/768;border:0;margin:0 auto"></iframe>
 <!-- markdownlint-enable MD033 -->
 
 *One binary dispatches four inputs through a runner, the engine and the
@@ -43,7 +43,7 @@ push is enabled.*
 
 <!-- markdownlint-disable MD033 -->
 <iframe src="../media/interactive/event-life.html?embed=1" loading="lazy" title="An event's life, interactive (Flow + Live)"
-        style="display:block;width:100%;aspect-ratio:1068/512;border:0;margin:0 auto"></iframe>
+        style="display:block;width:100%;aspect-ratio:1180/512;border:0;margin:0 auto"></iframe>
 <!-- markdownlint-enable MD033 -->
 
 *From any collector to a committed regression set; the per-stage detail is in

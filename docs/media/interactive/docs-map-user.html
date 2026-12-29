@@ -4241,7 +4241,7 @@ if(!capable)return;
 var systemPaused=reducedMotion();
 var paused=effectivePaused();
 html.setAttribute('data-motion',paused?'still':'live');
-renderAmbient(paused||owner||html.hasAttribute('data-embed')||html.hasAttribute('data-share-playback')||html.hasAttribute('data-document-hidden'));
+renderAmbient(paused||owner||html.hasAttribute('data-share-playback')||html.hasAttribute('data-document-hidden'));
 btn.setAttribute('aria-pressed',paused?'false':'true');
 btn.disabled=systemPaused;
 label.textContent=viewerText(paused?'viewer.motion.still':'viewer.motion.live');

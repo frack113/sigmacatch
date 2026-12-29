@@ -22,7 +22,7 @@ orchestrators, and `main.rs` picks the runtime input.
 <!-- markdownlint-disable MD033 -->
 <iframe src="../../media/interactive/collector-contract.html?embed=1" loading="lazy"
         title="Collector contract and dispatch, interactive (Flow + Live)"
-        style="display:block;width:100%;aspect-ratio:1175/1704;border:0;margin:0 auto"></iframe>
+        style="display:block;width:100%;aspect-ratio:1181/1704;border:0;margin:0 auto"></iframe>
 <!-- markdownlint-enable MD033 -->
 
 *`main.rs` chooses one `CollectorKind`; `run_with_cli` asks it for channels and a

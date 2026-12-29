@@ -8,7 +8,7 @@ graph is checked against the code is in [Code analysis](code-analysis.md). Read
 
 <!-- markdownlint-disable MD033 -->
 <iframe src="../media/interactive/repository-layout.html?embed=1" loading="lazy" title="Repository layout, interactive (Flow + Live)"
-        style="display:block;width:100%;aspect-ratio:2220/1256;border:0;margin:0 auto"></iframe>
+        style="display:block;width:100%;aspect-ratio:2447/1270;border:0;margin:0 auto"></iframe>
 <!-- markdownlint-enable MD033 -->
 
 *Twenty-three workspace crates; the eBPF probe and the Windows KMDF driver are

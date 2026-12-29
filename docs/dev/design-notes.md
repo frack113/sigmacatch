@@ -72,7 +72,7 @@ November 2026 (0.12.0 development): −47 % working set on Windows (247→130 MB
 and −19 % RSS on Linux (~204→164 MB). <!-- markdownlint-disable MD033 -->
 <iframe src="../media/interactive/event-pipeline.html?embed=1" loading="lazy"
         title="Event pipeline: one parse, shared payload (Flow + Live)"
-        style="display:block;width:100%;aspect-ratio:1068/512;border:0;margin:0 auto"></iframe>
+        style="display:block;width:100%;aspect-ratio:1193/512;border:0;margin:0 auto"></iframe>
 <!-- markdownlint-enable MD033 -->
 
 *One parse, two views, and a payload shared by reference between the rules.*
