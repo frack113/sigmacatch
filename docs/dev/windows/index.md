@@ -70,7 +70,8 @@ eBPF tracepoints are the "no-Sysmon" source there, kernel ETW providers are the
 
 Reference implementation: [Rustinel](https://github.com/Karib0u/rustinel)
 (same stack: Rust + Sigma + Sysmon-style fields, ships no driver). Its
-provider table, field maps and buffer findings are the authority for this plan.
+provider table, field maps and buffer findings are the reference behind this
+collector.
 
 ## Fidelity principle
 

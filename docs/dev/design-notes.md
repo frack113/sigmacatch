@@ -35,22 +35,26 @@ by `rules[].id` (SigmaHQ/sigma#6471). The full set format is specified in
 
 ## Collector observability
 
-The collector excludes non-existent channels once on
-`ERROR_EVT_CHANNEL_NOT_FOUND` (a single `error!`). A live channel logs "initial query OK"
-only when its initial drain found the channel empty, and "still alive — 0 new events" on each
-idle 60 s cycle; a busy channel logs neither. The collector logs a `warn!` when events are
-fetched but dropped at render/parse. On Windows the driver is probed once at startup by
-`etw_driver::is_available()`: it opens the device, compares the protocol version, and logs the
-outcome — `info!` when no kernel sensor is loaded, `warn!` on a protocol mismatch. The probe runs
-lazily at build time (after the logger is initialised) and its answer is cached for the run. The
-producer repeats the check defensively, but it is only spawned after a `true` answer, so the probe
-is where the message comes from. Next to the process session the ETW main session stays optional
-and a failure is a `warn!`; in `main_only` mode (driver loaded) it is the whole source, so its
-failure is returned: the fan-in logs it and the remaining sources keep running. When every source
-has failed, a live run now stops with that error after the final flush instead of idling.
-The Linux collectors detect tail-file rotation (inode change) and re-open
-the file; the builtin syslog collector excludes lines tagged `sysmon` to avoid double
-capture (handled by the dedicated Sysmon-for-Linux collector).
+- **Channel lifecycle.** The collector excludes a non-existent channel once, on
+  `ERROR_EVT_CHANNEL_NOT_FOUND`, with a single `error!`. A live channel logs
+  "initial query OK" only when its initial drain found it empty, and "still
+  alive — 0 new events" on each idle 60 s cycle; a busy channel logs neither.
+- **Dropped events.** A `warn!` is logged when events are fetched but lost at
+  render or parse.
+- **Driver probe.** On Windows, `etw_driver::is_available()` runs once at
+  build time (after logger init) and its answer is cached for the run: it opens
+  the device, compares the protocol version, and logs `info!` when no kernel
+  sensor is loaded or `warn!` on a protocol mismatch. The producer repeats the
+  check defensively, but it is only spawned after a `true` answer, so the probe
+  is where the message comes from.
+- **ETW main session.** Next to the process session it is optional and a
+  failure is a `warn!`; in `main_only` mode (driver loaded) it is the whole
+  source, so its failure is returned — the fan-in logs it and the remaining
+  sources keep running. When every source has failed, a live run stops with
+  that error after the final flush instead of idling.
+- **Linux tails.** A rotated tail file (inode change) is detected and re-opened.
+  The builtin syslog collector excludes lines tagged `sysmon` to avoid double
+  capture (the dedicated Sysmon-for-Linux collector handles them).
 
 ## Memory: `Arc`-shared payloads + single-pass parse
 

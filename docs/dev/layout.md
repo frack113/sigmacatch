@@ -35,8 +35,8 @@ orchestrators (`WindowsCollector`, `LinuxCollector`, in the binary) and by the
 two self-contained inputs (`evtx`, `macos`), so no input crate depends on the
 runner; the other collector crates implement `EventProducer` and are spawned
 by their orchestrator, whose sources merge through the runner's `FanIn`.
-(`sigmacatch-input-tail` is the shared tail driver those collectors use, not a
-producer itself.)
+`sigmacatch-input-tail` is the shared tail driver those collectors use, not a
+producer itself.
 `sigmacatch-sysmon-format` (`crates/common/sysmon-format`) holds the Sysmon field
 renderings the collectors and the engine share. `sigma-regression` handles
 `info.yml`, and `sigmacatch-output-regression` (`crates/persist/regression`) writes

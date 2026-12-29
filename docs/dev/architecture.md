@@ -87,11 +87,13 @@ Which collector runs:
 The Windows side has its own pages: [Windows telemetry](windows/index.md)
 (driver and ETW internals) and [Sysmon coverage](windows/coverage.md).
 
-## The other binary
+## The standalone tools
 
 `regressiondata-check` (`sigmacatch-regressiondata-check`, in
 `crates/tools/regressiondata-check`) reuses `sigmacatch-detection`
 plus `sigmacatch-core`'s `rule`, `regression` and `evtx_reader` modules, and
-`audit_reader` + `syslog_reader` for `.log` entries. The diagnostic subcommands
-(`crates/common/core/src/cli.rs`) parse their flags by hand and use `serde` for JSON
-output; both are always compiled.
+`audit_reader` + `syslog_reader` for `.log` entries. `overlapdata-check`
+(`crates/tools/overlapdata-check`) loads the same samples and replays them
+through the same engine to report which corpus rules overlap a proposed rule.
+The diagnostic subcommands (`crates/common/core/src/cli.rs`) parse their flags
+by hand and use `serde` for JSON output; they are always compiled.

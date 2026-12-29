@@ -65,15 +65,14 @@ our mission:
 
 ## Inherited invariants
 
-Each is a bug Rustinel fixed the hard way. Most of them are held by the code and
-review rather than by a test: `crates/collector/etw` now has `lib.rs`,
-`router.rs` and `session.rs`, and `session.rs` tests the properties blob
-`StartTraceW` receives (`trace_properties_layout_holds_header_and_name`); the
-unit tests for the mappings live in `etw-common`. The invariants below stay
-checked by the measurements in [Measurements](evidence.md):
+Each is a bug Rustinel fixed the hard way. The crate is split into `lib.rs`,
+`router.rs` and `session.rs`; `session.rs` tests the properties blob
+`StartTraceW` receives (`trace_properties_layout_holds_header_and_name`), and
+the unit tests for the mappings live in `etw-common`. The rest is held by code
+review and by the measurements in [Measurements](evidence.md):
 
 1. **Buffer sizing** (#312): `ferrisetw`'s defaults lost 12-60 % of process
-   starts under a fork tree. We set buffer size/count explicitly.
+   starts under a fork tree. sigmacatch sets buffer size and count explicitly.
 2. **Process-session latency** (#349): small buffers or command-line back-fill
    misses short processes.
 3. **Registry keywords** (#279): off-by-a-nibble keywords subscribe to reads
