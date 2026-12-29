@@ -23,14 +23,15 @@ sigmacatch [OPTIONS]
   -o, --offline      No git operations at all (on-disk files as-is, no commit/push)
   -r, --max-runs <N> Exit after N collection cycles (0 = unlimited)
   -v, --verbose      Info-level logging on stderr
-  -n, --dry-run      Read-only check: load the ./sigma rules and build the engine —
-                     no data written, no git/network operation
+  -n, --dry-run      Read-only check: load the rules from git.sigma_repo_path
+                     (default ./sigma) and build the engine — no data written,
+                     no git/network operation (a given --hir-cache still writes)
       --author <NAME> Override the git author from config.yaml for this run
       --branch <NAME> Working branch name (default: sigmacatch/<YYYYMMDD>)
        --evtx <PATH>  Directory of EVTX files to process (one-shot evtx input;
                       fails if the `evtx` feature is not compiled in)
       --hir-cache <PATH> Persistent HIR cache file (warm-start: skip rule
-                      recompilation on next run; empty = compile every run)
+                      recompilation on next run; omit the flag to compile every run)
       --inputs <LIST> Linux sources to run, comma-separated (auditd, syslog,
                       sysmon, ebpf; default: all available)
       --diagnostics   Write one JSONL diagnostics object per generation cycle to
@@ -49,8 +50,10 @@ a warning once per source whether or not the flag is set: the generated
 regression data may be incomplete.
 
 `--dry-run` runs **before** logger init: it creates neither `config.yaml`
-nor `logs/`, skips git validation (author/email/SSH key) and only loads the
-rules from `./sigma` + builds the detection engine. Rules the engine rejects
+nor `logs/`, skips config validation entirely (git, filter, regression,
+timeouts — only `placeholders:` is validated) and loads the rules from
+`git.sigma_repo_path` (default `./sigma`) + builds the detection engine. The
+only file it may write is the HIR cache when `--hir-cache` is given. Rules the engine rejects
 cannot be detected, so the summary lists them individually — today that means
 an unresolved `|expand` placeholder not configured under `placeholders:` (see
 [troubleshooting](troubleshooting/run.md#a-rule-is-skipped-for-an-unresolved-expand-placeholder)) —
@@ -63,9 +66,9 @@ through the **same** `run()` pipeline as the continuous collectors. It
 recursively scans a directory for `.evtx` files, parses each event in pure
 Rust, pushes them through the detection engine, writes SigmaHQ regression
 data for every matched rule (pure-Rust EVTX writer — never `EvtExportLog`,
-since static events are not in the live Event Log), then commits and pushes
-per rule to the configured working branch (default `sigmacatch/<YYYYMMDD>`) on
-the configured fork. Because `EventProducer::run()` returns once every file
+since static events are not in the live Event Log), then commits per rule and
+pushes the batch to the configured working branch (default `sigmacatch/<YYYYMMDD>`)
+on the configured fork. Because `EventProducer::run()` returns once every file
 is drained, the sender drops and the shared loop exits — one pass: read →
 detect → generate → commit/push, no collection loop. A failed final upload
 exits with a non-zero status.

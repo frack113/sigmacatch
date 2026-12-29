@@ -14,7 +14,7 @@ git:
   email: ""                     # required (any non-empty value containing @)
   fork_repo_url: null           # SSH URL of your fork; unset = git@github.com:<author>/sigma.git
                                 # (an empty string is rejected, not treated as the default)
-  ssh_key_path: ""              # absolute path to an SSH private key (empty = SSH agent)
+  ssh_key_path: null            # absolute path to an SSH private key (unset = SSH agent)
   sigma_repo_url: "git@github.com:SigmaHQ/sigma.git"   # SSH only
   sigma_repo_path: "sigma"      # local clone path; relative paths resolve against the config dir
   offline: false                # true = zero git operations (no pull/clone/commit/push)
@@ -59,7 +59,7 @@ stop_file: ".sigmacatch.stop"   # create this file to gracefully stop a continuo
 | `author` | `sigmacatch` | GitHub username. The placeholder `sigmacatch` is rejected and the value may only use `[A-Za-z0-9-]`; an empty value is accepted. Skipped entirely with `offline: true`. |
 | `email` | `""` | Commit email. Must contain `@`. Required unless `offline: true`. |
 | `fork_repo_url` | `git@github.com:<author>/sigma.git` | SSH URL of your fork: push target and source of pending `sigmacatch/*` branches. Must be an SSH URL; leave the key out (or `null`) to use the default — an empty string is rejected. |
-| `ssh_key_path` | *(unset)* | Absolute path to an SSH private key (ed25519). Empty = use the SSH agent. Must exist and be a file when a network op is active. `chmod 600` recommended. |
+| `ssh_key_path` | *(unset)* | Absolute path to an SSH private key (ed25519). Leave it unset (or `null`) to use the SSH agent — an empty string is not normalized to the agent and ends up as an empty `IdentityFile` line in `~/.ssh/config`. Must exist and be a file when a network op is active. `chmod 600` recommended. |
 | `sigma_repo_url` | `git@github.com:SigmaHQ/sigma.git` | SigmaHQ repository to clone/fetch. SSH only — an `https://` URL is rejected at startup. |
 | `sigma_repo_path` | `sigma` | Local clone path. Relative paths resolve against the config file's directory; must not be empty or contain `..`. |
 | `offline` | `false` | Skip all git operations (no pull/clone/commit/push). On-disk files are used as-is (`.git` optional). **Neutralizes `contrib`** (forced to `false`). |
@@ -101,13 +101,14 @@ All filters are optional; unset means no filtering.
 > never overridden automatically.
 >
 > Setting `min_status` to `stable` or `min_level` to `high`/`critical` is very
-> restrictive and logs a warning at startup.
+> restrictive and prints a `WARNING` on stderr at startup — before logger init,
+> so it is not written to the log file.
 
 ## regression
 
 | Key | Default | Description |
 |---|---|---|
-| `max_failed_cycles` | `3` | After N consecutive failed capture cycles a rule is blocked (logged, removed from the skip set, no more re-capture). Min 1. |
+| `max_failed_cycles` | `3` | After N consecutive failed capture cycles a rule is retired from the active engine (logged, no more capture). Min 1. |
 | `add_json_output` | `false` | For EVTX/log data, also write the auxiliary `<rule_id>.json` (raw event). eBPF already writes JSON/NDJSON as its primary data file. See [Data files](../regression_data/data-files.md). |
 | `correlation` | `false` | Keep Sigma correlation rules for capture instead of dropping them. Correlation entries use a format extension (`path` as a list) not accepted by SigmaHQ yet, so they are written and checked locally but never included in automatic PRs. |
 | `correlation_max_timespan` | `15m` | Largest `timespan` a correlation may have to be captured live (Sigma duration such as `5s`, `15m`, `30m`). Bounds the in-memory buffer and the sample. Deadman correlations are never captured. |

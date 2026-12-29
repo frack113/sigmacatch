@@ -1,7 +1,8 @@
 # Diagnostic subcommands
 
 `check-filter` and `list-rules` are subcommands of `sigmacatch`, **always
-compiled** — no feature is required. An absent subcommand starts the normal
+compiled** — no feature is required. The `--check-filter` and `--list-rules`
+spellings are accepted as aliases. An absent subcommand starts the normal
 collection loop (or, with `--evtx`, the one-shot EVTX pass); an unknown first
 argument is not a subcommand and is rejected by the main parser
 (`unknown flag`, exit 1).
@@ -12,9 +13,11 @@ argument is not a subcommand and is rejected by the main parser
 > machine with the default `config.yaml`, a diagnostic subcommand can
 > therefore fail on a git error before reaching its own work.
 
-An explicit `filter.product` from the config wins. Unlike the collection loop,
-a subcommand never applies the collector's product default: with the key absent
-it filters nothing and reports every product's rules.
+`list-rules` honours `config.filter`: an explicit `filter.product` wins and,
+unlike the collection loop, the collector's product default is never applied —
+with the key absent it filters nothing and reports every product's rules.
+`check-filter` ignores `config.filter` entirely and runs its fixed test matrix
+(windows/linux/macos and all status/level/author values) against the corpus.
 
 ## check-filter
 
@@ -46,8 +49,9 @@ shows the ratio of rules that have local regression data (`with_data /
 total`, not a percentage); the ids on pending remote `sigmacatch/*` branches
 are counted in the skip set without being listed separately. The local half of
 that count only looks for `<rule_id>.evtx`: on a Linux or eBPF machine, whose
-data is `.log`/`.json`, committed local data is not counted. The missing-technique
-list produced by `list-rules --json --coverage` is the working view of what still
+data is `.log`/`.json`, committed local data is not counted.
+`list-rules --json --coverage` exposes the rules without data as
+`coverage.rules_without_data` (rule titles) — the working view of what still
 needs captured data.
 
 **Pipeline:**
@@ -76,8 +80,8 @@ session — the artifact retrieved afterwards — to `logs/diagnostics.jsonl`
 creates). The file is truncated at start: one file per run. At start the
 binary prints one notice line on stderr with the path; no per-cycle stderr
 line, nothing on stdout. It is not a subcommand, so `check-filter` and
-`list-rules` never write it, and `--dry-run` (before logger init, no engine, no
-loop) creates neither the file nor the notice.
+`list-rules` never write it, and `--dry-run` (before logger init, no monitor or
+collection loop) creates neither the file nor the notice.
 
 JSON Lines, not one JSON document: a crash mid-run keeps every cycle written
 so far; each record is flushed as it is written.
@@ -91,7 +95,7 @@ inside the objects (the file is not stamped by a terminal).
 resolved:
 
 ```json
-{"schema":1,"kind":"session","ts":"2026-12-27T12:00:00Z","version":"0.11.0","collector":"sigmacatch","sources":["driver","etw-main","winevt"],
+{"schema":1,"kind":"session","ts":"2026-12-27T12:00:00Z","version":"0.12.0","collector":"sigmacatch","sources":["winevt","driver","etw-main"],
  "rules":{"loaded":412,"candidates":3700,"existing_skipped":3210,"filtered":78,"parse_failed":0,"engine_skipped":1,"correlations_loaded":14}}
 ```
 
@@ -116,9 +120,9 @@ resolved:
   "regression":{"files_written":5},
   "process":{"rss_peak_bytes":52428800,"cpu_user_ms":1200,"cpu_sys_ms":300},
   "sources":[
+    {"name":"winevt","measurable":false},
     {"name":"driver","measurable":true,"events_read":900,"mapped":898,"map_failed":2,"ring_overwritten":0,"ring_occupancy":12},
-    {"name":"etw-main","measurable":true,"events_lost":0,"realtime_buffers_lost":0,"buffers_written":128},
-    {"name":"winevt","measurable":false}
+    {"name":"etw-main","measurable":true,"events_lost":0,"realtime_buffers_lost":0,"buffers_written":128}
   ]
 }
 ```

@@ -107,8 +107,8 @@ Every other key has a working default. Re-run the same command.
 
 ## 3. What happens next
 
-1. The sigma repo is cloned **shallow and sparse** (only `rules*` and
-   `regression_data/` materialize) under `./sigma`.
+1. The sigma repo is cloned **shallow and sparse** (only `rules/`,
+   `rules-emerging-threats/` and `regression_data/` materialize) under `./sigma`.
 2. A working branch `sigmacatch/<YYYYMMDD>` is created from it.
 3. The collector starts — the live Winevt collector together with one process
    source on Windows (the `sigmacatch` kernel driver when it is loaded, native
@@ -117,8 +117,9 @@ Every other key has a working default. Re-run the same command.
    loaded rules.
 4. Every 30 s, matched events are written as regression data under
    `./sigma/regression_data/` — one commit per captured rule.
-5. With `git.contrib: true` (or `--contrib`), the branch is pushed to your
-   fork when the run ends.
+5. With `git.contrib: true` (or `--contrib`), the commits are pushed to your
+   fork after each cycle that produced commits, and once more on the final
+   flush.
 
 The full git mechanics are in [SigmaHQ workflow](dev/git.md); the output
 format is specified in [Regression data](regression_data/index.md).
@@ -128,7 +129,9 @@ format is specified in [Regression data](regression_data/index.md).
 - **Graceful stop** (the in-flight cycle is drained, flushed and committed):
   `touch .sigmacatch.stop`
 - **Bounded run**: `-r <N>` exits after N collection cycles
-- **Hard stop**: Ctrl+C — an in-flight generation cycle is dropped
+- **Ctrl+C**: the same graceful shutdown watch as the stop file — the
+  in-flight cycle finishes, then the final flush drains, generates and
+  uploads (upload errors are logged, not propagated)
 
 ## 5. Check what was produced
 

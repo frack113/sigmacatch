@@ -55,9 +55,11 @@ regressiondata-check [--json | --full-report] [--path <DIR>] [--rules <DIR>]... 
 - `--path <DIR>` — root of the sigma repository (default: `./sigma`).
 - `--rules <DIR>` — load Sigma rules from `DIR` only, resolved against `--path`
   when relative (an absolute path is taken as-is); repeatable. Default: every
-  `rules*` directory under the root. Reproduces the upstream workflow's
+  `rules*` directory under the root except `rules-compliance` (and any that
+  holds no rule file). Reproduces the upstream workflow's
   `--rules-paths rules rules-emerging-threats rules-threat-hunting`; a
-  directory that does not exist (or holds no rule file) exits 1.
+  missing directory exits 1, as does a `--rules` set that holds no rule file
+  at all.
 - `--hir-cache <FILE>` — persist the compiled rule subset in `FILE`: a matching
   cache warm-starts the engine instead of recompiling, a cold compile writes it
   (peak RSS rises to ~67 MB, because the loaded engine keeps its HIR; a cold
@@ -144,12 +146,11 @@ annotations and a step summary. `--full-report` adds one row for every
 `VALID` or `SKIP` file too:
 
 ```text
-regressiondata-check 0.11.0
-474/476 Pass (99.6%) — 2 failed, 0 skipped, 3 warnings
+regressiondata-check 0.12.0
+475/476 Pass (99.8%) — 1 failed, 0 skipped, 3 warnings
 
 | Path (info.yml) | Status | Error |
 |---|---|---|
-| regression_data/rules/network/cisco/aaa/cisco_cli_dot1x_disabled/info.yml | FAIL | test[0] Positive Detection Test: EMPTY — no events produced from regression_data/... |
 | regression_data/rules/windows/registry/registry_event/registry_event_add_local_hidden_user/info.yml | FAIL | test[0] Positive Detection Test: MATCH COUNT MISMATCH — expected 2 hit(s), got 1 |
 ```
 
@@ -176,25 +177,20 @@ regressiondata-check --path .
 
 ```json
 {
-  "version": "0.11.0",
-  "total": 202,
+  "version": "0.12.0",
+  "total": 201,
   "total_files": 100,
-  "valid_files": 98,
+  "valid_files": 99,
   "passed": 200,
   "skipped": 0,
   "missing_rule": 0,
-  "failed_count": 2,
-  "pass_rate": 99.0,
+  "failed_count": 1,
+  "pass_rate": 99.50248756218906,
   "failed": [
     {
       "rule_name": "registry_event_add_local_hidden_user",
-      "error": "test[0] Positive Detection Test: RULE NOT MATCHED — expected '460479f3-...', 0 alert(s) produced",
+      "error": "test[0] Positive Detection Test: MATCH COUNT MISMATCH — expected 2 hit(s), got 1",
       "file": "regression_data/rules/windows/registry/registry_event/registry_event_add_local_hidden_user/info.yml"
-    },
-    {
-      "rule_name": "cisco_cli_dot1x_disabled",
-      "error": "test[0] Positive Detection Test: EMPTY — no events produced from regression_data/...",
-      "file": "regression_data/rules/network/cisco/aaa/cisco_cli_dot1x_disabled/info.yml"
     }
   ],
   "test_cases": [
@@ -233,8 +229,8 @@ plus one per dangling reference (`missing_rule`) and one per unparsable
 `total == passed + failed_count + skipped`, and a rule that is both dangling
 and unreplayable is counted once, not twice. `total_files` and `valid_files`
 are the file-level `X` and `Y` of the console `Y/X Pass` line, `skipped` is
-the number of skipped checks, and `pass_rate` is the check-level share
-`passed / (total - skipped)`.
+the number of skipped checks, and `pass_rate` is the check-level percentage
+`passed / (total - skipped) * 100`, serialized unrounded.
 
 ## Running it in a CI
 
@@ -309,12 +305,13 @@ release's `regressiondata-check.sha256` once, when you pin the version.
 
 ## Performance
 
-Measured on 2026-12-29 against the SigmaHQ tree (3806 rule files, 475
-`info.yml`, 477 test cases), 4 vCPU, warm OS page cache (no `--hir-cache`),
-median of 3 runs, release build: **0.10–0.13 s** and **~58 MB** peak RSS, against
-0.38–0.41 s and 263 MB before this optimization. Only the rules the entries
-name are compiled, while the whole tree is still parsed for reference
-validation — see [Pipeline](#pipeline). The replay mechanics are in the
+Measured on 2026-12-29 against the SigmaHQ tree (3806 YAML files, 3803 parsed
+— `rules-compliance` is excluded — 475 `info.yml`, 477 test cases), 4 vCPU,
+warm OS page cache (no `--hir-cache`), median of 3 runs, release build:
+**0.10–0.13 s** and **~58 MB** peak RSS, against 0.38–0.41 s and 263 MB before
+this optimization. Only the rules the entries name are compiled, while the
+whole parsed tree is still parsed for reference validation — see
+[Pipeline](#pipeline). The replay mechanics are in the
 [design notes](../dev/design-notes.md#replay-events); `--hir-cache` numbers are
 under `--hir-cache` in [Usage](#usage).
 
@@ -340,9 +337,9 @@ master `5ba74f2` and on the head of
   (`cisco_cli_dot1x_disabled`) and a `raw` sample are skipped with a warning,
   as upstream does.
 - **Rule directories.** The default loads every `rules*` directory under the
-  root, which on master includes `rules-placeholder`; `--rules rules --rules
-  rules-emerging-threats --rules rules-threat-hunting` loads exactly the
-  upstream `--rules-paths` set.
+  root except `rules-compliance`, which on master includes
+  `rules-placeholder`; `--rules rules --rules rules-emerging-threats --rules
+  rules-threat-hunting` loads exactly the upstream `--rules-paths` set.
 - **JSON test cases with `pipelines`/`filters`** are replayed like the upstream
   JSON test: raw documents, the rule compiled with exactly those pipelines and
   filters (see [Validation](../regression_data/validation.md)). A JSON case
