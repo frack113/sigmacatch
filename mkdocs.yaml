@@ -82,6 +82,7 @@ nav:
       - Windows dev VM: dev/windows/vm.md
       - Linux dev VM: dev/linux/vm.md
       - macOS dev VM: dev/macos/vm.md
+      - Diagnostics synthesis: dev/diagnostics-synthesis.md
   - Project:
     - Roadmap: roadmap.md
     - Changelog: changelog.md

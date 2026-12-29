@@ -182,3 +182,7 @@ with `-v/--verbose`.
 sigmacatch --diagnostics
 jq -c 'select(.kind == "final") | .sources' logs/diagnostics.jsonl
 ```
+
+A worked snapshot across the test VMs (Windows, AlmaLinux, macOS x86_64 and
+arm64) at the current version is in
+[Diagnostics synthesis](../dev/diagnostics-synthesis.md).
