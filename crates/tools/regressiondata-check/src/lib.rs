@@ -35,7 +35,7 @@ mod sample;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 
 use rayon::prelude::*;
@@ -43,14 +43,15 @@ use serde_json::Value as JsonValue;
 use sigmacatch_core::config::Config;
 use sigmacatch_core::regression::info::InfoYml;
 use sigmacatch_core::regression::list_candidates;
+use sigmacatch_core::regression::load_candidates;
 use sigmacatch_core::regression::logtype::SIGMA_SPEC_TYPES;
-use sigmacatch_core::rule::SigmahqRules;
+use sigmacatch_core::rule::{SigmahqRules, SourceDigests};
 use sigmacatch_detection::DetectionEngine;
 use sigmacatch_output_regression::SigmahqRegression;
 use uuid::Uuid;
 
 use crate::args::{HELP, VERSION};
-use crate::entry::{check_entry, out_of_spec_types, validate_references};
+use crate::entry::{Replay, check_entry, out_of_spec_types, validate_references};
 use crate::report::{
     CheckFail, EntryResult, RunSummary, console_report, display_path, escape_data,
     github_annotation, report_files, step_summary,
@@ -68,6 +69,7 @@ pub fn run(args: Vec<String>) -> anyhow::Result<std::process::ExitCode> {
     let mut full_report = false;
     let mut sigma_path = PathBuf::from("./sigma");
     let mut rules_dirs: Vec<PathBuf> = Vec::new();
+    let mut hir_cache_path: Option<PathBuf> = None;
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
@@ -98,6 +100,19 @@ pub fn run(args: Vec<String>) -> anyhow::Result<std::process::ExitCode> {
                     return Ok(std::process::ExitCode::from(1));
                 }
                 rules_dirs.push(PathBuf::from(value));
+            }
+            "--hir-cache" => {
+                if i + 1 >= args.len() {
+                    eprintln!("Missing value for --hir-cache\n\n{HELP}");
+                    return Ok(std::process::ExitCode::from(1));
+                }
+                i += 1;
+                let value = args[i].as_str();
+                if value.is_empty() || value.starts_with('-') {
+                    eprintln!("Invalid value for --hir-cache: expected a file path\n\n{HELP}");
+                    return Ok(std::process::ExitCode::from(1));
+                }
+                hir_cache_path = Some(PathBuf::from(value));
             }
             "--help" | "-h" => {
                 println!("{HELP}");
@@ -132,8 +147,15 @@ pub fn run(args: Vec<String>) -> anyhow::Result<std::process::ExitCode> {
     // root when relative, like the upstream workflow's `--rules-paths rules
     // rules-emerging-threats rules-threat-hunting`. Without it, every `rules*`
     // directory under the root is loaded, as before.
+    // A HIR cache key is the only consumer of the per-file digests: skip the
+    // hashing when no cache is configured.
+    let digests = if hir_cache_path.is_some() {
+        SourceDigests::Load
+    } else {
+        SourceDigests::Skip
+    };
     let rules = if rules_dirs.is_empty() {
-        SigmahqRules::new_from_path_with_correlations(&sigma_path, correlation_config)?
+        SigmahqRules::new_from_path_with_options(&sigma_path, correlation_config, digests)?
     } else {
         let dirs: Vec<PathBuf> = rules_dirs
             .iter()
@@ -149,7 +171,7 @@ pub fn run(args: Vec<String>) -> anyhow::Result<std::process::ExitCode> {
             eprintln!("--rules: not a directory: {}", display_path(missing));
             return Ok(std::process::ExitCode::from(1));
         }
-        SigmahqRules::new_from_dirs_with_correlations(&dirs, correlation_config)?
+        SigmahqRules::new_from_dirs_with_options(&dirs, correlation_config, digests)?
     };
 
     // A rule that fails to parse never enters the set, so its regression entry
@@ -197,7 +219,22 @@ pub fn run(args: Vec<String>) -> anyhow::Result<std::process::ExitCode> {
         return Ok(std::process::ExitCode::from(1));
     }
 
-    let regression = SigmahqRegression::new_from_path(&regression_dir)?;
+    // One walk, one read and one parse per `info.yml`: the candidates are
+    // loaded here, the loader hands back the raw text the layout check needs
+    // and the reason every unusable file is refused, so nothing is read twice.
+    let mut raw_info: HashMap<PathBuf, String> = HashMap::new();
+    let mut info_entries: Vec<(PathBuf, InfoYml)> = Vec::new();
+    let mut invalid_candidates: Vec<(PathBuf, String)> = Vec::new();
+    for (path, loaded) in load_candidates(&candidates) {
+        match loaded {
+            Ok(loaded) => {
+                raw_info.insert(path.clone(), loaded.raw);
+                info_entries.push((path, loaded.info));
+            }
+            Err(reason) => invalid_candidates.push((path, reason)),
+        }
+    }
+    let regression = SigmahqRegression::from_entries(&regression_dir, info_entries);
 
     // SigmaHQ/sigma#6471 replaced the rule-side `regression_tests_path` with
     // id references: every `rules[].id` in an `info.yml` must resolve to a
@@ -285,14 +322,40 @@ pub fn run(args: Vec<String>) -> anyhow::Result<std::process::ExitCode> {
     } else {
         BTreeMap::new()
     };
+    // Only what the entries name reaches the engine: the union of every
+    // `rules[].id`, plus the base rules a referenced correlation needs. On the
+    // SigmaHQ tree 475 of 3806 rule files are referenced, and compiling the rest
+    // costs nearly all of the run's time and memory. The full set stays parsed
+    // up to here for reference validation, then is dropped before the engine
+    // is built.
+    let correlation_ids: HashSet<Uuid> = rules
+        .correlations()
+        .iter()
+        .filter_map(|c| c.id.as_deref().and_then(|id| Uuid::parse_str(id).ok()))
+        .collect();
+    let referenced: HashSet<Uuid> = regression
+        .iter_entries()
+        .flat_map(|(_, info, _)| info.rules.iter().map(|rule| rule.id))
+        .collect();
+    let replay_rules = rules.subset(&referenced);
+    drop(rules);
     let (engine, failed_rules) =
-        DetectionEngine::new_lenient_with_placeholders(&rules, &placeholders)?;
+        DetectionEngine::new_lenient_with_options(&replay_rules, hir_cache_path, &placeholders)?;
 
     if !failed_rules.is_empty() {
         let msg = format!(
             "{} rule(s) failed to compile (lenient mode): {:?}",
             failed_rules.len(),
             failed_rules.iter().map(|(i, _)| *i).collect::<Vec<_>>()
+        );
+        eprintln!("[WARN] {msg}");
+        warnings.push(msg);
+    }
+    let skipped_placeholders = engine.skipped_rules().len();
+    if skipped_placeholders > 0 {
+        let msg = format!(
+            "{skipped_placeholders} rule(s) skipped (lenient mode): an unresolved |expand \
+             placeholder no configured variable resolves"
         );
         eprintln!("[WARN] {msg}");
         warnings.push(msg);
@@ -315,24 +378,13 @@ pub fn run(args: Vec<String>) -> anyhow::Result<std::process::ExitCode> {
             .map(|p| Some(display_path(p))),
     );
 
-    // Every on-disk `info.yml` `load_all` refused (unparsable YAML, no
-    // `rules`, ...) becomes a failure attached to its path.
-    let loaded_paths: HashSet<PathBuf> = (0..regression.len())
-        .filter_map(|idx| regression.get_info_path(idx).map(PathBuf::from))
-        .collect();
-    for path in &candidates {
-        if loaded_paths.contains(path) {
-            continue;
-        }
-        let error = match InfoYml::load(path) {
-            Ok(_) => "invalid info.yml — no 'rules' entry".to_string(),
-            Err(e) => format!("invalid info.yml — {e}"),
-        };
-        // `load_all` already logged the parse error; the table below reports
-        // the failure with its path and the `::error` annotation points at it.
+    // Every on-disk `info.yml` the loader refused (unparsable YAML, no
+    // `rules`, ...) becomes a failure attached to its path, with the reason
+    // already in hand.
+    for (path, error) in &invalid_candidates {
         failed.push(CheckFail {
             rule_name: "<invalid info.yml>".to_string(),
-            error,
+            error: error.clone(),
         });
         failed_files.push(Some(display_path(path)));
     }
@@ -340,23 +392,25 @@ pub fn run(args: Vec<String>) -> anyhow::Result<std::process::ExitCode> {
 
     // Ids the replay can attribute a hit to. A rule named by an entry but
     // absent from the set is reported once, by `validate_references`.
-    let mut loaded: HashSet<Uuid> = rules
+    let mut loaded: HashSet<Uuid> = replay_rules
         .iter()
         .filter_map(|rule| rule.id.as_deref().and_then(|id| Uuid::parse_str(id).ok()))
         .collect();
-    let correlation_ids: HashSet<Uuid> = rules
-        .correlations()
-        .iter()
-        .filter_map(|c| c.id.as_deref().and_then(|id| Uuid::parse_str(id).ok()))
-        .collect();
     loaded.extend(correlation_ids.iter().copied());
 
+    let replay = Replay {
+        rules: &replay_rules,
+        engine: &engine,
+        loaded: &loaded,
+        correlation_ids: &correlation_ids,
+        raw_info: &raw_info,
+    };
     let n_entries = regression.len();
     // Entries are evaluated in parallel; rayon's indexed par-iter collects in
     // index order so the report stays deterministic.
     let results: Vec<EntryResult> = (0..n_entries)
         .into_par_iter()
-        .map(|idx| check_entry(idx, &regression, &rules, &engine, &loaded, &correlation_ids))
+        .map(|idx| check_entry(idx, &regression, &replay))
         .collect();
 
     let mut skipped_counts: BTreeMap<String, usize> = BTreeMap::new();

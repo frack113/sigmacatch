@@ -194,3 +194,33 @@ fn raw_keys_run_to_the_next_equals_sign() {
     );
     assert_eq!(field(&fields, "comm"), Some("\"x\""));
 }
+
+/// Replay events carry the same detection view and event time as the full
+/// events, without the group's lines, raw field map or all-records list.
+#[test]
+fn replay_events_keep_detection_view_and_time() {
+    let raw = [SYSCALL, PATH, EXECVE].concat();
+    let (full, full_dropped) = parse_auditd_lines(&raw);
+    let (replay, replay_dropped) = parse_auditd_lines_replay(&raw);
+    assert_eq!(full_dropped, replay_dropped);
+    assert_eq!(full.len(), replay.len());
+    for (full, replay) in full.iter().zip(&replay) {
+        assert_eq!(full.event_json, replay.event_json);
+        assert_eq!(
+            full.replay_event_time(0),
+            replay.replay_event_time(0),
+            "the kept stamp gives the same replay time"
+        );
+    }
+    assert!(replay.iter().all(|event| event.event_raw.is_empty()));
+    assert!(
+        replay
+            .iter()
+            .all(|event| event.event_json_raw_all.is_none())
+    );
+    assert!(
+        replay
+            .iter()
+            .all(|event| event.event_json_raw.get("stamp").is_some())
+    );
+}

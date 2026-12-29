@@ -69,12 +69,36 @@ pub struct EventGrouper {
     lines: Vec<u8>,
     /// Each record of the current event with its line's span in `lines`.
     records: Vec<(Record, Range<usize>)>,
+    /// Which views [`Self::flush`] builds into each event.
+    view: EventView,
+}
+
+/// Which views of each record [`EventGrouper::flush`] builds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+enum EventView {
+    /// Every view the regression writer stores: `event_raw`,
+    /// `event_json_raw` and `event_json_raw_all`.
+    #[default]
+    Full,
+    /// Only the detection view, plus the minimal `{stamp}` raw view the event
+    /// time is read from — no group lines, no raw field map and no
+    /// all-records list.
+    DetectionOnly,
 }
 
 impl EventGrouper {
     /// An empty grouper, with no audit event open.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// An empty grouper that builds detection-only events: what a replay
+    /// tool reads, without the views only the regression writer stores.
+    pub fn replay() -> Self {
+        Self {
+            view: EventView::DetectionOnly,
+            ..Self::default()
+        }
     }
 
     /// Add one log line (newline included). A record of a new audit event
@@ -86,9 +110,15 @@ impl EventGrouper {
             Some((first, _)) if first.id != record.id => self.flush(),
             _ => Vec::new(),
         };
-        let start = self.lines.len();
-        self.lines.extend_from_slice(line);
-        self.records.push((record, start..self.lines.len()));
+        if self.view == EventView::Full {
+            let start = self.lines.len();
+            self.lines.extend_from_slice(line);
+            self.records.push((record, start..self.lines.len()));
+        } else {
+            // A replay event never carries the group's lines: no buffer, no
+            // copy, no span to keep.
+            self.records.push((record, 0..0));
+        }
         Ok(events)
     }
 
@@ -99,6 +129,28 @@ impl EventGrouper {
         let records = std::mem::take(&mut self.records);
         if records.is_empty() {
             return Vec::new();
+        }
+        if self.view == EventView::DetectionOnly {
+            return records
+                .iter()
+                .map(|(record, _)| {
+                    // The detection view carries no timestamp; its event time
+                    // is read from the raw view's `stamp`, kept here alone.
+                    let stamp = serde_json::json!({
+                        "stamp": {
+                            "timestamp": record.id.timestamp,
+                            "sequence": record.id.sequence,
+                        }
+                    });
+                    Event::new_injected(
+                        stamp,
+                        detection_view(record),
+                        Vec::new(),
+                        "linux",
+                        Some("auditd"),
+                    )
+                })
+                .collect();
         }
         let json_raws: Vec<JsonValue> = records
             .iter()
@@ -133,7 +185,17 @@ impl EventGrouper {
 /// Parse raw auditd lines and return their events plus the count of
 /// unparsable lines, grouped exactly like the live collector groups them.
 pub fn parse_auditd_lines(raw: &[u8]) -> (Vec<Event>, usize) {
-    let mut grouper = EventGrouper::new();
+    parse_auditd_lines_with(raw, EventGrouper::new())
+}
+
+/// [`parse_auditd_lines`] building detection-only events: only the detection
+/// view and the `{stamp}` event time, without the group's lines, the raw field
+/// map or the all-records list. For replay tools.
+pub fn parse_auditd_lines_replay(raw: &[u8]) -> (Vec<Event>, usize) {
+    parse_auditd_lines_with(raw, EventGrouper::replay())
+}
+
+fn parse_auditd_lines_with(raw: &[u8], mut grouper: EventGrouper) -> (Vec<Event>, usize) {
     let mut events = Vec::new();
     let mut dropped = 0usize;
     for line in raw.split_inclusive(|&b| b == b'\n') {

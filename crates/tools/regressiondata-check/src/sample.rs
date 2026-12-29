@@ -18,7 +18,7 @@ use uuid::Uuid;
 /// provider or as the file name (`auth.log` in a correlation), so it is
 /// restored from there.
 pub(crate) fn parse_log_sample(raw: &[u8], data_path: &Path, provider: &str) -> Vec<Event> {
-    use sigmacatch_core::syslog_reader::{FALLBACK_SERVICES, parse_syslog_lines};
+    use sigmacatch_core::syslog_reader::{FALLBACK_SERVICES, parse_syslog_lines_replay};
     let stem = data_path
         .file_stem()
         .and_then(|s| s.to_str())
@@ -26,9 +26,12 @@ pub(crate) fn parse_log_sample(raw: &[u8], data_path: &Path, provider: &str) -> 
     let fallback = [provider, stem]
         .into_iter()
         .find(|hint| FALLBACK_SERVICES.contains(hint));
-    parse_syslog_lines(raw, fallback).unwrap_or_else(|| parse_auditd_lines(raw).0)
+    // Detection-only events: the replay never writes the sample back out.
+    parse_syslog_lines_replay(raw, fallback)
+        .unwrap_or_else(|| sigmacatch_core::audit_reader::parse_auditd_lines_replay(raw).0)
 }
 
+#[cfg(test)]
 pub(crate) fn parse_auditd_lines(raw: &[u8]) -> (Vec<Event>, usize) {
     sigmacatch_core::audit_reader::parse_auditd_lines(raw)
 }
@@ -48,6 +51,7 @@ pub(crate) fn extend_counted<T>(into: &mut Vec<T>, items: Vec<T>) -> usize {
 /// The JSON documents of a sample: one pretty-printed document or NDJSON — the
 /// stream deserializer walks concatenated values without depending on line
 /// boundaries. A malformed sample yields none.
+#[cfg(test)]
 pub(crate) fn parse_json_values(raw: &[u8]) -> Vec<JsonValue> {
     serde_json::Deserializer::from_slice(raw)
         .into_iter::<JsonValue>()
@@ -55,12 +59,12 @@ pub(crate) fn parse_json_values(raw: &[u8]) -> Vec<JsonValue> {
         .unwrap_or_default()
 }
 
-/// Turn JSON documents into replayable events.
+/// Turn JSON documents into replayable events: the document is the detection
+/// view, and no raw copy is kept (the replay never writes the sample out).
 pub(crate) fn json_values_to_events(values: Vec<JsonValue>, provider: &str) -> Vec<Event> {
     values
         .into_iter()
         .map(|value| {
-            let raw_bytes = serde_json::to_vec(&value).unwrap_or_default();
             // The declared provider wins; without one, classify the document
             // by its own System section. A bare `Event` key is not a
             // Windows/Linux discriminator: winevt JSON exports and the
@@ -78,17 +82,65 @@ pub(crate) fn json_values_to_events(values: Vec<JsonValue>, provider: &str) -> V
                 provider
             };
             let is_auditd = value.get("stamp").is_some() && value.get("fields").is_some();
-            let mut event = Event::new(value.clone(), value, raw_bytes);
             if matches!(declared, "Linux-Sysmon" | "sigmacatch-ebpf") {
-                event.inject_logsource_fields_for("linux", None);
+                Event::new_injected(JsonValue::Null, value, Vec::new(), "linux", None)
             } else if declared == "auditd" || is_auditd {
-                event.inject_logsource_fields_for("linux", Some("auditd"));
+                Event::new_injected(JsonValue::Null, value, Vec::new(), "linux", Some("auditd"))
             } else {
-                event.inject_logsource_fields();
+                Event::new_injected(JsonValue::Null, value, Vec::new(), "windows", None)
             }
-            event
         })
         .collect()
+}
+
+/// Header checks shared by the layout-only validator and the replay parser:
+/// non-empty, exactly one trailing newline.
+fn check_json_layout(raw: &[u8], path: &Path) -> Result<(), String> {
+    if raw.is_empty() {
+        return Err(format!("empty file: {}", path.display()));
+    }
+    if raw.last() != Some(&b'\n') {
+        return Err(format!("missing trailing newline in {}", path.display()));
+    }
+    if raw.len() >= 2 && raw[raw.len() - 2] == b'\n' {
+        return Err(format!("multiple trailing newlines in {}", path.display()));
+    }
+    Ok(())
+}
+
+/// Validate a JSON sample's layout in a streaming pass — valid JSON or NDJSON,
+/// exactly one trailing newline — without retaining the parsed documents. For
+/// callers that only check the file (the auxiliary `<rule_id>.json` export).
+pub(crate) fn validate_json_layout(raw: &[u8], path: &Path) -> Result<(), String> {
+    check_json_layout(raw, path)?;
+    // Accepts both a single JSON object and NDJSON (multiple objects).
+    let mut iter = serde_json::Deserializer::from_slice(raw).into_iter::<JsonValue>();
+    match iter.next() {
+        None => return Err(format!("empty JSON in {}", path.display())),
+        Some(Err(e)) => return Err(format!("invalid JSON in {}: {e}", path.display())),
+        Some(Ok(_)) => {}
+    }
+    for value in iter {
+        if let Err(e) = value {
+            return Err(format!("invalid JSON in {}: {e}", path.display()));
+        }
+    }
+    Ok(())
+}
+
+/// Validate a JSON sample's layout — valid JSON or NDJSON, exactly one
+/// trailing newline — and return its documents, in one parse: the layout check
+/// and the replay share the same deserialization.
+pub(crate) fn parse_json_sample(raw: &[u8], path: &Path) -> Result<Vec<JsonValue>, String> {
+    check_json_layout(raw, path)?;
+    let values: Vec<JsonValue> = serde_json::Deserializer::from_slice(raw)
+        .into_iter::<JsonValue>()
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("invalid JSON in {}: {e}", path.display()))?;
+    if values.is_empty() {
+        return Err(format!("empty JSON in {}", path.display()));
+    }
+    Ok(values)
 }
 
 pub(crate) fn validate_json_auxiliary(
@@ -115,32 +167,5 @@ pub(crate) fn validate_json_file(json_path: &Path) -> Option<String> {
         Ok(b) => b,
         Err(e) => return Some(format!("cannot read {}: {e}", json_path.display())),
     };
-    if bytes.is_empty() {
-        return Some(format!("empty file: {}", json_path.display()));
-    }
-    if bytes.last() != Some(&b'\n') {
-        return Some(format!(
-            "missing trailing newline in {}",
-            json_path.display()
-        ));
-    }
-    if bytes.len() >= 2 && bytes[bytes.len() - 2] == b'\n' {
-        return Some(format!(
-            "multiple trailing newlines in {}",
-            json_path.display()
-        ));
-    }
-    // Accepts both a single JSON object and NDJSON (multiple objects).
-    let mut iter = serde_json::Deserializer::from_slice(&bytes).into_iter::<serde_json::Value>();
-    match iter.next() {
-        None => return Some(format!("empty JSON in {}", json_path.display())),
-        Some(Err(e)) => return Some(format!("invalid JSON in {}: {e}", json_path.display())),
-        Some(Ok(_)) => {}
-    }
-    for value in iter {
-        if let Err(e) = value {
-            return Some(format!("invalid JSON in {}: {e}", json_path.display()));
-        }
-    }
-    None
+    validate_json_layout(&bytes, json_path).err()
 }

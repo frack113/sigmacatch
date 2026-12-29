@@ -75,16 +75,29 @@ impl SigmahqRegression {
 
     /// Scan an explicit regression-data directory for existing entries.
     pub fn new_from_path(regression_path: &Path) -> Result<Self> {
-        let mut entries = Vec::new();
-        if regression_path.exists() {
+        let entries = if regression_path.exists() {
             // `load_all` has already dropped every unparsable `info.yml` (and
             // those without `rules`), so each file is read once.
-            for (path, info) in load_all(regression_path) {
+            load_all(regression_path)
+        } else {
+            Vec::new()
+        };
+        Ok(Self::from_entries(regression_path, entries))
+    }
+
+    /// Index the given `(info.yml path, parsed info)` entries, in the order
+    /// given. For tools that already walked and parsed the tree once (a
+    /// validator that also checks the layout), so the files are not read a
+    /// second time.
+    pub fn from_entries(regression_path: &Path, entries: Vec<(PathBuf, InfoYml)>) -> Self {
+        let entries = entries
+            .into_iter()
+            .map(|(path, info)| {
                 let entry = RegressionEntry::from_info(&info, &path);
-                entries.push((path, info, entry));
-            }
-        }
-        Ok(Self {
+                (path, info, entry)
+            })
+            .collect();
+        Self {
             entries,
             author: String::new(),
             output_path: Some(regression_path.to_path_buf()),
@@ -96,7 +109,7 @@ impl SigmahqRegression {
             max_failed_cycles: DEFAULT_MAX_FAILED_CYCLES,
             format: DataFormat::Evtx,
             add_json_output: false,
-        })
+        }
     }
 
     /// Set the regression data format for the active collector

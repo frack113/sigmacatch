@@ -524,3 +524,73 @@ fn raw_json_counts_are_reported_without_evidence() {
     assert_eq!(hits[0].role, "under_test");
     assert!(hits[0].evidence.matched_fields.is_empty());
 }
+
+/// A rule carrying an unresolved `|expand` placeholder is skipped by the
+/// lenient engine: reported as a skip (not a compile failure), and when the
+/// skipped rule is the one under test the analysis errors instead of claiming
+/// it matched nothing.
+#[test]
+fn unresolved_expand_placeholder_is_reported_as_a_skip() {
+    let tmp = std::env::temp_dir().join("overlapdata-check-test-placeholder");
+    let _ = fs::remove_dir_all(&tmp);
+    let (sigma, proposed, pr_entry) = scenario(&tmp);
+
+    let placeholder = "title: Placeholder Rule\n\
+        id: ffffffff-ffff-4fff-9fff-ffffffffffff\n\
+        status: test\n\
+        level: low\n\
+        logsource:\n    product: windows\n\
+        detection:\n    selection:\n        event_id: 1\n        \
+        user|expand: '%Administrators%'\n    condition: selection\n";
+    write_file(&sigma.join("rules/win/rule_placeholder.yml"), placeholder);
+
+    // A corpus rule skipped for its placeholder: a skip warning, and the rest
+    // of the analysis still runs.
+    let report = crate::analyze(&options(&sigma, &proposed, Some(&pr_entry))).unwrap();
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|w| w.contains("candidate rule(s) were skipped")),
+        "{:?}",
+        report.warnings
+    );
+    let report = crate::analyze(&options_all_entries(&sigma)).unwrap();
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|w| w.contains("corpus rule(s) were skipped")),
+        "{:?}",
+        report.warnings
+    );
+
+    // The proposed rule itself skipped: an error naming it, not a candidate
+    // warning followed by "matched none".
+    write_file(&proposed, placeholder);
+    let err = crate::analyze(&options(&sigma, &proposed, Some(&pr_entry))).unwrap_err();
+    let text = err.to_string();
+    assert!(
+        text.contains("rule under test was skipped") && text.contains("Placeholder Rule"),
+        "got: {text}"
+    );
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+/// Replay samples load detection-only events: no raw views retained.
+#[test]
+fn loaded_samples_are_detection_only_events() {
+    let tmp = std::env::temp_dir().join("overlapdata-check-test-replay-view");
+    let _ = fs::remove_dir_all(&tmp);
+    let (sigma, _proposed, _pr_entry) = scenario(&tmp);
+    let info_path = sigma.join("regression_data/rules/win/existing_sample/info.yml");
+    let info = sigma_regression::InfoYml::load(&info_path).unwrap();
+    let sample = crate::sample::load_entry(&info_path, &info, 100).unwrap();
+    assert!(!sample.events.is_empty());
+    for event in &sample.events {
+        assert!(event.event_raw.is_empty());
+        assert_eq!(*event.event_json_raw, serde_json::Value::Null);
+        assert!(event.event_json_raw_all.is_none());
+    }
+    let _ = fs::remove_dir_all(&tmp);
+}

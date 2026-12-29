@@ -90,7 +90,7 @@ pub(crate) fn load_entry(
                 std::fs::read(&data).map_err(|e| format!("cannot read {}: {e}", data.display()))?;
             match logtype {
                 LogType::Evtx => {
-                    let parsed = sigmacatch_core::evtx_reader::parse_evtx_bytes(&raw)
+                    let parsed = sigmacatch_core::evtx_reader::parse_evtx_bytes_replay(&raw)
                         .map_err(|e| format!("EVTX parse error in {}: {e}", data.display()))?;
                     events.extend(parsed);
                 }
@@ -204,9 +204,10 @@ fn load_transforms(
 }
 
 /// Read a `.log` sample: syslog lines or auditd records, as the
-/// `regressiondata-check` replay does.
+/// `regressiondata-check` replay does. Detection-only events: the replay never
+/// writes the sample back out.
 fn parse_log_sample(raw: &[u8], data_path: &Path, provider: &str) -> Vec<Event> {
-    use sigmacatch_core::syslog_reader::{FALLBACK_SERVICES, parse_syslog_lines};
+    use sigmacatch_core::syslog_reader::{FALLBACK_SERVICES, parse_syslog_lines_replay};
     let stem = data_path
         .file_stem()
         .and_then(|s| s.to_str())
@@ -214,8 +215,8 @@ fn parse_log_sample(raw: &[u8], data_path: &Path, provider: &str) -> Vec<Event> 
     let fallback = [provider, stem]
         .into_iter()
         .find(|hint| FALLBACK_SERVICES.contains(hint));
-    parse_syslog_lines(raw, fallback)
-        .unwrap_or_else(|| sigmacatch_core::audit_reader::parse_auditd_lines(raw).0)
+    parse_syslog_lines_replay(raw, fallback)
+        .unwrap_or_else(|| sigmacatch_core::audit_reader::parse_auditd_lines_replay(raw).0)
 }
 
 /// The JSON documents of a sample: one document or NDJSON, walked by the
@@ -227,13 +228,12 @@ fn parse_json_values(raw: &[u8]) -> Vec<JsonValue> {
         .unwrap_or_default()
 }
 
-/// Turn JSON documents into replayable events, injecting the logsource
-/// fields the way the collectors do.
+/// Turn JSON documents into replay events, injecting the logsource fields the
+/// way the collectors do. Detection view only: no raw copy is retained.
 fn json_values_to_events(values: Vec<JsonValue>, provider: &str) -> Vec<Event> {
     values
         .into_iter()
         .map(|value| {
-            let raw_bytes = serde_json::to_vec(&value).unwrap_or_default();
             let doc_provider = value
                 .pointer("/Event/System/Provider/#attributes/Name")
                 .or_else(|| value.pointer("/Event/System/Provider/Name"))
@@ -246,15 +246,13 @@ fn json_values_to_events(values: Vec<JsonValue>, provider: &str) -> Vec<Event> {
                 provider
             };
             let is_auditd = value.get("stamp").is_some() && value.get("fields").is_some();
-            let mut event = Event::new(value.clone(), value, raw_bytes);
             if matches!(declared, "Linux-Sysmon" | "sigmacatch-ebpf") {
-                event.inject_logsource_fields_for("linux", None);
+                Event::new_injected(JsonValue::Null, value, Vec::new(), "linux", None)
             } else if declared == "auditd" || is_auditd {
-                event.inject_logsource_fields_for("linux", Some("auditd"));
+                Event::new_injected(JsonValue::Null, value, Vec::new(), "linux", Some("auditd"))
             } else {
-                event.inject_logsource_fields();
+                Event::new_injected(JsonValue::Null, value, Vec::new(), "windows", None)
             }
-            event
         })
         .collect()
 }

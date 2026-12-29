@@ -364,6 +364,13 @@ fn all_entries_overlaps(
             failed.len()
         ));
     }
+    if !engine.skipped_rules().is_empty() {
+        warnings.push(format!(
+            "{} corpus rule(s) were skipped (unresolved |expand placeholder) and were not \
+             evaluated",
+            engine.skipped_rules().len()
+        ));
+    }
 
     let regression_dir = corpus.join("regression_data");
     if !regression_dir.is_dir() {
@@ -595,6 +602,25 @@ fn pr_sample_overlap(
                 failed.len()
             ));
         }
+        // A skipped rule under test is an error, not a corpus candidate
+        // warning: tell it apart by its source path.
+        if let Some(rule) = engine
+            .skipped_rules()
+            .iter()
+            .find(|rule| rule.path.as_deref() == Some(proposed_path))
+        {
+            bail!(
+                "the rule under test was skipped (unresolved |expand placeholder): {}",
+                rule.title
+            );
+        }
+        if !engine.skipped_rules().is_empty() {
+            warnings.push(format!(
+                "{} candidate rule(s) were skipped (unresolved |expand placeholder) and were \
+                 not evaluated",
+                engine.skipped_rules().len()
+            ));
+        }
         replay_events(&engine, &sample.events, &mut tally);
     }
     if let Some(raw) = &sample.raw {
@@ -647,6 +673,12 @@ fn corpus_sample_overlaps(
         bail!(
             "the rule under test failed to compile ({} failure(s))",
             failed.len()
+        );
+    }
+    if let Some(rule) = engine.skipped_rules().first() {
+        bail!(
+            "the rule under test was skipped (unresolved |expand placeholder): {}",
+            rule.title
         );
     }
 

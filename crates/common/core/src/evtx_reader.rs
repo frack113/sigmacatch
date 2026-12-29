@@ -172,6 +172,21 @@ pub fn parse_evtx_file(path: &Path) -> Result<Vec<Event>> {
 ///
 /// Useful for loading EVTX regression data from memory (e.g., regressiondata-check binary).
 pub fn parse_evtx_bytes(data: &[u8]) -> Result<Vec<Event>> {
+    parse_evtx_bytes_with(data, |xml| Event::from_xml_injected(xml, "windows", None))
+}
+
+/// [`parse_evtx_bytes`] for replay: each event carries only its detection view
+/// (no raw XML or raw JSON), so a large sample does not hold several copies of
+/// every record.
+pub fn parse_evtx_bytes_replay(data: &[u8]) -> Result<Vec<Event>> {
+    parse_evtx_bytes_with(data, |xml| Event::from_xml_replay(xml, "windows", None))
+}
+
+/// Decode every EVTX record of `data` and build its event with `build`.
+fn parse_evtx_bytes_with(
+    data: &[u8],
+    build: impl Fn(&str) -> std::result::Result<Event, ParseError>,
+) -> Result<Vec<Event>> {
     let mut parser = evtx::EvtxParser::from_read_seek(std::io::Cursor::new(data)).map_err(|e| {
         EvtxError::Parse(format!("Failed to create EVTX parser from raw bytes: {e}"))
     })?;
@@ -183,8 +198,7 @@ pub fn parse_evtx_bytes(data: &[u8]) -> Result<Vec<Event>> {
             record.map_err(|e| EvtxError::Parse(format!("EVTX record error in raw data: {e}")))?;
         let xml = std::str::from_utf8(record.data.as_bytes())
             .map_err(|_| EvtxError::Parse("Invalid UTF-8 in EVTX record".to_string()))?;
-        let event = Event::from_xml_injected(xml, "windows", None)?;
-        events.push(event);
+        events.push(build(xml)?);
     }
 
     Ok(events)
@@ -283,5 +297,31 @@ mod tests {
             got += 1;
         }
         assert_eq!(got, expected);
+    }
+
+    /// Replay events keep the detection view and event time of the full events,
+    /// without the raw XML or raw JSON copies.
+    #[test]
+    fn test_replay_events_keep_detection_view_and_time() {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sample.evtx");
+        if !fixture.exists() {
+            return;
+        }
+        let data = fs::read(&fixture).unwrap();
+        let full = parse_evtx_bytes(&data).unwrap();
+        let replay = parse_evtx_bytes_replay(&data).unwrap();
+        assert!(!full.is_empty());
+        assert_eq!(full.len(), replay.len());
+        for (full, replay) in full.iter().zip(&replay) {
+            assert_eq!(full.event_json, replay.event_json);
+            assert_eq!(
+                full.replay_event_time(0),
+                replay.replay_event_time(0),
+                "the time lives in the detection view"
+            );
+            assert!(replay.event_raw.is_empty());
+            assert_eq!(*replay.event_json_raw, serde_json::Value::Null);
+            assert!(replay.event_json_raw_all.is_none());
+        }
     }
 }

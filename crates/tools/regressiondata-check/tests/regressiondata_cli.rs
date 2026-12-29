@@ -46,6 +46,7 @@ fn help_lists_path_option() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("--path <DIR>"), "got: {stdout}");
     assert!(stdout.contains("default: ./sigma"), "got: {stdout}");
+    assert!(stdout.contains("--hir-cache <FILE>"), "got: {stdout}");
 }
 
 #[test]
@@ -609,6 +610,151 @@ fn rules_option_rejects_a_missing_or_unknown_value() {
         "got: {}",
         String::from_utf8_lossy(&out.stderr)
     );
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+/// `--hir-cache` writes the compiled rule subset on a cold run and warm-starts
+/// the engine on the next one; a missing or flag-like value is refused.
+#[test]
+fn hir_cache_option_warm_starts_and_rejects_bad_values() {
+    let out = run(&["--hir-cache"]);
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("Missing value for --hir-cache") && err.contains("--hir-cache <FILE>"),
+        "got: {err}"
+    );
+
+    let out = run(&["--hir-cache", "--json"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("Invalid value for --hir-cache"),
+        "got: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let tmp = std::env::temp_dir().join("regressiondata-check-cli-hir-cache");
+    let _ = fs::remove_dir_all(&tmp);
+    let sigma = make_passing_fixture(&tmp);
+    let cache = tmp.join("engine.hir");
+    let cache_arg = cache.to_str().unwrap();
+    let root = sigma.to_str().unwrap();
+
+    let out = run(&["--path", root, "--hir-cache", cache_arg]);
+    assert!(
+        out.status.success(),
+        "the cold run must pass: {}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(cache.is_file(), "the cold run writes the cache file");
+    let warm_before = fs::metadata(&cache).unwrap().modified().unwrap();
+
+    let out = run(&["--path", root, "--hir-cache", cache_arg]);
+    assert!(
+        out.status.success(),
+        "the warm run must validate the same entry: {}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("1/1 Pass"),
+        "got: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert_eq!(
+        fs::metadata(&cache).unwrap().modified().unwrap(),
+        warm_before,
+        "the warm run must read the cache, not recompile and rewrite it"
+    );
+
+    // Editing a referenced rule rotates the key: the next run recompiles and
+    // sees the edited rule (here: the rule no longer matches the sample).
+    let rule_path = sigma.join("rules").join("fixture_rule.yml");
+    let edited = fs::read_to_string(&rule_path)
+        .unwrap()
+        .replace("event_id: 1", "event_id: 2");
+    fs::write(&rule_path, edited).unwrap();
+    let out = run(&["--path", root, "--hir-cache", cache_arg]);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "the edited rule must not match: {}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("RULE NOT MATCHED"),
+        "got: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert_ne!(
+        fs::metadata(&cache).unwrap().modified().unwrap(),
+        warm_before,
+        "the cache is rewritten for the edited rule set"
+    );
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+/// A correlation entry is replayed against the rule subset: its base rules and
+/// the correlation travel with it even though no entry names the base rules,
+/// and an unreferenced rule stays out of the engine.
+#[test]
+fn correlation_entry_passes_through_the_rule_subset() {
+    let tmp = std::env::temp_dir().join("regressiondata-check-cli-subset-corr");
+    let _ = fs::remove_dir_all(&tmp);
+    let sigma = tmp.join("sigma");
+    fs::create_dir_all(sigma.join("rules")).unwrap();
+    fs::write(
+        sigma.join("rules").join("base.yml"),
+        "title: Base\nid: 11111111-1111-4111-8111-111111111111\nstatus: stable\n\
+         level: low\nlogsource:\n  product: windows\ndetection:\n  selection:\n    \
+         event_id: 1\n  condition: selection\n",
+    )
+    .unwrap();
+    fs::write(
+        sigma.join("rules").join("corr.yml"),
+        "title: Burst\nid: 55555555-5555-4555-8555-555555555555\nstatus: experimental\n\
+         correlation:\n  type: event_count\n  rules:\n    - \
+         11111111-1111-4111-8111-111111111111\n  timespan: 5m\n  condition:\n    gte: 2\n",
+    )
+    .unwrap();
+    // Unreferenced by any entry: must not reach the engine.
+    fs::write(
+        sigma.join("rules").join("unused.yml"),
+        "title: Unused\nid: 22222222-2222-4222-8222-222222222222\nstatus: test\nlevel: low\n\
+         logsource:\n  product: windows\ndetection:\n  selection:\n    event_id: 1\n  \
+         condition: selection\n",
+    )
+    .unwrap();
+    let info_dir = sigma.join("regression_data").join("rules").join("corr");
+    fs::create_dir_all(&info_dir).unwrap();
+    fs::write(
+        info_dir.join("info.yml"),
+        "id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\ndescription: test\ndate: 2026-01-01\n\
+         author: test\nrules:\n    - id: 55555555-5555-4555-8555-555555555555\n\
+         test_cases:\n    - name: test\n      type: json\n      match_count: 1\n      \
+         path: regression_data/rules/corr/a.json\n",
+    )
+    .unwrap();
+    fs::write(
+        info_dir.join("a.json"),
+        "{\"event_id\": 1, \"UtcTime\": \"2026-01-01 00:00:01.000\"}\n\
+         {\"event_id\": 1, \"UtcTime\": \"2026-01-01 00:00:02.000\"}\n",
+    )
+    .unwrap();
+
+    let out = run(&["--path", sigma.to_str().unwrap(), "--json"]);
+    assert!(
+        out.status.success(),
+        "the correlation must still replay on its subset: {}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let payload: serde_json::Value =
+        serde_json::from_slice(&out.stdout).expect("stdout must be one JSON payload");
+    assert_eq!(payload["passed"], 1, "{payload}");
+    assert_eq!(payload["failed_count"], 0, "{payload}");
     let _ = fs::remove_dir_all(&tmp);
 }
 
