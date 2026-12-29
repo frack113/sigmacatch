@@ -187,7 +187,7 @@ mod tests {
     fn push_branch_valid_branch_fails_at_connect() {
         let tmp = tempfile::tempdir().unwrap();
         let git_dir = setup_repo(tmp.path(), "main");
-        // `.invalid` never resolves: the push fails at connect, offline.
+        // `127.0.0.1:1` refuses the connection: the push fails at connect, offline.
         let err = push_branch(
             &git_dir,
             "git://127.0.0.1:1/u/r.git",

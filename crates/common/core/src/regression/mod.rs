@@ -274,8 +274,9 @@ fn walk(dir: &Path, paths: &mut Vec<PathBuf>, depth: u32) {
     }
 }
 
-/// Remove partially written regression artifacts left by an interrupted run
-/// (`*.part` files and empty directories).
+/// Remove partially written regression artifacts left by an interrupted run:
+/// a rule directory that holds a regression data file but no `info.yml` is
+/// deleted; directories with an `info.yml` are walked for nested ones.
 pub fn clean_partial_artifacts(base: &Path) {
     if !base.exists() {
         return;

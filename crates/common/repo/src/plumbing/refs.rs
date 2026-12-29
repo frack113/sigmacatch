@@ -132,8 +132,8 @@ pub(crate) fn read_remote_url_from_config(git_dir: &Path, remote: &str) -> Resul
 }
 
 /// Configure HEAD and create the local tracking ref after a fetch.
-/// Resolves the default branch from `refs/remotes/origin/<branch>`, falling back
-/// to `main`/`master`.
+/// Resolves the default branch from `refs/remotes/origin/<branch>`; when no
+/// branch name is given, falls back to `main` then `master`.
 pub(crate) fn set_head_after_fetch(git_dir: &Path, default_branch: Option<&str>) {
     let candidates: Vec<String> = default_branch
         .map(|b| vec![b.to_string()])

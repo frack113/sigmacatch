@@ -25,8 +25,8 @@ fn write_rules(dir: &Path, files: &[(&str, &str)]) {
     }
 }
 
-/// rsigma 0.24 rejects a string modifier placed before `fieldref` while
-/// parsing, so this file never reaches the engine.
+/// rsigma rejects a string modifier placed before `fieldref` while parsing,
+/// so this file never reaches the engine.
 const UNPARSABLE_RULE: &str = r#"title: Unparsable Rule
 id: 33333333-3333-3333-3333-333333333333
 status: stable
@@ -120,8 +120,8 @@ fn test_explicit_rule_directories_are_loaded_as_given() {
     assert!(matches!(err, RulesError::NoRulesDirs(_)), "got: {err}");
 }
 
-/// Sigma v1.x aggregation. sigmacatch has no correlation engine, so the
-/// window is dead weight and the rule degrades to a per-event match.
+/// Sigma v1.x aggregation. sigmacatch does not evaluate `detection.timeframe`,
+/// so the window is ignored and the rule degrades to a per-event match.
 const TIMEFRAME_RULE: &str = r#"title: Aggregated Rule
 id: 44444444-4444-4444-4444-444444444444
 status: stable
@@ -168,8 +168,8 @@ fn test_ruleset_reports_no_timeframes_by_default() {
     assert_eq!(set.stats().rules_timeframe_ignored, 0);
 }
 
-/// Correlation documents are parsed into `SigmaCollection::correlations`
-/// but not evaluated: they must be counted rather than silently dropped.
+/// Correlation documents are dropped when correlation capture is disabled
+/// (the default): they must be counted rather than silently dropped.
 const CORRELATION_RULE: &str = r#"title: Test Correlation
 id: 55555555-5555-5555-5555-555555555555
 status: experimental
@@ -197,8 +197,8 @@ fn test_ruleset_counts_dropped_correlations() {
 
     let set = SigmahqRules::new_from_path(&tmp.path().join("sigma")).unwrap();
 
-    // The correlation is not evaluated, so the loss must be visible in the
-    // counters instead of vanishing with the document.
+    // Correlation capture is disabled by default, so the loss must be visible
+    // in the counters instead of vanishing with the document.
     assert_eq!(set.len(), 1);
     assert_eq!(set.stats().correlation_rules_dropped, 1);
     assert_eq!(set.stats().rules_parse_failed, 0);

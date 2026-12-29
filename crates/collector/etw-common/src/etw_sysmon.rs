@@ -130,8 +130,9 @@ pub struct NetworkFields<'a> {
 /// Render a Sysmon **EID 3 (NetworkConnect)** or **EID 500 (network
 /// listen)** event.
 ///
-/// `listening` flips the two Sysmon-only fields that separate the extension
-/// (`Initiated=false`, all-zero destination) from a real connection.
+/// `fields.initiated` and the all-zero destination fields separate the EID 500
+/// listening form (`Initiated=false`) from a real connection; the caller sets
+/// them through `NetworkFields`.
 pub fn network_xml(
     computer: &str,
     event_id: u16,

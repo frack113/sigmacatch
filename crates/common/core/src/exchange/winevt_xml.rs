@@ -422,7 +422,8 @@ fn handle_event_data_raw(node: Node) -> Value {
             let name = child.attribute("Name").unwrap_or("").to_string();
             // Preserve original key names (with spaces) for regression data.
             // Unnamed <Data> (classic PowerShell) gets a positional key.
-            // Values stay verbatim, as in the detection view.
+            // Values are normalized like the detection view: numeric strings
+            // become JSON numbers, GUID-typed fields lose braces and upper-case.
             let value = child.text().unwrap_or_default();
             if !name.is_empty() {
                 map.insert(name.to_string(), normalize_eventdata_value(&name, value));

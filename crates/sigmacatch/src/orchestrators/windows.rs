@@ -21,8 +21,8 @@ use sigmacatch_core::types::ChannelResolver;
 
 use crate::orchestrators::windows_selection::{ProcessSource, SourceSelection, select_sources};
 
-/// Whether the kernel driver is loaded. Evaluated once per run so the logged
-/// mode and the sources started agree.
+/// Whether the kernel driver is loaded. Evaluated once per run (cached in
+/// `windows_selection`) so `mode()` and the sources started agree.
 fn driver_loaded() -> bool {
     #[cfg(feature = "driver")]
     {

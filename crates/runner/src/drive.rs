@@ -147,9 +147,7 @@ impl Upload<'_> {
     }
 }
 
-/// Feed events to `pipeline` and generate a batch every [`CYCLE`] until
-/// shutdown, the end of a one-shot input, `max_runs` cycles or a generation
-/// panic.
+/// What [`drive`] hands back when it returns.
 ///
 /// A live collector that ends with an error stops the loop: nothing is left
 /// to produce events. The error is returned for `run_with_cli` to propagate
@@ -175,7 +173,7 @@ pub(crate) struct LoopOptions {
 /// shutdown, the end of a one-shot input, `max_runs` cycles, a generation
 /// panic or, in live mode, a collector failure. Every cycle is recorded in
 /// `monitor` (counters, source losses) and one more record is written by
-/// [`final_flush`].
+/// [`final_flush`] — unless a generation panic left no pipeline for it.
 pub(crate) async fn drive(
     options: LoopOptions,
     pipeline: Pipeline,
@@ -234,7 +232,9 @@ pub(crate) async fn drive(
                     }
                     pipeline.engine.put_event(event);
                 } else {
-                    // Pipeline is being generated; log and count dropped events.
+                    // Not reached while generation is awaited inline below
+                    // (events buffer in the channel meanwhile); kept for a
+                    // generation that would run concurrently with the loop.
                     dropped_while_generating += 1;
                     monitor.event_dropped();
                     if dropped_while_generating == 1 {

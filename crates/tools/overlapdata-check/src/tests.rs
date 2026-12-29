@@ -503,7 +503,7 @@ fn rule_without_id_is_refused() {
 
 #[test]
 fn raw_json_counts_are_reported_without_evidence() {
-    // Sanity: hits_from_counts keeps counts and attributes the role.
+    // Sanity: Tally::into_hits keeps counts and attributes the role.
     let mut metas = HashMap::new();
     let id = "aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa".parse().unwrap();
     metas.insert(

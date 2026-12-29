@@ -49,16 +49,17 @@ impl std::fmt::Display for LogType {
 
 /// `type` spellings the SigmaHQ regression specification accepts.
 ///
-/// The upstream runner (`regression_data/tests/regression_tests_runner.py`)
-/// dispatches `json`/`ndjson`/`jsonl` to its JSON checker and `evtx` to the
-/// EVTX checker, then skips every other value as an unknown test type.
+/// The upstream runner (`tests/regression_tests_runner.py` in the SigmaHQ
+/// repository) dispatches `json`/`ndjson`/`jsonl` to its JSON checker and
+/// `evtx` to the EVTX checker, then skips every other value as an unknown
+/// test type.
 pub const SIGMA_SPEC_TYPES: [&str; 4] = ["evtx", "json", "ndjson", "jsonl"];
 
 /// True when `declared` is a `type` the SigmaHQ regression spec accepts.
 ///
-/// sigmacatch stores line-oriented Linux data as `log` and unprocessed Cisco
-/// output as `raw`; both are sigmacatch extensions, so entries declaring them
-/// validate here but are invisible to the upstream runner.
+/// sigmacatch stores line-oriented Linux data as `log` and only reads legacy
+/// `raw` entries (never generated); both are sigmacatch extensions, so entries
+/// declaring them validate here but are invisible to the upstream runner.
 pub fn is_sigma_spec_type(declared: &str) -> bool {
     SIGMA_SPEC_TYPES.contains(&declared)
 }

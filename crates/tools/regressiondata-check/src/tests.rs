@@ -961,8 +961,8 @@ fn json_case_is_replayed_with_its_declared_pipelines_and_filters() {
 }
 
 /// A correlation test lists one file per Path under `path`. Validation
-/// checks every element; replay reports the multi-path test explicitly
-/// instead of silently checking only the first file.
+/// checks every element; replay merges every path's records in event-time
+/// order instead of checking only the first file.
 #[test]
 fn validate_declared_tests_checks_every_path_of_a_list() {
     let tmp = fresh_tmp("regressiondata-check-test-path-list");

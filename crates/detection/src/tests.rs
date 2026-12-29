@@ -564,10 +564,10 @@ fn test_list_valued_add_condition_registry_event() {
 #[test]
 fn test_ps_module_pruned_for_unmapped_powershell_eventid() {
     // The reference SigmaHQ harness maps ps_module to EventID 4103 only.
-    // ps_module rules carry no EventID condition in windows.yml (only
-    // sysmon categories get one), so without the injected category
-    // sentinel an unrelated PowerShell console error (EID 4100) would be
-    // evaluated against them — a real FP committed on sigmacatch/20260807.
+    // The windows pipeline adds the EventID 4103 condition and routes the
+    // rule to `service: powershell` (1_win_logsource.yml); an unrelated
+    // PowerShell console error (EID 4100) must not alert on it — a real FP
+    // committed on sigmacatch/20260807.
     let dir = tempfile::tempdir().unwrap();
     let sigma_dir = dir.path().join("sigma");
     let rules_dir = sigma_dir.join("rules");
@@ -2188,8 +2188,8 @@ fn test_save_load_hir_roundtrip_and_accessors() {
     let rules = rules_from(&[("good.yml", MINIMAL_RULE_YAML)]);
     let dir = tempfile::tempdir().unwrap();
     let cache = dir.path().join("valid.hir");
-    // 0.25 keeps rule HIR only on request; `new_with_hir_cache` enables
-    // retention so `save_hir` can persist the compiled engine.
+    // rsigma-eval keeps rule HIR only on request; `new_with_hir_cache`
+    // enables retention so `save_hir` can persist the compiled engine.
     let mut engine = DetectionEngine::new_with_hir_cache(&rules, Some(cache.clone())).unwrap();
     assert_eq!(engine.rule_count(), 1);
 
@@ -2230,7 +2230,7 @@ fn test_load_hir_cache_missing_broken_and_valid() {
     assert_eq!(engine_corrupt.rule_count(), 0);
 
     // Valid cache written by an engine. Retention must be on at load time
-    // for `save_hir` to succeed (0.25), so build with a cache path.
+    // for `save_hir` to succeed, so build with a cache path.
     let cache = dir.path().join("valid.hir");
     let engine = DetectionEngine::new_with_hir_cache(&rules, Some(cache.clone())).unwrap();
     let blob = engine.save_hir().unwrap();

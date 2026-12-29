@@ -51,7 +51,7 @@ impl TestRepo {
     }
 
     /// Build the pack for a push of `wants` with remote `haves` — the exact
-    /// operation grit runs in `push_branch`/`push_branch_ssh`.
+    /// operation grit runs in `push_branch`.
     fn build_pack(&self, wants: &[ObjectId], haves: &[ObjectId]) -> anyhow::Result<Vec<u8>> {
         let odb = open_odb(&self.git_dir);
         build_pack(&odb, wants, haves, &PackBuildOptions::default()).map_err(Into::into)

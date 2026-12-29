@@ -19,9 +19,10 @@ const HIR_CACHE_VERSION: &str = "sigmacatch-hir-cache-v4";
 
 /// Derive the cache key for a rule set.
 ///
-/// Versioned tag + the six embedded pipelines (their content feeds the
-/// lowered HIR stored in the blob) + the placeholder variables (they are
-/// substituted into the rules before lowering) + the rule-set fingerprint.
+/// Versioned tag + the crate version (a new release invalidates the cache) +
+/// the six embedded pipelines (their content feeds the lowered HIR stored in
+/// the blob) + the placeholder variables (they are substituted into the rules
+/// before lowering) + the rule-set fingerprint.
 /// rsigma-eval additionally rejects blobs whose schema version differs from
 /// the current build (`decode_rules`), so a toolchain upgrade invalidates the
 /// cache even if this key would still match.

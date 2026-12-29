@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: 2026 sigmacatch contributors
 
-//! `Microsoft-Windows-Kernel-Registry` → Sysmon EID 12/13/14.
+//! `Microsoft-Windows-Kernel-Registry` → Sysmon EID 12/13 (rename keys, EID 14,
+//! come from the kernel driver only).
 //!
 //! The provider delivers `SetValueKey`/`DeleteValueKey`/`DeleteKey` with an
 //! **empty `KeyName`**: the path only comes with the matching
@@ -37,8 +38,7 @@ const STATUS_SUCCESS: u64 = 0;
 /// One Sysmon registry event, before rendering.
 #[derive(Debug, PartialEq, Eq)]
 pub struct RegistryEvent {
-    /// Sysmon event id: 12 (create/delete key), 13 (set/delete value),
-    /// 14 (rename key).
+    /// Sysmon event id: 12 (create/delete key) or 13 (set/delete value).
     pub event_id: u16,
     /// Sysmon `EventType`.
     pub event_type: &'static str,

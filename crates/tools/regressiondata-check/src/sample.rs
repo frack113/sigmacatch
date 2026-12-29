@@ -159,9 +159,8 @@ pub(crate) fn validate_json_auxiliary(
 /// A JSON document on disk, checked the way the writer emits it: valid JSON
 /// (one document or one object per line) and exactly one trailing newline.
 ///
-/// Shared by the optional `<rule_id>.json` export and by a sample whose own
-/// `type` is JSON, so a JSON data file named anything is held to the same layout
-/// as the auxiliary export.
+/// Used for the optional `<rule_id>.json` export; JSON samples go through
+/// [`parse_json_sample`], which applies the same [`check_json_layout`] rules.
 pub(crate) fn validate_json_file(json_path: &Path) -> Option<String> {
     let bytes = match std::fs::read(json_path) {
         Ok(b) => b,

@@ -4,18 +4,18 @@
 //! Minimal pure-Rust EVTX writer.
 //!
 //! `EvtExportLog` re-exports a live-log event by record id + channel. Events
-//! without a record id have neither, so this module synthesizes a valid
-//! single-record EVTX directly from the Winevt XML. The record is emitted as a
-//! template instance (like real `EvtExportLog` files): a `0x0c` instance token
-//! followed by an inline template definition holding the whole event as literal
-//! BinXML (zero substitutions). This shape is what both the Rust `evtx` crate
-//! and the Go parser embedded in Nextron's `evtx-sigma-checker` (Velocidex
-//! `evtx` v0.2.0) accept. Round-trip testable on any platform via the `evtx`
-//! crate.
+//! without a record id have neither, so this module synthesizes a valid EVTX
+//! directly from the Winevt XML — one record (`write_evtx_from_xml`) or several
+//! (`write_evtx_records_from_xml`). Each record is emitted as a template
+//! instance (like real `EvtExportLog` files): a `0x0c` instance token followed
+//! by an inline template definition holding the whole event as literal BinXML
+//! (zero substitutions). This shape is what both the Rust `evtx` crate and the
+//! Go parser embedded in Nextron's `evtx-sigma-checker` (Velocidex `evtx`
+//! v0.2.0) accept. Round-trip testable on any platform via the `evtx` crate.
 //!
 //! The encoder is self-contained: it depends on no sibling module of the crate
-//! — only on the external crates `thiserror`, `crc32fast` and
-//! `roxmltree`. Consumed through [`crate::write_evtx`].
+//! — only on the external crates `thiserror`, `crc32fast` and `roxmltree`.
+//! Consumed through [`crate::write_evtx`] and [`crate::write_evtx_events`].
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -311,8 +311,8 @@ fn build_multi_chunk(records: &[&EncodedRecord]) -> Result<[u8; CHUNK_SIZE]> {
 }
 
 /// Extract a FILETIME (100ns ticks since 1601) from the event's
-/// `TimeCreated SystemTime`; falls back to the current time when absent or
-/// malformed so the record header always carries a parseable timestamp.
+/// `TimeCreated SystemTime`; returns an error when it is absent or malformed
+/// (no current-time fallback).
 #[cfg(test)]
 fn filetime_from_event_xml(xml: &str) -> Result<u64> {
     let doc = Document::parse(xml)

@@ -50,7 +50,8 @@ pub(crate) struct RulesSummary {
     /// Rules in the engine.
     pub loaded: u64,
     /// Rules seen before any filter, the existing-data skip included:
-    /// `candidates == loaded + filtered + existing_skipped`.
+    /// `candidates == loaded + filtered + existing_skipped`, except an
+    /// internal base rule dropped as an orphan (no filter counter counts it).
     pub candidates: u64,
     /// Rules skipped because their regression data already exists.
     pub existing_skipped: u64,
@@ -115,7 +116,8 @@ pub(crate) struct Monitor {
     /// included.
     received: u64,
     /// Events dropped because the pipeline was being generated when they
-    /// arrived.
+    /// arrived (the drive loop awaits generation inline today, so this stays
+    /// 0 in practice).
     dropped: u64,
     /// Generation records written so far (cycles and the final one).
     records: u32,
@@ -156,7 +158,8 @@ impl Monitor {
         self.received += 1;
     }
 
-    /// An event arrived while the pipeline was generating and was dropped.
+    /// An event arrived while the pipeline was generating and was dropped
+    /// (kept for a concurrent generation; the current loop buffers instead).
     pub(crate) fn event_dropped(&mut self) {
         self.dropped += 1;
     }

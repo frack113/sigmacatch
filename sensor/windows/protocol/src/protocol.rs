@@ -4,9 +4,9 @@
 //! Wire protocol shared between the kernel sensor (`sensor/windows`) and
 //! the user-mode collector.
 //!
-//! The driver includes this file verbatim via `#[path]` (single source of
-//! truth, same pattern as `ebpf_common`); every type is plain `#[repr(C)]`
-//! and `no_std` so the layout is the contract across the IOCTL boundary.
+//! The driver depends on this crate by Cargo path (`sigmacatch-driver-protocol`)
+//! so both sides share one layout; every type is plain `#[repr(C)]` and
+//! `no_std` so the layout is the contract across the IOCTL boundary.
 //!
 //! The record is *kind-tagged*: one fixed layout carries every event the
 //! driver produces, so the ring buffer and the read IOCTL do not care what
@@ -16,17 +16,18 @@
 //!
 //! `CTL_CODE(FILE_DEVICE_UNKNOWN, function, METHOD_BUFFERED, access)`:
 //! method `0` contributes nothing, access `FILE_READ_DATA` contributes
-//! `1 << 14`, function contributes `function << 2`.
+//! `1 << 14` (the IOCTLs below use access 0, `FILE_ANY_ACCESS`), function
+//! contributes `function << 2`.
 
-/// Bumped whenever the layout or the IOCTL set changes; both sides refuse to
-/// talk across a mismatch.
+/// Bumped whenever the layout or the IOCTL set changes; the user-mode
+/// collector refuses to use a driver whose reported version differs.
 pub const SIGMACATCH_PROTOCOL_VERSION: u32 = 7;
 
-/// `CTL_CODE(FILE_DEVICE_UNKNOWN, 0x800, METHOD_BUFFERED, FILE_READ_DATA)`.
+/// `CTL_CODE(FILE_DEVICE_UNKNOWN, 0x800, METHOD_BUFFERED, FILE_ANY_ACCESS)`.
 pub const IOCTL_GET_VERSION: u32 = 0x0022_2000;
-/// `CTL_CODE(FILE_DEVICE_UNKNOWN, 0x801, METHOD_BUFFERED, FILE_READ_DATA)`.
+/// `CTL_CODE(FILE_DEVICE_UNKNOWN, 0x801, METHOD_BUFFERED, FILE_ANY_ACCESS)`.
 pub const IOCTL_READ_EVENTS: u32 = 0x0022_2004;
-/// `CTL_CODE(FILE_DEVICE_UNKNOWN, 0x802, METHOD_BUFFERED, FILE_READ_DATA)`.
+/// `CTL_CODE(FILE_DEVICE_UNKNOWN, 0x802, METHOD_BUFFERED, FILE_ANY_ACCESS)`.
 pub const IOCTL_GET_STATS: u32 = 0x0022_2008;
 
 /// Ring counters returned by [`IOCTL_GET_STATS`].
@@ -45,10 +46,6 @@ pub struct SensorStats {
 }
 
 /// Event kinds carried by [`SensorEvent::kind`].
-///
-/// The D2 file/access kinds are not produced by the driver yet; they are
-/// declared here so the record layout and the user-mode mapper can be written
-/// against them before D2 lands.
 #[allow(dead_code)]
 pub mod kind {
     /// Process created (`PsSetCreateProcessNotifyRoutineEx`, create path).
@@ -66,8 +63,9 @@ pub mod kind {
     pub const FILE_SET_SECURITY: u32 = 6;
     /// File truncated: `detail` = new size low bits (D2).
     pub const FILE_TRUNCATE: u32 = 7;
-    /// Cross-process access (EID 10): `primary` = target image, `detail` =
-    /// granted access mask (D2).
+    /// Cross-process access (EID 10): `parent_pid` = target process, `detail` =
+    /// granted access mask; `primary` is unused — userspace resolves the
+    /// target image from `parent_pid`.
     pub const PROCESS_ACCESS: u32 = 8;
     /// Image loaded (EID 7): `primary` = image path.
     pub const IMAGE_LOAD: u32 = 9;
@@ -114,14 +112,16 @@ pub struct SensorEvent {
     pub kind: u32,
     /// Process id that produced the event (or the subject process).
     pub pid: u32,
-    /// Creating process id (process kinds) or 0.
+    /// Creating process id for process creation, target process id for access
+    /// and remote-thread events, 0 otherwise.
     pub parent_pid: u32,
     /// UTF-16 code units stored in [`SensorEvent::primary`].
     pub primary_length: u16,
     /// UTF-16 code units stored in [`SensorEvent::secondary`].
     pub secondary_length: u16,
-    /// Kind-dependent: process → image path; file → the path; access → target
-    /// image; image → image path.
+    /// Kind-dependent: process → image path; file → the path; image → image
+    /// path (unused for `PROCESS_ACCESS`, resolved user-mode from
+    /// `parent_pid`).
     pub primary: [u16; 512],
     /// Kind-dependent: process → command line; rename → new path.
     pub secondary: [u16; 2048],

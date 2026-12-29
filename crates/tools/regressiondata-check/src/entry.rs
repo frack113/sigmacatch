@@ -113,8 +113,9 @@ pub(crate) fn check_entry(
         return r;
     };
 
-    // Every declared sample must resolve — not only the first one, which is
-    // the only entry `RegressionEntry` carries.
+    // Every declared sample must resolve — not only the first one:
+    // `RegressionEntry` carries no sample path (only the format derived from
+    // the first case), and the replay loops over `info.test_cases`.
     let errs = validate_declared_tests(info, info_dir);
     if !errs.is_empty() {
         r.total += 1;
@@ -612,9 +613,10 @@ pub(crate) fn validate_references(
 /// Count the declared `type` values that the SigmaHQ regression spec does not
 /// accept, keyed by type.
 ///
-/// sigmacatch records line-oriented Linux data as `log` and unprocessed Cisco
-/// output as `raw`. Both are sigmacatch extensions: such entries validate and
-/// replay here, but the upstream runner skips them as an unknown test type.
+/// sigmacatch records line-oriented Linux data as `log` and only reads legacy
+/// `raw` entries (never generated). Both are sigmacatch extensions: `log`
+/// entries validate and replay here, `raw` entries are accepted and counted as
+/// skipped, and the upstream runner skips them both as an unknown test type.
 /// Grouping by type keeps a Linux run — hundreds of `log` entries — down to
 /// one warning line instead of burying the real failures.
 pub(crate) fn out_of_spec_types(regression: &SigmahqRegression) -> BTreeMap<&str, usize> {
@@ -631,12 +633,13 @@ pub(crate) fn out_of_spec_types(regression: &SigmahqRegression) -> BTreeMap<&str
 
 /// Validate every declared test entry, not just the first one.
 ///
-/// `RegressionEntry` only carries the first entry, so the upstream
-/// `type: json` + `pipelines` second entry was parsed and then never looked
-/// at: a `path` that does not resolve, a data file that never landed, or a
-/// pipeline that is missing all passed unnoticed here, while the upstream
-/// runner fails the test. Report them with an explicit message instead of
-/// letting `sigma convert` fail later with an unrelated error.
+/// `RegressionEntry` carries no sample path — only the format derived from the
+/// first test case — so the upstream `type: json` + `pipelines` second entry
+/// used to be parsed and then never looked at: a `path` that does not resolve,
+/// a data file that never landed, or a pipeline that is missing all passed
+/// unnoticed here, while the upstream runner fails the test. Report them with
+/// an explicit message instead of letting `sigma convert` fail later with an
+/// unrelated error.
 ///
 /// Paths resolve relative to the `info.yml` directory, then to each of its
 /// ancestors — the upstream runner's `get_absolute_path` walk, which is what

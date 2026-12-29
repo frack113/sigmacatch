@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: 2026 sigmacatch contributors
 
-//! Routing of the main session's events (network, DNS, file, registry, WMI,
-//! image unload) to Sysmon-shaped events.
+//! Routing of the main session's events (network, DNS, registry, WMI,
+//! image/driver unload) to Sysmon-shaped events.
 
 use crate::session::{
     DNS_CLIENT, KERNEL_NETWORK, KERNEL_PROCESS_UNLOAD, KERNEL_REGISTRY, ProviderSpec, WMI_ACTIVITY,
@@ -73,9 +73,10 @@ const DNS_CACHE_LIMIT: usize = 4096;
 /// Turns main-session ETW records into Sysmon-schema events.
 ///
 /// Only the events the driver cannot produce are routed here: network
-/// connections (EID 3), listening sockets (EID 500) and DNS queries (EID 22).
-/// Everything else the main session carries (Kernel-File, Kernel-Registry) is
-/// either covered by the driver or not mapped yet.
+/// connections (EID 3), listening sockets (EID 500), DNS queries and responses
+/// (EID 22/508), registry events (EID 12/13), WMI events (EID 19/20/21) and
+/// image/driver unload events (EID 507/511/25). `Kernel-File` stays subscribed
+/// but unrouted.
 pub struct MainRouter {
     computer: String,
     tracker:
@@ -360,7 +361,7 @@ impl MainRouter {
         sigmacatch_core::types::Event::from_xml_injected(&xml, "windows", Some("sysmon")).ok()
     }
 
-    /// `Microsoft-Windows-Kernel-Registry` → EID 12/13/14.
+    /// `Microsoft-Windows-Kernel-Registry` → EID 12/13.
     fn registry_event(
         &self,
         decoded: &sigmacatch_input_etw_common::etw_event::DecodedEvent,

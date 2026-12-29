@@ -59,9 +59,9 @@ fn decode_utf16(data: &[u8]) -> String {
 
 /// Native registry path → Sysmon `TargetObject` form.
 ///
-/// `\REGISTRY\MACHINE\SOFTWARE\X` becomes `HKLM\SOFTWARE\X`; the prefix is
-/// matched case-insensitively because the provider emits both `\REGISTRY` and
-/// `\Registry`.
+/// `\REGISTRY\MACHINE\SOFTWARE\X` becomes `HKLM\SOFTWARE\X`; the two
+/// spellings the provider emits, `\REGISTRY` and `\Registry`, are both
+/// accepted literally.
 pub fn abbreviate(path: &str) -> String {
     let rest = path
         .strip_prefix("\\REGISTRY\\")

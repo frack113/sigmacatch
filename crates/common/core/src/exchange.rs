@@ -61,7 +61,7 @@ pub enum Product {
     Windows,
     /// Linux event pipelines (auditd/syslog/eBPF).
     Linux,
-    /// macOS (reserved; no collector today).
+    /// macOS event pipelines (Endpoint Security).
     Macos,
 }
 
@@ -110,10 +110,10 @@ pub struct Event {
     /// Raw wire bytes as collected (XML for Winevt/sysmon paths, RFC3164 line
     /// for Linux collectors) — written verbatim to regression `.log` data.
     pub event_raw: Arc<Vec<u8>>,
-    /// All grouped records as individual JSON objects for ndjson regression output.
-    /// For auditd: one entry per audit record in the grouped event (SYSCALL, EXECVE, PATH, etc.).
-    /// For Winevt: single entry (the original event).
-    /// Populated by collectors that group multiple records (e.g., auditd).
+    /// All grouped records as individual JSON objects for ndjson regression
+    /// output: `Some` with one entry per record for collectors that group
+    /// records (auditd: SYSCALL, EXECVE, PATH, …), `None` for single-record
+    /// sources (Winevt, EVTX), where the one record is `event_json_raw`.
     pub event_json_raw_all: Option<Arc<Vec<Value>>>,
 }
 
@@ -276,8 +276,9 @@ fn resolve_logsource_fields(json: &Value, service: Option<&str>) -> LogsourceFie
         .map(|c| {
             // Sysmon EventID 12 is both registry add (CreateKey) and
             // delete (DeleteKey/DeleteValue); the subcategory table holds
-            // one value per channel:event_id, so refine by EventType here
-            // or injected `registry_add` would prune `registry_delete` rules.
+            // one value per channel:event_id, so refine by EventType here.
+            // Registry subcategories are filtered out just below, so the
+            // refinement has no effect on the injected category today.
             if c == "registry_add" && is_registry_delete_event_type(json) {
                 "registry_delete"
             } else {
@@ -486,10 +487,10 @@ pub struct Alert {
     pub event_json: Arc<Value>,
     /// Raw wire bytes as collected (see [`Event::event_raw`]).
     pub event_raw: Arc<Vec<u8>>,
-    /// All grouped records as individual JSON objects for ndjson regression output.
-    /// For auditd: one entry per audit record in the grouped event (SYSCALL, EXECVE, PATH, etc.).
-    /// For Winevt: single entry (the original event).
-    /// Populated by collectors that group multiple records (e.g., auditd).
+    /// All grouped records as individual JSON objects for ndjson regression
+    /// output: `Some` with one entry per record for collectors that group
+    /// records (auditd: SYSCALL, EXECVE, PATH, …), `None` for single-record
+    /// sources (Winevt, EVTX), where the one record is `event_json_raw`.
     pub event_json_raw_all: Option<Arc<Vec<Value>>>,
     /// Base-rule alerts whose events triggered this correlation firing, when
     /// this alert is a correlation result; `None` for a plain detection alert.
@@ -545,7 +546,7 @@ impl Alert {
             .unwrap_or("")
     }
 
-    /// Raw wire bytes interpreted as UTF-8 (lossy).
+    /// Raw wire bytes interpreted as UTF-8; empty string when not valid UTF-8.
     pub fn raw_xml(&self) -> &str {
         std::str::from_utf8(&self.event_raw).unwrap_or("")
     }

@@ -59,9 +59,10 @@ use crate::report::{
 
 /// Run the checker on `args` (the process argv, program name first).
 ///
-/// Prints the report and returns the process exit code: 1 when a check fails
-/// or `--path` has no usable value, 2 on any other usage error (an unknown
-/// flag, `--json` with `--full-report`), 0 when every check passed (or after
+/// Prints the report and returns the process exit code: 1 when a check fails,
+/// a `--path`/`--rules`/`--hir-cache` value is missing or invalid, or `--rules`
+/// names a non-directory; 2 on any other usage error (an unknown flag,
+/// `--json` with `--full-report`); 0 when every check passed (or after
 /// `--help` / `--version`). Errors loading the rules or the regression data
 /// are returned as `Err`; the binary exits on both.
 pub fn run(args: Vec<String>) -> anyhow::Result<std::process::ExitCode> {

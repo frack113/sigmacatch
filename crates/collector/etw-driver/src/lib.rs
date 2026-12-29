@@ -4,7 +4,7 @@
 //! Client for the sigmacatch kernel sensor (feature `driver`, Windows only).
 //!
 //! Opens `\\.\sigmacatch`, checks the protocol version, and drains the
-//! process-event ring into Sysmon-schema events. The kernel supplies the
+//! kernel sensor's event ring into Sysmon-schema events. The kernel supplies the
 //! fields that race with process exit (image path and, above all, the
 //! creation-time command line); the token facts (user, integrity) and the
 //! creation time are best-effort enriched from the still-alive process, which
@@ -210,7 +210,8 @@ pub struct Mapper {
     signatures: HashMap<String, Option<Signature>>,
     /// Version resource per image path.
     versions: HashMap<String, Option<sigmacatch_input_etw_common::version_info::VersionInfo>>,
-    /// Upper bound on both caches before they are cleared.
+    /// Upper bound on each image-metadata cache (`hashes`, `signatures`,
+    /// `versions`) before it is cleared.
     cache_limit: usize,
 }
 
@@ -645,7 +646,7 @@ impl Mapper {
                 fields.as_ref(),
             )
         } else {
-            // Cloned before the two `&mut self` calls below.
+            // Cloned before the three `&mut self` calls below.
             let process_image = self
                 .cache
                 .get(&event.pid)
@@ -765,11 +766,12 @@ fn wide(field: &[u16], length: u16) -> String {
 // Async producer: the kernel sensor as an `EventProducer`.
 // ---------------------------------------------------------------------------
 
-/// True when the driver is loaded and speaks our protocol version.
+/// Pre-spawn probe: true when the driver is loaded and speaks our protocol
+/// version.
 ///
-/// This is the only place the decision is taken, so it is also the only place
-/// it can be reported: the producer is spawned *after* a `true` answer, and the
-/// messages it carries for the absent and mismatched cases could never fire.
+/// The producer is spawned only after a `true` answer; `EventCollector::run`
+/// re-opens the device and re-checks the version when it starts, logging the
+/// absent and mismatched cases if the device disappeared or changed by then.
 pub fn is_available() -> bool {
     let Some(device) = Device::open() else {
         tracing::info!("kernel sensor not loaded — driver path disabled");

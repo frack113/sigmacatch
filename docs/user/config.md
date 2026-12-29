@@ -16,7 +16,7 @@ git:
                                 # (an empty string is rejected, not treated as the default)
   ssh_key_path: null            # absolute path to an SSH private key (unset = SSH agent)
   sigma_repo_url: "git@github.com:SigmaHQ/sigma.git"   # SSH only
-  sigma_repo_path: "sigma"      # local clone path; relative paths resolve against the config dir
+  sigma_repo_path: "sigma"      # local clone path; a relative path resolves against the working directory
   offline: false                # true = zero git operations (no pull/clone/commit/push)
   contrib: false                # true = push commits to your remote fork
   working_branch: ""            # optional working branch; default sigmacatch/<YYYYMMDD>
@@ -61,7 +61,7 @@ stop_file: ".sigmacatch.stop"   # create this file to gracefully stop a continuo
 | `fork_repo_url` | `git@github.com:<author>/sigma.git` | SSH URL of your fork: push target and source of pending `sigmacatch/*` branches. Must be an SSH URL; leave the key out (or `null`) to use the default — an empty string is rejected. |
 | `ssh_key_path` | *(unset)* | Absolute path to an SSH private key (ed25519). Leave it unset (or `null`) to use the SSH agent — an empty string is not normalized to the agent and ends up as an empty `IdentityFile` line in `~/.ssh/config`. Must exist and be a file when a network op is active. `chmod 600` recommended. |
 | `sigma_repo_url` | `git@github.com:SigmaHQ/sigma.git` | SigmaHQ repository to clone/fetch. SSH only — an `https://` URL is rejected at startup. |
-| `sigma_repo_path` | `sigma` | Local clone path. Relative paths resolve against the config file's directory; must not be empty or contain `..`. |
+| `sigma_repo_path` | `sigma` | Local clone path. A relative path resolves against the process working directory; must not be empty or contain `..`. |
 | `offline` | `false` | Skip all git operations (no pull/clone/commit/push). On-disk files are used as-is (`.git` optional). **Neutralizes `contrib`** (forced to `false`). |
 | `contrib` | `false` | Push commits to your remote fork. Neutralized by `offline: true`. |
 | `working_branch` | *(unset)* | Working branch name. When empty, the default `sigmacatch/<YYYYMMDD>` branch is used. |
@@ -93,7 +93,7 @@ All filters are optional; unset means no filtering.
 | `min_status` | *(unset)* | Keep only rules whose status ranks at or above this: `unsupported` < `deprecated` < `experimental` < `test` < `stable`. |
 | `min_level` | *(unset)* | Keep only rules whose level ranks at or above this: `informational` < `low` < `medium` < `high` < `critical`. |
 | `author` | *(unset)* | Keep only rules authored by this author (normalized). |
-| `max_rule_size` | `1048576` | Reject rules whose YAML exceeds this many bytes. Range 1024..10485760 (10MB). |
+| `max_rule_size` | `1048576` | Intended byte bound on a rule's YAML. Range 1024..10485760 (10MB); validated by config but not yet enforced by the rule filter. |
 
 > On Linux, set `product: linux` or leave the key out so the collector default applies. The
 > key counts as explicit as soon as it is present: `product: ""` disables the product filter

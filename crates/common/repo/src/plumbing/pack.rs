@@ -291,7 +291,7 @@ pub(crate) fn pack_loose_objects(git_dir: &Path) -> Result<()> {
 
     info!("Packing {} loose objects into a binary pack", loose.len());
 
-    let (pack_data, mut offsets) = build_pack_data(&odb, &loose)?;
+    let (pack_data, offsets) = build_pack_data(&odb, &loose)?;
 
     // The pack trailer (SHA-1) is the last 20 bytes of pack_data
     let trailer_start = pack_data.len() - 20;
@@ -310,9 +310,6 @@ pub(crate) fn pack_loose_objects(git_dir: &Path) -> Result<()> {
 
     std::fs::write(&pack_path, &pack_data)?;
     write_v2_index(&idx_path, &offsets, pack_checksum)?;
-
-    // Sort offsets by OID (should already be sorted, but be explicit for the index)
-    offsets.sort_by(|a, b| a.oid.as_bytes().cmp(b.oid.as_bytes()));
 
     let mut deleted = 0usize;
     for entry in &loose {
@@ -449,12 +446,11 @@ mod tests {
         );
     }
 
-    /// Offsets >= 2^31 must be encoded via the large-offset table, not as raw
-    /// 4-byte values. This regression test verifies the index format is correct
-    /// by checking that the offset table entry has the high bit set and the
-    /// large-offset table contains the full 8-byte value.
+    /// The written pack index has a v2 header, a fanout table and room for the
+    /// offset table plus the two trailing checksums. The repo is tiny, so no
+    /// large-offset table entries are produced.
     #[test]
-    fn test_pack_v2_index_large_offsets() {
+    fn test_pack_v2_index_layout() {
         let tmp = tempdir().unwrap();
         let (git_dir, _odb) = make_committed_repo(&tmp);
         pack_loose_objects(&git_dir).unwrap();

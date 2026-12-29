@@ -106,7 +106,8 @@ resolved:
   platform and the inputs are in `sources`.
 - `rules.loaded` is the set actually loaded into the engine; `candidates` is the
   total before any filter, the existing-data skip included
-  (`candidates == loaded + filtered + existing_skipped`); `existing_skipped` is
+  (`candidates == loaded + filtered + existing_skipped`, except an internal
+  base rule dropped as an orphan, which no bucket counts); `existing_skipped` is
   what already had regression data; `filtered` collapses the
   product/status/level/author filters; `parse_failed` and `engine_skipped` are
   the silent coverage losses (a rule file that did not parse, a rule the engine
@@ -135,7 +136,8 @@ resolved:
   `rules.retired` and `regression.files_written` are per cycle; `rules.active`
   is the rule set still evaluated after retirement. `events.received` counts
   every event taken from the fan-in channel, the dropped ones included;
-  `events.dropped` counts those that arrived while a generation was running. `process.cpu_*` is read
+  `events.dropped` counts those that arrived while a generation was running
+  (the loop awaits generation inline today, so it stays 0). `process.cpu_*` is read
   from `getrusage` on Unix and `GetProcessTimes` on Windows (milliseconds);
   `rss_peak_bytes` from `ru_maxrss` (KiB on Linux, bytes on macOS, normalised)
   and `GetProcessMemoryInfo` on Windows.

@@ -15,8 +15,9 @@ use tokio::task::JoinSet;
 ///
 /// Every source runs in its own task. A source that fails is logged with its
 /// name as soon as it stops, and the others keep running; the fan-in fails
-/// only when no source is left — every one of them failed, or there was none
-/// to start. Dropping or aborting the fan-in aborts every source.
+/// only when every source failed (or there was none to start) — a mix of
+/// successes and failures returns `Ok`. Dropping or aborting the fan-in aborts
+/// every source.
 pub struct FanIn(Vec<(&'static str, Box<dyn EventProducer>)>);
 
 impl FanIn {

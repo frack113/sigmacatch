@@ -38,16 +38,16 @@ pub use sigmacatch_input_evtx as evtx;
 // call site unchanged; each crate is empty off Linux.
 #[cfg(all(target_os = "linux", feature = "auditd"))]
 pub use sigmacatch_input_auditd as auditd;
-#[cfg(all(target_os = "linux", feature = "builtin"))]
-pub use sigmacatch_input_syslog as syslog;
-// Test hook, publicly reachable so integration tests can arm the injected
-// tail timing / READY barrier through the collector constructors.
 #[cfg(all(target_os = "linux", feature = "ebpf"))]
 pub use sigmacatch_input_ebpf::ebpf;
+#[cfg(all(target_os = "linux", feature = "builtin"))]
+pub use sigmacatch_input_syslog as syslog;
 #[cfg(all(target_os = "linux", feature = "sysmon"))]
 pub use sigmacatch_input_sysmon as sysmon;
 #[cfg(all(target_os = "linux", feature = "sysmon"))]
 pub use sigmacatch_input_sysmon::sysmon_parse;
+// Test hook, publicly reachable so integration tests can arm the injected
+// tail timing / READY barrier through the collector constructors.
 #[cfg(all(
     target_os = "linux",
     any(feature = "auditd", feature = "builtin", feature = "sysmon")

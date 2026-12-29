@@ -53,7 +53,9 @@ pub struct GitConfig {
     /// SSH URL of your fork (push target, and source of pending `sigmacatch/*`
     /// branches). When unset, defaults to `git@github.com:<author>/sigma.git`.
     pub fork_repo_url: Option<String>,
-    /// Path to SSH private key (optional). If empty, uses default SSH agent.
+    /// Path to SSH private key (optional). Unset or `null` uses the default SSH
+    /// agent; an empty string is not normalized (it ends up as an empty
+    /// `IdentityFile` in the generated ssh config).
     pub ssh_key_path: Option<String>,
     /// Sigma repository URL to clone/fetch from. SSH only.
     #[serde(default = "default_sigma_repo_url")]
@@ -516,7 +518,7 @@ impl<'de> Deserialize<'de> for PlaceholderConfig {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
-    /// Logging setup (levels, file rotation).
+    /// Logging setup (file log level).
     pub log: LogConfig,
     /// Rule-loading filters.
     #[serde(default)]
@@ -524,7 +526,7 @@ pub struct Config {
     /// Git/fork/contrib behaviour.
     #[serde(default)]
     pub git: GitConfig,
-    /// Event collection backend: `winevt`.
+    /// Regression data generation settings.
     #[serde(default)]
     pub regression: RegressionConfig,
     /// Detection-engine prefilter toggles.
@@ -944,8 +946,8 @@ impl Config {
 
     fn validate_sigma_repo_path(&self) -> Result<()> {
         // Validate sigma_repo_path — reject empty and path traversal. Absolute
-        // (full) paths are allowed; consumers resolve relative paths against
-        // the config file's directory.
+        // (full) paths are allowed; a relative path resolves against the
+        // process working directory.
         if self.git.sigma_repo_path.trim().is_empty() {
             return Err(ConfigError::Invalid(format!(
                 "config: 'git.sigma_repo_path' must not be empty, got {:?}",

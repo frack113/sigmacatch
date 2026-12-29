@@ -487,14 +487,12 @@ fn write_evtx_winevt(_xml: &str, channel: &str, _rid: u64, _path: &Path) -> Resu
 }
 
 /// Write a synthesized single-record EVTX from the event XML (pure-Rust
-/// writer) with lightweight structural validation. Unlike the live-log
-/// export, no retry: the writer is deterministic (same XML → same output),
-/// so an identical retry would fail identically.
+/// writer) with structural validation. Unlike the live-log export, no retry:
+/// the writer is deterministic (same XML → same output), so an identical
+/// retry would fail identically.
 ///
-/// Validation is a fast header check (magic + minimum size) rather than a
-/// full re-parse — the writer is well-tested and deterministic, so a
-/// structural check catches the failure modes that matter (truncated write,
-/// wrong format) without the cost of `EvtxParser::from_path`.
+/// Validation re-parses the written file record by record
+/// (`validate_evtx_structure`), catching a truncated write or a wrong format.
 fn write_evtx_pure_rust(xml: &str, channel: &str, rid: u64, path: &Path) -> Result<()> {
     let path = sigmacatch_core::regression::long_path(path);
 

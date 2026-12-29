@@ -58,7 +58,8 @@ pub(crate) struct RuleInfo {
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct Hit {
     pub(crate) rule: RuleInfo,
-    /// `under_test` or `overlap`.
+    /// `under_test`, `overlap` or `match` (a corpus rule matched by its own
+    /// entry in `--all-entries` mode).
     pub(crate) role: &'static str,
     pub(crate) hits: usize,
     pub(crate) events: usize,
@@ -70,8 +71,10 @@ pub(crate) struct Hit {
 /// One regression entry and the rules the replay hits on it.
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct EntryReport {
-    /// `pr_sample` (the proposed rule's sample replayed against the corpus) or
-    /// `corpus_sample` (the proposed rule replayed against a corpus sample).
+    /// `pr_sample` (the proposed rule's sample replayed against the corpus),
+    /// `corpus_sample` (the proposed rule replayed against a corpus sample) or
+    /// `corpus_entry` (a corpus sample replayed against the corpus in
+    /// `--all-entries` mode).
     pub(crate) direction: &'static str,
     pub(crate) regression_data: String,
     pub(crate) total_events: usize,
@@ -101,7 +104,8 @@ pub(crate) fn display_path(path: &Path) -> String {
 }
 
 /// The Markdown rendering: one section per regression entry and a table of
-/// the rules hit on it, followed by the matched fields that prove each hit.
+/// the rules hit on it, followed by the matched fields that prove each hit
+/// when the replay recorded them (raw-JSON replays show `none recorded`).
 pub(crate) fn markdown(report: &Report) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "# overlapdata-check {}\n", report.version);

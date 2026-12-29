@@ -2,10 +2,11 @@
 // SPDX-FileCopyrightText: 2026 sigmacatch contributors
 
 //! Two-layer tracing subscriber:
-//! - **stderr**: human-readable format (level + message), info level by default
+//! - **stderr**: human-readable format (level + message), `info` when `verbose`
+//!   is set and `error` otherwise (unless `RUST_LOG` overrides it)
 //! - **file**: structured format (module, file, line), configurable level
 //!
-//! Lives in `sigmacatch-runner` (AD-4): the shared run loop calls `init` with
+//! Lives in `sigmacatch-core`: the shared run loop calls `init` with
 //! the parsed `Config` and the CLI `verbose` flag, and the `--evtx` one-shot
 //! input path does the same. The returned `WorkerGuard` must be kept
 //! alive for the lifetime of the process to flush the non-blocking file writer.
@@ -42,7 +43,7 @@ pub enum LoggerError {
     RollingAppender(#[from] InitError),
 }
 
-/// Initialise les deux couches de logging : stderr lisible + fichier structuré.
+/// Initialise both logging layers: readable stderr + structured file.
 /// When `verbose` is false, stderr only shows `error` level messages.
 pub fn init(config: &Config, verbose: bool) -> Result<WorkerGuard, LoggerError> {
     let log_dir = PathBuf::from("logs");

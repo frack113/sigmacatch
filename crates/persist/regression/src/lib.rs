@@ -275,12 +275,15 @@ impl SigmahqRegression {
     }
 
     /// Record a match: write/refresh the rule's regression data. Returns the
-    /// written relative paths, or `None` when retired/blocked/no output dir.
+    /// written relative paths, or `None` when capture is skipped or refused
+    /// (retired, blocked, no output dir, nil rule id, an entry already owned
+    /// or unreadable, or a generation failure).
     ///
     /// A correlation alert (`alert.is_correlation()`) takes the separate
     /// correlation path: one data file per Path, `path` as a list in
-    /// `info.yml`, and `match_count: 1`. It returns `Some` with no path when
-    /// the correlation's entry is already complete on disk.
+    /// `info.yml` when there are several files (a scalar string for one), and
+    /// `match_count: 1`. It returns `Some` with no path when the correlation's
+    /// entry is already complete on disk.
     pub fn add(&mut self, alert: &Alert) -> Option<Vec<String>> {
         if alert.is_correlation() {
             return self.add_correlation(alert);

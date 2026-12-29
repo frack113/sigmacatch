@@ -77,8 +77,9 @@ pub struct Pipeline {
 /// `sigmacatch/<date>`; remote checks, repo + regression state).
 ///
 /// Single source of truth for the bootstrap sequence shared by the continuous
-/// runner (`run`) and the one-shot `--evtx` input (AD-6). Returns the
-/// configured repo, the derived branch name and the loaded regression handler;
+/// runner and the one-shot `--evtx` input, both through `run_with_cli` (AD-6).
+/// Returns the configured repo, the derived branch name and the regression
+/// handler;
 /// the caller still applies its own regression configuration (author, format,
 /// skip handling, …) and owns the resolved `sigma_repo_path`.
 pub async fn bootstrap_repo_regression(
@@ -182,7 +183,8 @@ pub async fn run_with_cli<C: CollectorKind>(
     config.apply_collector_product_default(kind.rule_product());
 
     if cli.dry_run {
-        // Before logger init: dry-run must leave zero on-disk state, not even logs/.
+        // Before logger init: dry-run must leave zero on-disk state, not even
+        // logs/ — except the `--hir-cache` file when one is passed.
         return run_dry(&config);
     }
 
@@ -468,7 +470,8 @@ fn run_dry(config: &Config) -> Result<()> {
 
     // Honour the HIR cache like the real run path does, so a dry-run exercises
     // the cache instead of always recompiling. A cache that loads cleanly is
-    // itself a validation; a rejected one is reported and recompiled.
+    // itself a validation; a rejected one is recompiled (its warning is only
+    // logged once the logger is initialised, which the dry path runs before).
     let hir_cache_path: Option<PathBuf> = config.hir_cache.as_ref().map(PathBuf::from);
     let engine = DetectionEngine::new_with_correlation_options(
         &rules,
@@ -573,19 +576,20 @@ fn run_dry(config: &Config) -> Result<()> {
     Ok(())
 }
 
+/// Outcome of [`upload_regression`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PushStatus {
+    /// A push was attempted (contrib enabled and the branch not yet pushed).
+    Pushed,
+    /// No push happened: empty batch, contrib disabled, or already pushed.
+    CommittedOnly,
+}
+
 /// Commit + push regression data rule by rule. On push failure the local branch
 /// is rolled back to its pre-batch tip so an orphaned local commit cannot
 /// diverge from the remote (which would cause `RejectNonFastForward` on the
 /// next run). The generated files remain on disk and are regenerated at next
 /// startup; without contrib the commits stay local.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PushStatus {
-    /// Branch was pushed to remote.
-    Pushed,
-    /// Only local commits were made (no push).
-    CommittedOnly,
-}
-
 fn upload_regression(
     sigma_repo: &SigmaRepo,
     batches: Vec<(Uuid, Vec<String>)>,

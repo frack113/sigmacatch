@@ -10,10 +10,11 @@
 //! partial prefix is layout-compatible, and the `FLT_PARAMETERS` union only
 //! needs the members we dereference.
 //!
-//! Coverage: `IRP_MJ_CREATE` (EID 11, and EID 17 on the named-pipe volume),
-//! `IRP_MJ_SET_INFORMATION` (EID 2 creation time, 23 delete, 503 rename, 506
-//! truncate), `IRP_MJ_SET_SECURITY` (EID 504/505) and `IRP_MJ_READ` (EID 9,
-//! raw volume reads).
+//! Coverage: `IRP_MJ_CREATE` (EID 11, EID 509 open-for-write, EID 15 stream,
+//! EID 18 on the NPFS volume), `IRP_MJ_CREATE_NAMED_PIPE` (EID 17),
+//! `IRP_MJ_SET_INFORMATION` (EID 2 creation time, 23/26 delete, 503 rename,
+//! 506 truncate), `IRP_MJ_SET_SECURITY` (EID 504/505), `IRP_MJ_READ` (EID 9,
+//! raw volume reads) and `IRP_MJ_WRITE` (EID 510).
 
 use wdk_sys::ntddk::PsGetCurrentProcessId;
 use wdk_sys::{
@@ -176,8 +177,9 @@ struct FltRelatedObjects {
     transaction: *mut core::ffi::c_void,
 }
 
-/// `FILE_BASIC_INFORMATION`. When *setting* it, `ChangeTime` carries the new
-/// creation time (the other three times are ignored by the file systems).
+/// `FILE_BASIC_INFORMATION`. When *setting* it, `CreationTime` carries the new
+/// creation time; `ChangeTime` is the metadata-change stamp (a kernel-set
+/// `ChangeTime` is not a creation-time change).
 #[repr(C)]
 #[derive(Clone, Copy)]
 #[allow(dead_code)]
@@ -914,8 +916,9 @@ unsafe fn push_named_values(
 /// `IRP_MJ_SET_INFORMATION` post-op: truncate (506).
 ///
 /// Renames and deletes are reported from the pre-op, see
-/// [`pre_set_information`]: there the file object still carries the name. This
-/// post-op only runs for the classes that survive the pre-op.
+/// [`pre_set_information`]: there the file object still carries the name. The
+/// pre-op requests this post-op for every SetInformation class; only the
+/// end-of-file class (truncate) emits an event here.
 unsafe extern "C" fn post_set_information(
     data: *mut FltCallbackData,
     flt_objects: *mut core::ffi::c_void,
@@ -1210,7 +1213,7 @@ fn has_stream(name: &UNICODE_STRING) -> bool {
     false
 }
 
-/// Current time in whole seconds, or 0 when the clock cannot be read.
+/// Current time in whole seconds.
 fn current_second() -> i64 {
     let mut now = wdk_sys::LARGE_INTEGER::default();
     // SAFETY: the call only reads the clock.

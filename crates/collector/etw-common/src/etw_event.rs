@@ -111,11 +111,11 @@ pub struct Property {
 pub enum PropertyValue {
     /// UTF-16 or ANSI string. Arrays of strings are joined with `;`.
     Str(String),
-    /// Signed integer (INT8/16/32/64, FLOAT/DOUBLE rounded).
+    /// Signed integer (INT8/16/32/64; FLOAT/DOUBLE truncated toward zero).
     Int(i64),
-    /// Unsigned integer (UINT8/16/32/64, PORT, POINTER).
+    /// Unsigned integer (UINT8/16/32/64, PORT).
     UInt(u64),
-    /// Integer formatted as hexadecimal (HEXINT32/HEXINT64).
+    /// Integer formatted as hexadecimal (HEXINT32/HEXINT64, POINTER).
     Hex(u64),
     /// BOOLEAN.
     Bool(bool),

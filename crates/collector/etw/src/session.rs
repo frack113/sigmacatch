@@ -72,13 +72,14 @@ pub struct ProviderSpec {
 
 /// `Microsoft-Windows-Kernel-Process`: process starts/stops and image loads.
 ///
-/// Measured on Windows 11 (see `docs/dev/etw-collector.md`): filtering this
-/// provider by keyword — even by its own manifest keywords, `0x10 | 0x40` —
-/// silently drops every `ProcessStart`/`ProcessStop`, while `ImageLoad` keeps
-/// flowing. The subscription therefore leaves keyword filtering off and the
-/// routing layer drops the verbose `ThreadStart`/`ImageLoad` ids it does not
-/// need. Level must be `Verbose` for the same reason: at `Informational` the
-/// process lifecycle events are not delivered at all.
+/// Measured on Windows 11 for this process-session subscription (see
+/// `docs/dev/windows/etw.md`): filtering this provider by keyword — even by
+/// its own manifest keywords, `0x10 | 0x40` — silently drops every
+/// `ProcessStart`/`ProcessStop`, while `ImageLoad` keeps flowing. The
+/// subscription therefore leaves keyword filtering off and the routing layer
+/// drops the verbose `ThreadStart`/`ImageLoad` ids it does not need. Level
+/// must be `Verbose` for the same reason: at `Informational` the process
+/// lifecycle events are not delivered at all.
 pub const KERNEL_PROCESS: ProviderSpec = ProviderSpec {
     name: "Microsoft-Windows-Kernel-Process",
     guid: GUID::from_u128(0x22fb2cd6_0e7b_422b_a0c7_2fad1fd0e716),
@@ -222,7 +223,8 @@ pub struct SessionStats {
 
 /// A realtime trace session, owned by this process.
 pub struct TraceSession {
-    /// Session name, kept alive because the properties blob points into it.
+    /// Session name passed to `ControlTraceW` (also copied into the
+    /// properties blob at `LoggerNameOffset`).
     name: Vec<u16>,
     /// `EVENT_TRACE_PROPERTIES` followed by the name, as UTF-16, in an 8-byte
     /// aligned allocation. `ControlTraceW` needs the same blob back.

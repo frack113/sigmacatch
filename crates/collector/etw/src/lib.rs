@@ -6,12 +6,13 @@
 //! The analogue of `sigmacatch-input-ebpf` on Linux: a realtime trace session feeds
 //! kernel providers straight to `sigmacatch_input_etw_common::etw_event::decode`, with no Sysmon
 //! installed and no kernel driver. Two sessions are used, on the reference
-//! implementation's findings (see `docs/dev/etw-collector.md`):
+//! implementation's findings (see `docs/dev/windows/etw.md`):
 //!
-//! - a small-buffer **process session** (`Microsoft-Windows-Kernel-Process`)
-//!   so short-lived processes are delivered before they exit;
-//! - a larger-buffer **main session** for network, file, registry and DNS
-//!   traffic, which is bursty but not latency-sensitive.
+//! - a low-latency **process session** (`Microsoft-Windows-Kernel-Process`),
+//!   with a deep buffer pool (128–256 buffers), so short-lived processes are
+//!   delivered before they exit;
+//! - a **main session** for network, DNS, registry, WMI and image/driver
+//!   unload traffic, with a smaller pool (40–160 buffers).
 //!
 //! The fields the manifest providers do not publish (process `CommandLine`
 //! and user) are read from the live process (`NtQueryInformationProcess` and
@@ -55,8 +56,9 @@ const POLL_INTERVAL_MS: u64 = 50;
 ///
 /// [`new`](Self::new) owns both the process source (EID 1) and the main
 /// session; the kernel sensor supersedes the former, while
-/// [`main_only`](Self::main_only) keeps the network/DNS events flowing next
-/// to it. See the `windows` orchestrator in `sigmacatch`.
+/// [`main_only`](Self::main_only) keeps the main-session events (network, DNS,
+/// registry, WMI, image/driver unloads) flowing next to it. See the `windows`
+/// orchestrator in `sigmacatch`.
 pub struct EventCollector {
     /// Whether this instance also runs the process session (the fallback when
     /// the kernel sensor is absent).
@@ -193,9 +195,10 @@ impl sigmacatch_core::types::EventProducer for EventCollector {
         };
 
         // The main session routes the Sysmon events user-mode ETW can produce
-        // (network, DNS). Next to the process session it is optional: a failure
-        // there must not kill the process path. In `main_only` mode it is the
-        // whole source, so its failure fails the collector.
+        // (network, DNS, registry, WMI, image/driver unloads). Next to the
+        // process session it is optional: a failure there must not kill the
+        // process path. In `main_only` mode it is the whole source, so its
+        // failure fails the collector.
         let main = match TraceSession::start(MAIN_SESSION_NAME, SessionConfig::MAIN) {
             Ok(session) => {
                 let router = std::sync::Arc::clone(&router);

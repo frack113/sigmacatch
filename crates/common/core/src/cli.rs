@@ -804,8 +804,6 @@ mod tests {
         assert_eq!(config.author, Some("frack113".to_string()));
     }
 
-    // The filter-vs-ground-truth assertions live in `src/regression/mod.rs`.
-
     #[test]
     fn test_format_technique_tag_only_uppercases_technique_prefix() {
         assert_eq!(format_technique_tag("t1003.003".into()), "T1003.003");

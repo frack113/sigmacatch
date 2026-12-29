@@ -5,7 +5,7 @@
 //!
 //! # API
 //! - `EventCollector::new(channels)` → creates collector for specified channels
-//! - Implements `EventProducer` trait — calls `run(tx)` to collect and send events
+//! - Implements `EventProducer` trait — calls `run(tx, stop)` to collect and send events
 
 use std::sync::Arc;
 
@@ -50,7 +50,7 @@ const IDLE_LOG_INTERVAL_SECS: u64 = 60;
 /// Multi-channel Windows Event Log collector.
 ///
 /// Spawns one task per channel. Each task continuously polls for new events
-/// via the Winevt API until the receiver is dropped.
+/// via the Winevt API until `stop` is set or the receiver is dropped.
 pub struct EventCollector {
     channels: Vec<String>,
 }
