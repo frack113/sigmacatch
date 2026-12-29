@@ -19,6 +19,15 @@ list is the current intent, not a commitment.
   double count of evtx-sigma-checker, an upstream decision. Measured parity
   is in
   [regressiondata-check](user/regressiondata-check.md#parity-with-the-sigmahq-runner).
+- [issue #260](https://github.com/frack113/sigmacatch/issues/260) — Replay
+  macOS JSON samples in `regressiondata-check`: they currently fall back to the
+  Windows logsource, and no macOS entry is replayed in CI.
+- [issue #262](https://github.com/frack113/sigmacatch/issues/262) — Upstream
+  the correlation regression-data format (`path` as a list) and include
+  correlation entries in automatic PRs.
+- [issue #261](https://github.com/frack113/sigmacatch/issues/261) — Report
+  regression-data coverage across every sample format: `list-rules --coverage`
+  counts `.evtx` only, and the "rule with no entry" audit has no tool.
 
 ## Sigma specification
 
@@ -27,7 +36,6 @@ list is the current intent, not a commitment.
   the upstream v2.2.0 correlation changes
   ([#196](https://github.com/SigmaHQ/sigma-specification/pull/196),
   [#205](https://github.com/SigmaHQ/sigma-specification/pull/205)).
-  `detection.timeframe` stays ignored.
 - [issue #256](https://github.com/frack113/sigmacatch/issues/256) — Apply
   global filter rules: `filter:` documents are dropped, counted and warned
   about (zero in the corpus today), not applied. The regression-data side
@@ -48,9 +56,26 @@ list is the current intent, not a commitment.
 
 ## Distribution
 
-- The Windows release executables stay unsigned
-  ([issue #212](https://github.com/frack113/sigmacatch/issues/212), closed):
-  SignPath Foundation declined the application for lack of public visibility
-  and no paid certificate is used. The download path documents the SmartScreen
-  prompt ([Code signing](dev/build.md#code-signing)); a reapplication is a new
-  issue once adoption grows.
+- [issue #259](https://github.com/frack113/sigmacatch/issues/259) — Decide
+  macOS release signing and notarization, or document the Gatekeeper prompt as
+  SmartScreen is documented for Windows.
+
+Decision on record
+([issue #212](https://github.com/frack113/sigmacatch/issues/212), closed): the
+Windows release executables stay unsigned — SignPath Foundation declined the
+application for lack of public visibility and no paid certificate is used. The
+download path documents the SmartScreen prompt
+([Code signing](dev/build.md#code-signing)); a reapplication is a new issue
+once adoption grows.
+
+## CI and testing
+
+- [issue #265](https://github.com/frack113/sigmacatch/issues/265) — Fuzz the
+  untrusted-input parsers (EVTX, event XML, syslog, audit) that the security
+  policy puts in scope.
+- [issue #264](https://github.com/frack113/sigmacatch/issues/264) — Automate
+  live collector smoke tests on the test VMs; the launch scripts live with the
+  maintainer today.
+- [issue #263](https://github.com/frack113/sigmacatch/issues/263) — Adopt an
+  Archify code-analysis baseline in CI
+  ([Code analysis](dev/code-analysis.md)).
