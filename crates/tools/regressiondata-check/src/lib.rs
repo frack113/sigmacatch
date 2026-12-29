@@ -45,7 +45,7 @@ use sigmacatch_core::regression::info::InfoYml;
 use sigmacatch_core::regression::list_candidates;
 use sigmacatch_core::regression::load_candidates;
 use sigmacatch_core::regression::logtype::SIGMA_SPEC_TYPES;
-use sigmacatch_core::rule::SigmahqRules;
+use sigmacatch_core::rule::{SigmahqRules, SourceDigests};
 use sigmacatch_detection::DetectionEngine;
 use sigmacatch_output_regression::SigmahqRegression;
 use uuid::Uuid;
@@ -147,8 +147,15 @@ pub fn run(args: Vec<String>) -> anyhow::Result<std::process::ExitCode> {
     // root when relative, like the upstream workflow's `--rules-paths rules
     // rules-emerging-threats rules-threat-hunting`. Without it, every `rules*`
     // directory under the root is loaded, as before.
+    // A HIR cache key is the only consumer of the per-file digests: skip the
+    // hashing when no cache is configured.
+    let digests = if hir_cache_path.is_some() {
+        SourceDigests::Load
+    } else {
+        SourceDigests::Skip
+    };
     let rules = if rules_dirs.is_empty() {
-        SigmahqRules::new_from_path_with_correlations(&sigma_path, correlation_config)?
+        SigmahqRules::new_from_path_with_options(&sigma_path, correlation_config, digests)?
     } else {
         let dirs: Vec<PathBuf> = rules_dirs
             .iter()
@@ -164,7 +171,7 @@ pub fn run(args: Vec<String>) -> anyhow::Result<std::process::ExitCode> {
             eprintln!("--rules: not a directory: {}", display_path(missing));
             return Ok(std::process::ExitCode::from(1));
         }
-        SigmahqRules::new_from_dirs_with_correlations(&dirs, correlation_config)?
+        SigmahqRules::new_from_dirs_with_options(&dirs, correlation_config, digests)?
     };
 
     // A rule that fails to parse never enters the set, so its regression entry

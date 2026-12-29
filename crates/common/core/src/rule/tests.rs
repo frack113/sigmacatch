@@ -1474,6 +1474,12 @@ fn subset_keeps_named_rules_and_correlation_base_rules() {
     );
     assert_eq!(subset.stats().rules_loaded, 1);
     assert_eq!(subset.stats().correlations_loaded, 1);
+    assert_eq!(
+        subset.stats().rules_filtered_product,
+        0,
+        "subset counts describe the subset, not the full tree"
+    );
+    assert_eq!(subset.stats().correlation_rules_skipped_deadman, 0);
 
     // A plain rule is selected by its own id, and the correlations are dropped.
     let plain: HashSet<Uuid> = [other_id].into_iter().collect();
@@ -1483,4 +1489,71 @@ fn subset_keeps_named_rules_and_correlation_base_rules() {
     assert!(plain_subset.correlations().is_empty());
     assert!(plain_subset.get_rule_path(&other_id).is_some());
     assert_ne!(plain_subset.fingerprint(), subset.fingerprint());
+}
+
+/// The parallel loader merges its parse batches in walk order: the first file
+/// declaring a rule id wins, even when the duplicate and a later declaration
+/// land in different batches and explicit directories.
+#[test]
+fn parallel_load_keeps_the_first_duplicate_across_batches() {
+    let tmp = tempfile::tempdir().unwrap();
+    let first = tmp.path().join("first");
+    let second = tmp.path().join("second");
+    fs::create_dir_all(&first).unwrap();
+    fs::create_dir_all(&second).unwrap();
+    // Fill the first batch completely: the second directory's file is parsed in
+    // the next batch, so a reversed batch merge would let it win.
+    for i in 0..super::load::PARSE_BATCH - 1 {
+        let rule = format!(
+            "title: Filler {i}\nid: 00000000-0000-4000-8000-{i:012}\nstatus: test\n\
+             level: low\nlogsource:\n  product: windows\ndetection:\n  selection:\n    \
+             event_id: 1\n  condition: selection\n"
+        );
+        fs::write(first.join(format!("f{i:03}.yml")), rule).unwrap();
+    }
+    let duplicate_first = MINIMAL_RULE.replace("title: Test Rule", "title: First Wins");
+    let duplicate_second = MINIMAL_RULE.replace("title: Test Rule", "title: Second Loses");
+    fs::write(first.join("z_dup.yml"), &duplicate_first).unwrap();
+    fs::write(second.join("a_dup.yml"), &duplicate_second).unwrap();
+
+    let set = SigmahqRules::new_from_dirs_with_correlations(
+        &[first, second],
+        CorrelationLoadConfig::default(),
+    )
+    .unwrap();
+    let id = Uuid::parse_str("11111111-1111-1111-1111-111111111111").unwrap();
+    assert_eq!(set.get(&id).unwrap().title, "First Wins");
+    assert_eq!(set.len(), super::load::PARSE_BATCH);
+}
+
+/// A base rule named by a kept correlation travels with it even when its own
+/// id is not a UUID: only rules named by an entry are matched by UUID.
+#[test]
+fn subset_keeps_a_base_rule_referenced_by_name_without_uuid_id() {
+    const NAMED_BASE: &str = "title: Named Base\nid: base-without-uuid\nname: rule_a\n\
+        status: stable\nlevel: low\nlogsource:\n  product: windows\ndetection:\n  \
+        selection:\n    event_id: 1\n  condition: selection\n";
+    const CORRELATION: &str = "title: Correlated\nid: 55555555-5555-4555-8555-555555555555\n\
+        status: experimental\ncorrelation:\n  type: event_count\n  rules:\n    - rule_a\n  \
+        timespan: 5m\n  condition:\n    gte: 2\n";
+    let tmp = tempfile::tempdir().unwrap();
+    let rules_dir = tmp.path().join("sigma").join("rules");
+    fs::create_dir_all(&rules_dir).unwrap();
+    write_rules(
+        &rules_dir,
+        &[("base.yml", NAMED_BASE), ("corr.yml", CORRELATION)],
+    );
+    let set = SigmahqRules::new_from_path_with_correlations(
+        &tmp.path().join("sigma"),
+        enabled_correlations(),
+    )
+    .unwrap();
+    assert_eq!(set.len(), 1);
+    assert_eq!(set.correlations().len(), 1);
+
+    let corr_id = Uuid::parse_str("55555555-5555-4555-8555-555555555555").unwrap();
+    let ids: HashSet<Uuid> = [corr_id].into_iter().collect();
+    let subset = set.subset(&ids);
+    assert_eq!(subset.len(), 1, "name-referenced base rule kept");
+    assert_eq!(subset.correlations().len(), 1);
 }

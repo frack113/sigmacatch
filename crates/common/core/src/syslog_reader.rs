@@ -232,4 +232,31 @@ mod tests {
         assert!(parse_syslog_lines(raw, None).is_none());
         assert!(parse_syslog_lines(b"\n", None).is_none());
     }
+
+    /// Replay events keep the detection view and the dateless-line time
+    /// reconstruction, without the raw JSON copy.
+    #[test]
+    fn replay_syslog_events_keep_view_and_time() {
+        let raw = b"May 11 14:23:33 host sshd[1]: Failed password for root\n\
+                    May 11 14:23:34 host sysmon: <Event><System><EventID>1</EventID>\
+                    <Channel>Linux-Sysmon/Operational</Channel><TimeCreated SystemTime=\"2026-05-11T14:23:34Z\"/>\
+                    </System></Event>\n";
+        let full = parse_syslog_lines(raw, Some("auth")).unwrap();
+        let replay = parse_syslog_lines_replay(raw, Some("auth")).unwrap();
+        assert_eq!(full.len(), replay.len());
+        let reference = 1_800_000_000;
+        for (full, replay) in full.iter().zip(&replay) {
+            assert_eq!(full.event_json, replay.event_json);
+            assert_eq!(
+                full.replay_event_time(reference),
+                replay.replay_event_time(reference)
+            );
+            assert_eq!(*replay.event_json_raw, Value::Null);
+        }
+        assert_eq!(
+            replay[0].event_raw.as_ref(),
+            b"May 11 14:23:33 host sshd[1]: Failed password for root\n",
+            "a dateless line keeps the line its time is read from"
+        );
+    }
 }

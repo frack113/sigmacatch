@@ -602,6 +602,18 @@ fn pr_sample_overlap(
                 failed.len()
             ));
         }
+        // A skipped rule under test is an error, not a corpus candidate
+        // warning: tell it apart by its source path.
+        if let Some(rule) = engine
+            .skipped_rules()
+            .iter()
+            .find(|rule| rule.path.as_deref() == Some(proposed_path))
+        {
+            bail!(
+                "the rule under test was skipped (unresolved |expand placeholder): {}",
+                rule.title
+            );
+        }
         if !engine.skipped_rules().is_empty() {
             warnings.push(format!(
                 "{} candidate rule(s) were skipped (unresolved |expand placeholder) and were \
@@ -663,8 +675,11 @@ fn corpus_sample_overlaps(
             failed.len()
         );
     }
-    if !engine.skipped_rules().is_empty() {
-        bail!("the rule under test was skipped (unresolved |expand placeholder)");
+    if let Some(rule) = engine.skipped_rules().first() {
+        bail!(
+            "the rule under test was skipped (unresolved |expand placeholder): {}",
+            rule.title
+        );
     }
 
     let regression_dir = corpus.join("regression_data");

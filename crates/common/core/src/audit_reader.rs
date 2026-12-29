@@ -110,9 +110,15 @@ impl EventGrouper {
             Some((first, _)) if first.id != record.id => self.flush(),
             _ => Vec::new(),
         };
-        let start = self.lines.len();
-        self.lines.extend_from_slice(line);
-        self.records.push((record, start..self.lines.len()));
+        if self.view == EventView::Full {
+            let start = self.lines.len();
+            self.lines.extend_from_slice(line);
+            self.records.push((record, start..self.lines.len()));
+        } else {
+            // A replay event never carries the group's lines: no buffer, no
+            // copy, no span to keep.
+            self.records.push((record, 0..0));
+        }
         Ok(events)
     }
 

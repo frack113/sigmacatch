@@ -1462,3 +1462,29 @@ fn json_classification_keys_on_provider_not_on_the_event_wrapper() {
         "windows"
     );
 }
+
+/// The production path hands the layout check the loader's raw text: the check
+/// uses it instead of reading the file again.
+#[test]
+fn validate_yaml_indentation_uses_the_loaded_raw_text() {
+    let tmp = fresh_tmp("regressiondata-check-test-yaml-indent-raw");
+    let reg_dir = tmp.join("sigma").join("regression_data");
+    let dir = reg_dir.join("rules").join("test");
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("info.yml");
+    let good = "id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\ndescription: test\ndate: 2026-01-01\nauthor: test\nrules:\n    - id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\ntest_cases:\n    - name: test\n      type: json\n      path: x.json\n";
+    fs::write(&path, good).unwrap();
+    let regression = SigmahqRegression::new_from_path(&reg_dir).unwrap();
+    let mut raw_info = HashMap::new();
+    raw_info.insert(path.clone(), good.to_string());
+    assert_eq!(validate_yaml_indentation(0, &regression, &raw_info), None);
+
+    let bad = good.replace("\n    - id:", "\n- id:");
+    fs::write(&path, &bad).unwrap();
+    let regression = SigmahqRegression::new_from_path(&reg_dir).unwrap();
+    raw_info.insert(path.clone(), bad);
+    let err = validate_yaml_indentation(0, &regression, &raw_info)
+        .expect("non-conformant indentation should fail from the loaded text");
+    assert!(err.contains("indentation"), "got: {err}");
+    fs::remove_dir_all(&tmp).unwrap();
+}

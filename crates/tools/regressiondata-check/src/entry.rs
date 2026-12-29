@@ -696,21 +696,27 @@ pub(crate) fn validate_yaml_indentation(
     raw_info: &HashMap<PathBuf, String>,
 ) -> Option<String> {
     let info_path = regression.get_info_path(idx)?;
-    // The loader already read this file once: reuse that text. Callers that
-    // build the regression index another way still get a correct check.
+    // The loader already read this file once and parsed the model from this
+    // exact text, so the pair is coherent. A caller that built the regression
+    // index another way gets a fresh read and parse instead of a stale model.
     let reread;
-    let raw: &str = match raw_info.get(info_path) {
-        Some(raw) => raw,
-        None => match std::fs::read_to_string(info_path) {
-            Ok(s) => {
-                reread = s;
-                reread.as_str()
-            }
-            Err(e) => return Some(format!("cannot read {}: {e}", info_path.display())),
-        },
+    let reparsed;
+    let (raw, info): (&str, &InfoYml) = match raw_info.get(info_path) {
+        Some(raw) => (raw.as_str(), regression.get_info(idx)?),
+        None => {
+            let path = sigmacatch_core::regression::long_path(info_path);
+            reread = match std::fs::read_to_string(&path) {
+                Ok(s) => s,
+                Err(e) => return Some(format!("cannot read {}: {e}", info_path.display())),
+            };
+            reparsed = match InfoYml::parse(&reread) {
+                Ok(i) => i,
+                Err(e) => return Some(format!("cannot parse {}: {e}", info_path.display())),
+            };
+            (reread.as_str(), &reparsed)
+        }
     };
     let raw = raw.strip_prefix('\u{feff}').unwrap_or(raw);
-    let info = regression.get_info(idx)?;
     let canonical = match info.canonical_yaml() {
         Ok(c) => c,
         Err(e) => return Some(format!("cannot canonicalize {}: {e}", info_path.display())),

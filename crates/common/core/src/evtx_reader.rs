@@ -298,4 +298,30 @@ mod tests {
         }
         assert_eq!(got, expected);
     }
+
+    /// Replay events keep the detection view and event time of the full events,
+    /// without the raw XML or raw JSON copies.
+    #[test]
+    fn test_replay_events_keep_detection_view_and_time() {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sample.evtx");
+        if !fixture.exists() {
+            return;
+        }
+        let data = fs::read(&fixture).unwrap();
+        let full = parse_evtx_bytes(&data).unwrap();
+        let replay = parse_evtx_bytes_replay(&data).unwrap();
+        assert!(!full.is_empty());
+        assert_eq!(full.len(), replay.len());
+        for (full, replay) in full.iter().zip(&replay) {
+            assert_eq!(full.event_json, replay.event_json);
+            assert_eq!(
+                full.replay_event_time(0),
+                replay.replay_event_time(0),
+                "the time lives in the detection view"
+            );
+            assert!(replay.event_raw.is_empty());
+            assert_eq!(*replay.event_json_raw, serde_json::Value::Null);
+            assert!(replay.event_json_raw_all.is_none());
+        }
+    }
 }

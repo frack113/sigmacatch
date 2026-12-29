@@ -410,8 +410,8 @@ impl DetectionEngine {
     ///
     /// Returns the engine plus a vector of (rule_index, error) for rules that
     /// failed to compile, allowing callers to surface the failures. Rules the
-    /// placeholder policy rejects are reported here too: the caller wants to
-    /// know they will not be evaluated.
+    /// placeholder policy rejects are reported through [`Self::skipped_rules`]
+    /// instead (a skip, not a compile failure).
     pub fn new_lenient(
         rules: &dyn RuleProvider,
     ) -> Result<(Self, Vec<(usize, DetectionError)>), DetectionError> {
@@ -437,6 +437,10 @@ impl DetectionEngine {
     /// blob already excludes: the rejected rules are not in the blob and no
     /// error reveals them, so the placeholder policy is replayed over the rule
     /// set on the warm path, as the strict constructor does.
+    ///
+    /// A cold compile with a cache configured goes through `Engine::add_rules`
+    /// (rsigma-eval retains HIR only on that path), which compiles serially;
+    /// the parallel path cannot write a cache.
     ///
     /// Rules that fail to compile are returned in the second element, indexed
     /// in the rule set; rules the placeholder policy rejects are reported
@@ -588,14 +592,20 @@ impl DetectionEngine {
         self.correlation_template = CorrelationTemplate::from_rules(rules);
 
         // Persist HIR cache after re-compilation, keyed by the fresh rule set.
-        if let Some(ref cache_path) = self.hir_cache_path
-            && let Ok(hir) = self.engine.save_hir()
-        {
-            write_hir_cache(
-                cache_path,
-                &hir_cache_key(rules, &self.pipelines.placeholders.vars),
-                &hir,
-            );
+        // A set with a compile failure is never cached: the blob would exclude
+        // the failing rules and a later warm start could not report them.
+        if let Some(ref cache_path) = self.hir_cache_path {
+            if errors.is_empty() {
+                if let Ok(hir) = self.engine.save_hir() {
+                    write_hir_cache(
+                        cache_path,
+                        &hir_cache_key(rules, &self.pipelines.placeholders.vars),
+                        &hir,
+                    );
+                }
+            } else {
+                let _ = std::fs::remove_file(cache_path);
+            }
         }
         Ok(())
     }

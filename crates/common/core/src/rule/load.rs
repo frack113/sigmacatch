@@ -6,8 +6,8 @@
 
 use super::filter::{is_generic_network_rule, is_routable_generic_network_rule};
 use super::{
-    CorrelationLoadConfig, DiagnosticSeverity, RulesError, SigmaRule, SigmahqRules,
-    parse_sigma_yaml,
+    CorrelationLoadConfig, DiagnosticSeverity, RulesError, SigmaRule, SigmahqRules, SourceDigests,
+    parse_sigma_yaml, source_digest,
 };
 use crate::rule::discover::find_rules_dirs;
 use rayon::prelude::*;
@@ -21,7 +21,7 @@ use uuid::Uuid;
 
 /// Files parsed per parallel batch: bounds the transient parsed documents held
 /// next to the merged rule set.
-const PARSE_BATCH: usize = 256;
+pub(super) const PARSE_BATCH: usize = 256;
 
 /// Why a correlation rule cannot be captured live.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,11 +108,21 @@ impl SigmahqRules {
         sigma_path: &Path,
         correlation_config: CorrelationLoadConfig,
     ) -> Result<Self, RulesError> {
+        Self::new_from_path_with_options(sigma_path, correlation_config, SourceDigests::Load)
+    }
+
+    /// [`Self::new_from_path_with_correlations`], choosing whether each rule
+    /// file is hashed at load for [`Self::fingerprint`].
+    pub fn new_from_path_with_options(
+        sigma_path: &Path,
+        correlation_config: CorrelationLoadConfig,
+        digests: SourceDigests,
+    ) -> Result<Self, RulesError> {
         let dirs = find_rules_dirs(sigma_path)?;
         if dirs.is_empty() {
             return Err(RulesError::NoRulesDirs(sigma_path.to_path_buf()));
         }
-        let mut loader = Loader::new(correlation_config);
+        let mut loader = Loader::new(correlation_config, digests);
         loader.load_files(&rule_files(&dirs)?);
         Ok(loader.finish())
     }
@@ -128,13 +138,23 @@ impl SigmahqRules {
         dirs: &[PathBuf],
         correlation_config: CorrelationLoadConfig,
     ) -> Result<Self, RulesError> {
+        Self::new_from_dirs_with_options(dirs, correlation_config, SourceDigests::Load)
+    }
+
+    /// [`Self::new_from_dirs_with_correlations`], choosing whether each rule
+    /// file is hashed at load for [`Self::fingerprint`].
+    pub fn new_from_dirs_with_options(
+        dirs: &[PathBuf],
+        correlation_config: CorrelationLoadConfig,
+        digests: SourceDigests,
+    ) -> Result<Self, RulesError> {
         let files = rule_files(dirs)?;
         if files.is_empty() {
             return Err(RulesError::NoRulesDirs(
                 dirs.first().cloned().unwrap_or_default(),
             ));
         }
-        let mut loader = Loader::new(correlation_config);
+        let mut loader = Loader::new(correlation_config, digests);
         loader.load_files(&files);
         Ok(loader.finish())
     }
@@ -178,21 +198,25 @@ fn rule_files(dirs: &[PathBuf]) -> std::io::Result<Vec<PathBuf>> {
 struct Loader {
     set: SigmahqRules,
     correlation_config: CorrelationLoadConfig,
+    digests: SourceDigests,
     seen_ids: HashSet<String>,
     skipped_dupes: u64,
 }
 
-/// One rule file with the outcome of reading and parsing it.
+/// One rule file with the outcome of reading and parsing it, and the digest of
+/// the bytes that were parsed when one is kept.
 struct ParsedFile {
     path: PathBuf,
+    digest: Option<String>,
     parsed: Result<SigmaCollection, String>,
 }
 
 impl Loader {
-    fn new(correlation_config: CorrelationLoadConfig) -> Self {
+    fn new(correlation_config: CorrelationLoadConfig, digests: SourceDigests) -> Self {
         Self {
             set: SigmahqRules::default(),
             correlation_config,
+            digests,
             seen_ids: HashSet::new(),
             skipped_dupes: 0,
         }
@@ -204,6 +228,7 @@ impl Loader {
     /// keep their deterministic order. An unreadable file is skipped silently,
     /// an unparsable one is counted and warned about.
     fn load_files(&mut self, files: &[PathBuf]) {
+        let load_digests = self.digests == SourceDigests::Load;
         for batch in files.chunks(PARSE_BATCH) {
             let parsed: Vec<Option<ParsedFile>> = batch
                 .par_iter()
@@ -211,6 +236,9 @@ impl Loader {
                     let content = std::fs::read_to_string(path).ok()?;
                     Some(ParsedFile {
                         path: path.clone(),
+                        // Taken from the same bytes that are parsed, so the
+                        // fingerprint keys exactly the compiled content.
+                        digest: load_digests.then(|| source_digest(&content)),
                         parsed: parse_sigma_yaml(&content).map_err(|err| err.to_string()),
                     })
                 })
@@ -224,7 +252,11 @@ impl Loader {
     /// Merge one parsed rule file into the set: diagnostics, correlation
     /// policy, dedup and rule insertion. The sequential half of loading.
     fn merge_file(&mut self, file: ParsedFile) {
-        let ParsedFile { path, parsed } = file;
+        let ParsedFile {
+            path,
+            digest,
+            parsed,
+        } = file;
         let parsed = match parsed {
             Ok(parsed) => parsed,
             Err(err) => {
@@ -242,7 +274,7 @@ impl Loader {
         self.add_correlations(kept, &parsed.rules, &path);
         self.drop_filters(&parsed.filters, &path);
         for rule in parsed.rules {
-            self.add_rule(rule, &path);
+            self.add_rule(rule, &path, digest.as_deref());
         }
     }
 
@@ -407,7 +439,7 @@ impl Loader {
     }
 
     /// Add one rule, unless an earlier file already declared its id.
-    fn add_rule(&mut self, rule: SigmaRule, path: &Path) {
+    fn add_rule(&mut self, rule: SigmaRule, path: &Path, digest: Option<&str>) {
         if let Some(timeframe) = &rule.detection.timeframe {
             self.set.stats.rules_timeframe_ignored += 1;
             tracing::warn!(
@@ -438,6 +470,9 @@ impl Loader {
         if self.seen_ids.insert(id.clone()) {
             if let Ok(uuid) = Uuid::parse_str(&id) {
                 self.set.rule_paths.insert(uuid, path.to_path_buf());
+            }
+            if let Some(digest) = digest {
+                self.set.source_digests.insert(id, digest.to_string());
             }
             self.set.rules.push(rule);
         } else {

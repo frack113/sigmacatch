@@ -93,10 +93,9 @@ pub(crate) fn json_values_to_events(values: Vec<JsonValue>, provider: &str) -> V
         .collect()
 }
 
-/// Validate a JSON sample's layout — valid JSON or NDJSON, exactly one
-/// trailing newline — and return its documents, in one parse: the layout check
-/// and the replay share the same deserialization.
-pub(crate) fn parse_json_sample(raw: &[u8], path: &Path) -> Result<Vec<JsonValue>, String> {
+/// Header checks shared by the layout-only validator and the replay parser:
+/// non-empty, exactly one trailing newline.
+fn check_json_layout(raw: &[u8], path: &Path) -> Result<(), String> {
     if raw.is_empty() {
         return Err(format!("empty file: {}", path.display()));
     }
@@ -106,7 +105,34 @@ pub(crate) fn parse_json_sample(raw: &[u8], path: &Path) -> Result<Vec<JsonValue
     if raw.len() >= 2 && raw[raw.len() - 2] == b'\n' {
         return Err(format!("multiple trailing newlines in {}", path.display()));
     }
+    Ok(())
+}
+
+/// Validate a JSON sample's layout in a streaming pass — valid JSON or NDJSON,
+/// exactly one trailing newline — without retaining the parsed documents. For
+/// callers that only check the file (the auxiliary `<rule_id>.json` export).
+pub(crate) fn validate_json_layout(raw: &[u8], path: &Path) -> Result<(), String> {
+    check_json_layout(raw, path)?;
     // Accepts both a single JSON object and NDJSON (multiple objects).
+    let mut iter = serde_json::Deserializer::from_slice(raw).into_iter::<JsonValue>();
+    match iter.next() {
+        None => return Err(format!("empty JSON in {}", path.display())),
+        Some(Err(e)) => return Err(format!("invalid JSON in {}: {e}", path.display())),
+        Some(Ok(_)) => {}
+    }
+    for value in iter {
+        if let Err(e) = value {
+            return Err(format!("invalid JSON in {}: {e}", path.display()));
+        }
+    }
+    Ok(())
+}
+
+/// Validate a JSON sample's layout — valid JSON or NDJSON, exactly one
+/// trailing newline — and return its documents, in one parse: the layout check
+/// and the replay share the same deserialization.
+pub(crate) fn parse_json_sample(raw: &[u8], path: &Path) -> Result<Vec<JsonValue>, String> {
+    check_json_layout(raw, path)?;
     let values: Vec<JsonValue> = serde_json::Deserializer::from_slice(raw)
         .into_iter::<JsonValue>()
         .collect::<Result<Vec<_>, _>>()
@@ -141,5 +167,5 @@ pub(crate) fn validate_json_file(json_path: &Path) -> Option<String> {
         Ok(b) => b,
         Err(e) => return Some(format!("cannot read {}: {e}", json_path.display())),
     };
-    parse_json_sample(&bytes, json_path).err()
+    validate_json_layout(&bytes, json_path).err()
 }

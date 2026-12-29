@@ -211,6 +211,12 @@ impl SigmahqRules {
         }
 
         let rules_loaded = rules.len() as u64;
+        let kept_ids: HashSet<&str> = rules.iter().filter_map(|r| r.id.as_deref()).collect();
+        let source_digests = self
+            .source_digests
+            .into_iter()
+            .filter(|(id, _)| kept_ids.contains(id.as_str()))
+            .collect();
         Self {
             rules,
             rule_paths,
@@ -218,6 +224,7 @@ impl SigmahqRules {
             correlation_paths,
             internal_rule_ids,
             shared_file_correlations: self.shared_file_correlations,
+            source_digests,
             stats: LoadStats {
                 rules_loaded,
                 rules_filtered_product: filtered_product,
