@@ -38,7 +38,7 @@ was given. It is used for:
 
 - Lookup of the rule under test (no back-reference in the rule file)
 - Indexing in data structures
-- Naming the data files sigmacatch generates (`regression_data/rules/<rel>/<rule_id>.<ext>`); since #6471 the name is arbitrary and `path` is authoritative
+- Naming the single-event data files sigmacatch generates (`regression_data/rules/<rel>/<rule_id>.<ext>`; correlation entries use Path names, below); since #6471 the name is arbitrary and `path` is authoritative
 
 The optional `rules[].title` is kept because upstream's migrated entries still
 carry it: it is informational, the runner binds by `id` only, and a stored title
@@ -50,7 +50,7 @@ rules — every listed rule is run against every test case.
 ```yaml
 test_cases:
     - name: Positive Detection Test
-      type: evtx                  # raw for cisco; log for auditd/syslog/sysmon tail; json/ndjson for eBPF
+      type: evtx                  # raw for cisco; log for auditd/syslog/sysmon tail; json/ndjson for eBPF and macOS
       provider: <ProviderName>    # dynamically extracted from event's XML ProviderName (e.g., Microsoft-Windows-Sysmon, sigmacatch, or "auditd")
       match_count: 1              # Expected number of matches; omit for "at least one"
       pipelines: []               # optional, overrides the root-level `pipelines`
@@ -141,7 +141,7 @@ test_cases:
       type: log
       provider: Linux-Sysmon
       match_count: 1
-      path: regression_data/rules/linux/builtin/lnx_sudo_privilege_escalation_cve_2019_14287/f74107df-b6c6-4e80-bf00-4170b658162b.log
+      path: regression_data/rules-emerging-threats/2019/Exploits/CVE-2019-14287/proc_creation_lnx_exploit_cve_2019_14287/f74107df-b6c6-4e80-bf00-4170b658162b.log
 ```
 
 ## Reading a pre-6471 entry

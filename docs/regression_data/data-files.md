@@ -2,10 +2,11 @@
 
 The data file stores the captured event. Its format depends on the collector
 that produced it: `.evtx` for Windows, `.log` for the Linux line collectors,
-`.json`/NDJSON for eBPF. The format is selected **per alert**, not globally —
-when eBPF and auditd run in the same binary, auditd alerts still produce `.log`.
-`.raw` exists in committed SigmaHQ data for a few network rules; sigmacatch
-reads and validates those files but never generates one.
+`.json`/NDJSON for eBPF and macOS Endpoint Security. The format is selected
+**per alert**, not globally — when eBPF and auditd run in the same binary,
+auditd alerts still produce `.log`. `.raw` exists in committed SigmaHQ data
+for a few network rules; sigmacatch never generates one, and
+`regressiondata-check` skips entries that declare `type: raw`.
 
 ## Naming conventions
 
@@ -23,11 +24,14 @@ reads and validates those files but never generates one.
 | `info.yml` | YAML | Always `info.yml` | Metadata + test cases |
 | `<rule_id>.evtx` | Binary | UUID v4 | Valid EVTX (EvtExportLog or pure Rust writer; validated ≥ 1 record at write time) |
 | `<rule_id>.log` | Text | UUID v4 | Complete event (multi-record auditd lines, syslog lines, or Sysmon-for-Linux XML) |
-| `<rule_id>.json` | JSON/NDJSON | UUID v4 | Linux eBPF primary data (single pretty JSON document, or NDJSON for several records), or optional `regression.add_json_output` raw event (nested Winevt JSON or flat Linux JSON) |
+| `<rule_id>.json` | JSON/NDJSON | UUID v4 | Linux eBPF or macOS primary data (single pretty JSON document, or NDJSON for several records), or optional `regression.add_json_output` raw event (nested Winevt JSON or flat Linux JSON) |
+| `<path name>.<ext>` | as Path | derive from the Path | Correlation entries: one file per Path — `Security.evtx`, `Microsoft-Windows-Sysmon%4Operational.evtx`, `audit.log`, `<provider>.json` — listed in `test_cases[].path` (see [info.yml](info-yml.md)) |
 
-sigmacatch names every data file it generates `<rule_id>.<ext>`, from
-`rules[0].id` of the set's `info.yml` (see [info.yml](info-yml.md)); a committed
-entry may name its sample anything, as long as `test_cases[].path` points at it.
+sigmacatch names a single-event data file it generates `<rule_id>.<ext>`,
+from `rules[0].id` of the set's `info.yml` (see [info.yml](info-yml.md)); a
+committed entry may name its sample anything, as long as `test_cases[].path`
+points at it. A correlation entry uses one Path-named file per Path and lists
+them all in `path`.
 
 ## What the pipeline writes
 
@@ -108,8 +112,21 @@ On hosts forwarding audit records into syslog (audisp/rsyslog), both
 pipelines capture the same activity: an auditd-based rule and a
 syslog-based rule can both produce regression data from it. The provider
 written to `info.yml` comes from the event XML when present
-(`Linux-Sysmon` for Sysmon-for-Linux events), falling back to `auditd` for
-plain-text events and `sigmacatch-ebpf` for eBPF events without a provider.
+(`Linux-Sysmon` for Sysmon-for-Linux events). A syslog line records its Sigma
+`service` instead (`sshd`, `auth`, …); `auditd` is only the fallback for
+plain-text auditd events with no provider or service, and
+`sigmacatch-ebpf` for eBPF events without a provider.
+
+### macOS (Endpoint Security)
+
+The macOS collector writes `.json` as its **primary data file**: one
+pretty-printed document for a single event (`type: json`), NDJSON for several
+records (`type: ndjson`), with provider `sigmacatch-endpoint-security`. The
+events keep the Sigma `product: macos` field names (`Image`, `CommandLine`,
+`ParentImage`, `TargetFilename`). `regressiondata-check` does not replay a
+macOS JSON sample yet — it reads a non-Linux JSON sample as Windows and
+applies the Windows logsource — so a macOS entry is written but not validated
+by the tool.
 
 ### Emerging Threats
 

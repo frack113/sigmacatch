@@ -8,15 +8,16 @@ not a commitment, just the current intent.
 
 - Upstream the `log` and `raw` test types into the SigmaHQ regression
   specification. sigmacatch records line-oriented Linux data (auditd, syslog,
-  Sysmon tail) as `log` and unprocessed Cisco output as `raw`; the spec only
-  knows `evtx`/`json`/`ndjson`/`jsonl`, so the upstream runner skips both and
+  Sysmon tail) as `log` and validates it, but never generates `raw` (it only
+  reports and skips committed `type: raw` entries); the spec only knows
+  `evtx`/`json`/`ndjson`/`jsonl`, so the upstream runner skips both and
   `regressiondata-check` reports the gap as a warning. The follow-up PR depends
   on [#6471](https://github.com/SigmaHQ/sigma/pull/6471) — the `rules` /
   `test_cases` rewrite of `info.yml` — landing first, and must also settle the
   runner side (`type: log` dispatch, `type: raw` handling) and the
   `SIGMA_SPEC_TYPES` list the validator documents
   ([`regression_data/validation.md`](regression_data/validation.md)), whose code
-  counterpart is `logtype::SIGMA_SPEC_TYPES`.
+  counterpart is `sigma_regression::logtype::SIGMA_SPEC_TYPES`.
 - Reconcile the spec-side regression schema with the `rules`/`test_cases`
   rewrite. [sigma-specification#217](https://github.com/SigmaHQ/sigma-specification/pull/217)
   adds the regression-data JSON schema and spec page, but codifies the pre-#6471

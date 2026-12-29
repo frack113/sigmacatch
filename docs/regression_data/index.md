@@ -22,7 +22,8 @@ still matches, so a rule change that breaks a known detection is caught.
         style="display:block;width:100%;aspect-ratio:1128/884;border:0;margin:0 auto"></iframe>
 <!-- markdownlint-enable MD033 -->
 
-*One alert becomes one rule directory and a per-rule commit;
+*One alert becomes one rule directory and a per-rule commit (correlation
+entries stay local and are excluded from automatic PRs);
 `regressiondata-check` replays the stored sample against the rule.*
 
 ## Directory layout
@@ -55,7 +56,7 @@ rule_id UUID.
 ├── info.yml                    # Metadata + test cases
 ├── <rule_id>.evtx              # Windows (EvtExportLog or pure Rust writer)
 ├── <rule_id>.log               # Linux auditd/syslog/Sysmon tail
-└── <rule_id>.json              # Linux eBPF data, or optional auxiliary raw event
+└── <rule_id>.json              # Linux eBPF / macOS data, or optional auxiliary raw event
 ```
 
 | File | Content | Condition |
@@ -63,17 +64,20 @@ rule_id UUID.
 | `info.yml` | Test metadata and test cases (always written) | — |
 | `<rule_id>.evtx` | Valid binary EVTX (Windows) | Windows collectors |
 | `<rule_id>.log` | Original lines (Linux auditd/syslog/Sysmon tail) | Linux line collectors |
-| `<rule_id>.json` | JSON/NDJSON event (Linux eBPF), or auxiliary raw event | eBPF collector, or `regression.add_json_output: true` (EVTX/log only) |
+| `<rule_id>.json` | JSON/NDJSON event (Linux eBPF, macOS), or auxiliary raw event | eBPF or macOS collector, or `regression.add_json_output: true` (EVTX/log only) |
 
-The `<rule_id>` is always the **UUID** in `rules[0].id` of the `info.yml` file —
-never the directory name. It is also what the entry uses to name its rule: the
-link runs from the entry to the rule, not the other way round.
+The `<rule_id>` is the **UUID** in `rules[0].id` of the `info.yml` file — never
+the directory name — for a single-event entry. It is also what the entry uses
+to name its rule: the link runs from the entry to the rule, not the other way
+round. A **correlation** entry is the exception: it writes one file per Path,
+named after the Path (`Security.evtx`, `audit.log`, …), and lists them all in
+`test_cases[].path`.
 
 The data file + `info.yml` are the mandatory output. sigmacatch generates three
 formats — `.evtx`, `.log`, `.json`; the `.raw` files some committed SigmaHQ
-rules (e.g. cisco) carry are read and validated but never generated. For
-EVTX/log data, a `.json` export is an optional extra (see
-[Data files](data-files.md)).
+rules (e.g. cisco) carry are never generated and entries declaring
+`type: raw` are skipped by `regressiondata-check`. For EVTX/log data, a
+`.json` export is an optional extra (see [Data files](data-files.md)).
 
 ## No annotation on the source rule
 
