@@ -61,17 +61,15 @@ and the run still exits 0: one rejected rule must not hide the rest.
 
 ## `--evtx` — one-shot EVTX input (single run)
 
-Feature `evtx`: a `CollectorKind` with `live_capture() = false` that runs
-through the **same** `run()` pipeline as the continuous collectors. It
-recursively scans a directory for `.evtx` files, parses each event in pure
-Rust, pushes them through the detection engine, writes SigmaHQ regression
-data for every matched rule (pure-Rust EVTX writer — never `EvtExportLog`,
-since static events are not in the live Event Log), then commits per rule and
-pushes the batch to the configured working branch (default `sigmacatch/<YYYYMMDD>`)
-on the configured fork. Because `EventProducer::run()` returns once every file
-is drained, the sender drops and the shared loop exits — one pass: read →
-detect → generate → commit/push, no collection loop. A failed final upload
-exits with a non-zero status.
+Requires the `evtx` feature (compiled in every default build). Instead of a
+live source, the run reads a directory: it recursively scans `<EVTX_PATH>` for
+`.evtx` files, parses each event in pure Rust and evaluates the rules. Matches
+are written as SigmaHQ regression data (pure-Rust EVTX writer — never
+`EvtExportLog`, since static events are not in the live Event Log), committed
+per rule, and pushed to the configured working branch (default
+`sigmacatch/<YYYYMMDD>`) on the configured fork. The run ends when the last
+file is drained: one pass — read, detect, generate, commit/push — with no
+collection loop. A failed final upload exits with a non-zero status.
 
 **Usage:**
 

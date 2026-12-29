@@ -91,9 +91,10 @@ logtype is skipped.
 ### Pipeline
 
 1. Loads the Sigma rules from the sigma root (`./sigma` by default, `--path <DIR>` to override; `--rules <DIR>` loads only the named directories), parsing them in parallel and merging in directory-walk order so the first file declaring a rule id wins
-2. Builds the `DetectionEngine` once in **lenient** mode (`new_lenient_with_options`,
-   with the `placeholders:` of `<DIR>/config.yaml` when it exists and `--hir-cache`
-   when given) over only the rules the entries name — the union of every
+2. Builds the detection engine once in **lenient** mode (a rule that fails to
+   compile is skipped with a warning instead of stopping the run; with the
+   `placeholders:` of `<DIR>/config.yaml` when it exists and `--hir-cache` when
+   given) over only the rules the entries name — the union of every
    `rules[].id` plus the base rules a referenced correlation needs — so the rest of
    a large tree is never compiled:
    - a rule that fails to compile is skipped with a warning;

@@ -67,12 +67,12 @@ stop_file: ".sigmacatch.stop"   # create this file to gracefully stop a continuo
 | `working_branch` | *(unset)* | Working branch name. When empty, the default `sigmacatch/<YYYYMMDD>` branch is used. |
 | `shallow_clone` | `true` | Initial clone uses depth=1 (fast); with `contrib` on, the full history is fetched at startup, before the capture. Set `false` for full history. |
 | `sparse_checkout` | `true` | Cone-mode sparse checkout: only `rules/`, `rules-emerging-threats/`, `regression_data/` materialize. Set `false` for full worktree. |
-| `clone_timeout_secs` | `600` | Deadline for the clone fetch phase (>0 and ≤3600). A watchdog cancels the grit-lib transfer when it elapses; the retry loop re-attempts. Ref discovery has no deadline (grit-lib 0.5.x `list_refs` takes no cancel token). |
+| `clone_timeout_secs` | `600` | Deadline for the clone fetch phase (>0 and ≤3600). A watchdog cancels the transfer when it elapses; the retry loop re-attempts. Ref discovery has no deadline. |
 | `fetch_timeout_secs` | `300` | Deadline for fetch, pull, unshallow and push (>0 and ≤1800) — push reuses this budget. Same cancellation mechanism. |
 | `max_retries` | `3` | Max retry attempts for transient network failures. Must be ≤10. |
 
-> Both deadlines are cooperative: grit-lib honours the cancel token at its poll
-> boundaries (negotiation rounds, pack-stream rounds, push side-band rounds),
+> Both deadlines are cooperative: the git client checks for the cancel at its
+> poll boundaries (negotiation rounds, pack-stream rounds, push side-band rounds),
 > so a remote that stalls *inside* a single blocking read is not interrupted
 > until that read returns. A deadline cancellation is classified as transient
 > and retried like any other network failure.

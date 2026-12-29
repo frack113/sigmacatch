@@ -66,8 +66,7 @@ the clone fetch phase, `git.fetch_timeout_secs` bounds fetch, pull, unshallow
 and push. The cancellation is classified as transient, so it is retried like
 any other network failure; the run only fails if every attempt times out.
 Deadlines are cooperative: a remote stalled *inside* a single blocking read is
-not interrupted until that read returns, and ref discovery (`list_refs`) has
-no deadline in grit-lib 0.5.x.
+not interrupted until that read returns, and ref discovery has no deadline.
 
 **Fix:** if the network is genuinely slow, raise the timeout (`clone_timeout_secs`
 ≤ 3600, `fetch_timeout_secs` ≤ 1800). If the remote is unreachable, fix the

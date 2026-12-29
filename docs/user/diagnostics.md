@@ -7,8 +7,8 @@ collection loop (or, with `--evtx`, the one-shot EVTX pass); an unknown first
 argument is not a subcommand and is rejected by the main parser
 (`unknown flag`, exit 1).
 
-> **Prerequisite:** every subcommand loads `config.yaml` through
-> `Config::load`, which runs **full** validation (including
+> **Prerequisite:** every subcommand reads `config.yaml` with the same
+> **full** validation as a run (including
 > `git.author`/`email`/SSH key) — not just the `filter` section. On a fresh
 > machine with the default `config.yaml`, a diagnostic subcommand can
 > therefore fail on a git error before reaching its own work.
@@ -23,22 +23,24 @@ with the key absent it filters nothing and reports every product's rules.
 
 **Usage:** `sigmacatch check-filter [--json]`
 
-**Purpose:** validates `SigmaFilterConfig` (product / status / level /
-author) against the real Sigma rule set. No CLI args beyond `--json` — runs
-every filter combination automatically.
+**Purpose:** checks that the four filter dimensions (product, status, level,
+author) behave as documented on a real Sigma rule tree. No option besides
+`--json`: it runs a fixed matrix of filter combinations on its own and ignores
+the `filter:` section of your `config.yaml`.
 
-**Pipeline:**
+**What it checks:**
 
-1. Loads all rules once from `git.sigma_repo_path` (`SigmahqRules::new_from_path`; the
-   hard-coded `./sigma` of `SigmahqRules::new()` is not used, so a non-default path is honoured)
-2. For each filter combination: applies the filter and reads `LoadStats`
-3. Independently recomputes ground-truth counts per dimension (`count_ground_truth`)
-4. Compares each bucket: `loaded`, `product`, `status`, `level`, `author`, `total`
-5. Reports per-test pass/fail + summary (exit 1 if any mismatch)
+1. Loads the rules once from `git.sigma_repo_path` (a custom path is honoured).
+2. Applies every filter of the matrix and records the counts the filter reports
+   per dimension.
+3. Counts the same dimensions again, directly from the raw rule set.
+4. Compares every bucket — `loaded`, `product`, `status`, `level`, `author`,
+   `total` — and prints pass/fail per test plus a summary (exit 1 on any
+   mismatch).
 
-This is **not circular**: the stats come from `filter()`, the ground truth
-is counted directly from the raw rules — so a self-consistent but wrong
-`stats()` would still fail.
+The counts compared are independent: the filter reports the first set and the
+raw rules are counted for the second, so a filter that returns a self-consistent
+but wrong number still fails.
 
 ## list-rules
 
@@ -56,11 +58,12 @@ needs captured data.
 
 **Pipeline:**
 
-1. `Config::load("config.yaml")` (filter section)
-2. Loads Sigma rules from `git.sigma_repo_path` + filter config
-3. Per rule: id, title, status, level, techniques (`attack.t*` technique IDs and bare
-   `attack.<tactic>` tags; non-technique ATT&CK identifiers `attack.g*`/`s*`/`ds*`/`m*`/`a*`
-   and other tag namespaces are ignored), path, and an ART link built from **every** extracted
+1. Reads the `filter:` section of `config.yaml`
+2. Loads the Sigma rules from `git.sigma_repo_path`, filtered
+3. For each rule prints: id, title, status, level, techniques (`attack.t*`
+   technique IDs and bare `attack.<tactic>` tags; non-technique ATT&CK
+   identifiers `attack.g*`/`s*`/`ds*`/`m*`/`a*` and other tag namespaces are
+   ignored), path, and an `attack.mitre.org` link built from **every** extracted
    tag joined with `/` — not just the first sub-technique
 
 ```bash

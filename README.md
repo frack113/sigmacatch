@@ -46,14 +46,14 @@ setup — is in [Getting started](docs/getting-started.md).
 **https://frack113.github.io/sigmacatch/** — source in [`docs/`](docs/).
 
 - [Getting started](docs/getting-started.md) — build and first run
-- [CLI](docs/user/cli.md), [configuration](docs/user/config.md),
-- [`regressiondata-check`](docs/user/regressiondata-check.md),
-- [troubleshooting](docs/user/troubleshooting.md)
+- [CLI](docs/user/cli.md) and [configuration](docs/user/config.md)
+- [`regressiondata-check`](docs/user/regressiondata-check.md) and [`overlapdata-check`](docs/user/overlapdata-check.md)
+- [Diagnostic subcommands](docs/user/diagnostics.md)
+- [Troubleshooting](docs/user/troubleshooting.md)
 - [Regression data](docs/regression_data/index.md)
-- [Architecture](docs/dev/architecture.md),
-- [Windows telemetry](docs/dev/windows/index.md),
-- [Sysmon coverage](docs/dev/windows/coverage.md),
-- [macOS telemetry](docs/dev/macos/index.md),
+- [Architecture](docs/dev/architecture.md)
+- [Windows telemetry](docs/dev/windows/index.md) and [Sysmon coverage](docs/dev/windows/coverage.md)
+- [macOS telemetry](docs/dev/macos/index.md)
 - [Build](docs/dev/build.md)
 
 ## Credits
