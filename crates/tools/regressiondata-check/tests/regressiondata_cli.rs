@@ -207,7 +207,7 @@ fn failure_table_and_full_report() {
 
 /// `--json` replaces the console stream: stdout carries the JSON payload
 /// alone, so a CI step can pipe it straight into `jq` without stripping the
-/// `[i/n]` lines or the summary first.
+/// console report or the summary first.
 #[test]
 fn json_mode_outputs_pure_json_on_stdout() {
     let tmp = std::env::temp_dir().join("regressiondata-check-cli-json-purity");

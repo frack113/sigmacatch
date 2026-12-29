@@ -68,7 +68,7 @@ async fn run_evtx(
 
 /// Dispatch to the compiled-in platform input. Each arm is `#[cfg]`-gated; on
 /// a given build either one platform arm consumes `factory` or no arm is live,
-/// which makes the trailing bail unreachable. The `#[allow]` covers both
+/// in which case the trailing bail is reached. The `#[allow]` covers both
 /// build-dependent unused bindings.
 #[allow(unreachable_code, unused_variables)]
 async fn dispatch_collector(

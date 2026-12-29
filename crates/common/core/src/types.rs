@@ -249,8 +249,8 @@ pub trait CollectorKind {
     fn build(&self, channels: &[String]) -> anyhow::Result<Box<dyn EventProducer>>;
 
     /// Regression data format written for this collector's events:
-    /// [`DataFormat::Evtx`] (Windows Winevt) or [`DataFormat::Log`]
-    /// (non-EVTX, e.g. auditd).
+    /// [`DataFormat::Evtx`] (Windows Winevt), [`DataFormat::Log`] (line-oriented
+    /// Linux data, e.g. auditd) or [`DataFormat::Json`] (eBPF, macOS).
     fn regression_format(&self) -> DataFormat {
         DataFormat::Evtx
     }

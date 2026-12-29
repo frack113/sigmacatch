@@ -66,7 +66,17 @@ cargo clippy -p sigmacatch --no-default-features --features auditd,builtin,ebpf 
 ```
 
 A minimal build without the Sysmon tail or EVTX writer remains possible by
-dropping those features; the release ships the standard superset.
+dropping those features; the release ships the standard superset. `winevt`
+compiles as an empty shell on Linux, and the macOS input compiles its
+cross-platform event model and returns "only available in a macOS build" at
+runtime. The default feature set includes the Linux inputs, so a plain
+`cargo build` produces a working Linux collector; `--no-default-features` is
+only needed for a minimal build.
+
+`SIGMACATCH_EBPF_OBJECT` may point at a prebuilt probe object. It must be
+built from the current wire format and expose the `EVENTS_ABI_V2` map; an
+older object is rejected at load time instead of decoding records with stale
+layouts.
 
 The Linux release binaries follow the `ubuntu-latest` runner image, so their
 glibc requirement moves with that image (Ubuntu 26.04 currently means glibc
@@ -88,36 +98,6 @@ cosign verify-blob --bundle sigmacatch-linux-sysmon.bundle \
 chmod +x sigmacatch-linux-sysmon
 ```
 
-## Code signing
-
-The Windows executables ship unsigned: the [SignPath
-Foundation](https://signpath.org) application was declined for lack of public
-visibility ([#212](https://github.com/frack113/sigmacatch/issues/212)) and the
-project does not buy a signing certificate. SmartScreen and application
-control policies therefore see an unknown publisher; a download is verified
-with its `.sha256`, Sigstore bundle and build provenance like every other
-release file. The kernel driver is unsigned too and lab-only (see
-[Distribution](windows/driver.md#distribution)).
-
-- **Version resource.** `crates/sigmacatch/build.rs` embeds a `VERSIONINFO`
-  resource in `sigmacatch.exe` (`ProductName` `sigmacatch`, `ProductVersion`
-  the workspace version), shown in file properties and read by process and
-  event tools. It needs a resource compiler: `rc.exe` from the Windows SDK on
-  a native build, `llvm-rc` under `cargo xwin`; a build without one fails
-  rather than ship an executable without its version.
-- **Release workflow.** `build-windows` uploads the executables as
-  `sigmacatch-x86_64-pc-windows-msvc`, which the release job hashes,
-  Sigstore-signs and attests.
-
-`SIGMACATCH_EBPF_OBJECT` may point at a prebuilt probe object. It must be
-built from the current wire format and expose the `EVENTS_ABI_V2` map; an
-older object is rejected at load time instead of decoding records with stale
-layouts.
-
-The `winevt` feature compiles as no-op stubs on Linux. The default feature set
-also includes the Linux inputs, so a plain `cargo build` produces a working
-Linux collector; `--no-default-features` is only needed for a minimal build.
-
 ## Windows
 
 ```bash
@@ -127,8 +107,10 @@ cargo build --release -p sigmacatch --features etw,driver  # + kernel sensor cli
 cargo build --release -p sigmacatch --no-default-features --features winevt  # winevt only
 ```
 
-On Windows the default feature set compiles `winevt` and `evtx`; its Linux and
-macOS inputs build as inert stubs there.
+On Windows the default feature set compiles `winevt` and `evtx`; the Linux
+input crates are empty shells there, and the macOS input compiles its
+cross-platform event model and returns "only available in a macOS build" at
+runtime.
 
 The release ships two Windows collector binaries:
 `sigmacatch-windows-sysmon.exe` (`winevt,evtx`, Event Log route) and
@@ -172,6 +154,27 @@ mismatched pair logs a warning and the collector runs on ETW alone.
 > `#[cfg(windows)]` tests. Cross-build the ETW route locally when touching it:
 > `cargo xwin build --release --target x86_64-pc-windows-msvc -p sigmacatch
 > --no-default-features --features winevt,evtx,etw,driver`.
+
+## Code signing
+
+The Windows executables ship unsigned: the [SignPath
+Foundation](https://signpath.org) application was declined for lack of public
+visibility ([#212](https://github.com/frack113/sigmacatch/issues/212)) and the
+project does not buy a signing certificate. SmartScreen and application
+control policies therefore see an unknown publisher; a download is verified
+with its `.sha256`, Sigstore bundle and build provenance like every other
+release file. The kernel driver is unsigned too and lab-only (see
+[Distribution](windows/driver.md#distribution)).
+
+- **Version resource.** `crates/sigmacatch/build.rs` embeds a `VERSIONINFO`
+  resource in `sigmacatch.exe` (`ProductName` `sigmacatch`, `ProductVersion`
+  the workspace version), shown in file properties and read by process and
+  event tools. It needs a resource compiler: `rc.exe` from the Windows SDK on
+  a native build, `llvm-rc` under `cargo xwin`; a build without one fails
+  rather than ship an executable without its version.
+- **Release workflow.** `build-windows` uploads the executables as
+  `sigmacatch-x86_64-pc-windows-msvc`, which the release job hashes,
+  Sigstore-signs and attests.
 
 ## macOS
 
@@ -225,7 +228,7 @@ GitHub Actions CI builds natively on `windows-latest`.
 <!-- markdownlint-disable MD033 -->
 <iframe src="../media/interactive/release-pipeline.html?embed=1" loading="lazy"
         title="Release pipeline, interactive (Flow + Live)"
-        style="display:block;width:100%;aspect-ratio:972/884;border:0;margin:0 auto"></iframe>
+        style="display:block;width:100%;aspect-ratio:1098/1200;border:0;margin:0 auto"></iframe>
 <!-- markdownlint-enable MD033 -->
 
 *A tag passes the changelog preflight, builds each artefact in its own job, then
@@ -233,8 +236,9 @@ the release job hashes, Sigstore-signs, attests and publishes it.*
 
 ## Binary size
 
-Optimized release build: ~10 MB (observed on the x86_64-pc-windows-msvc
-cross: `sigmacatch.exe` ~10.4 MB, ~11.7 MB with `evtx`).
+Optimized release build: ~10 MB (a local observation on the
+x86_64-pc-windows-msvc cross: `sigmacatch.exe` ~10.4 MB, ~11.7 MB with `evtx`;
+not tracked per release).
 
 Applied profile:
 

@@ -54,8 +54,8 @@ pub struct Signature {
 
 /// Read the signature of the file at `path`.
 ///
-/// `None` when the file cannot be inspected at all (missing, locked); callers
-/// leave the three fields out rather than reporting "unsigned".
+/// Always returns `Some`; a file that cannot be inspected (missing, locked)
+/// yields `signed: false` with status `Unavailable`.
 pub fn of_file(path: &str) -> Option<Signature> {
     let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
     let mut file = WINTRUST_FILE_INFO {

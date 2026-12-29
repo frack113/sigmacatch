@@ -14,9 +14,10 @@
 
 pub use sigmacatch_core::{RegressionSinkFactory, cli, config, evtx_reader, logging, rule, types};
 
-/// The `sigmacatch-runner` orchestration crate (collector trait, fan-in and
-/// the continuous / one-shot loop). The concrete detection engine lives in
-/// `sigmacatch-detection`; the runner wires it into the collector.
+/// The `sigmacatch-runner` orchestration crate (fan-in and the continuous /
+/// one-shot loop). The collector trait `CollectorKind` lives in
+/// `sigmacatch-core` (`sigmacatch::types`); the detection engine lives in
+/// `sigmacatch-detection`; the runner wires them into the collector.
 pub use sigmacatch_runner as runner;
 
 /// Regression-data output: shared vocabulary from core plus the concrete

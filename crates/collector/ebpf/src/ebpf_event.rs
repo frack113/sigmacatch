@@ -59,8 +59,8 @@ struct ParentInfo {
     user: String,
 }
 
-/// Stateful renderer: monotonic record ids, per-boot process cache,
-/// passwd lookups and the image-hash memoization.
+/// Stateful renderer: per-boot process cache, passwd lookups and the
+/// image-hash memoization.
 pub struct EventBuilder {
     hostname: String,
     parents: HashMap<u32, ParentInfo>,

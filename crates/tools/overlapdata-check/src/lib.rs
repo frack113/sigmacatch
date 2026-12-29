@@ -7,8 +7,9 @@
 //! the samples against the loaded rule corpus and reports which other rules
 //! also match. The output is evidence, never a verdict: every hit carries the
 //! rule id, title, level, logsource, coverage (events matched / events
-//! replayed) and the fields that fired, so a person decides whether an overlap
-//! is a duplicate or an intended one.
+//! replayed), and the fields that fired when the event replay recorded them
+//! (raw-JSON pipeline replays carry counts only), so a person decides whether
+//! an overlap is a duplicate or an intended one.
 //!
 //! Two axes run in one invocation:
 //!
@@ -167,7 +168,7 @@ impl Tally {
 /// Run the checker on `args` (the process argv, program name first).
 ///
 /// Prints the report and returns the process exit code: 0 when the run
-/// completes, 2 on a usage error (or after `--help` / `--version`); errors
+/// completes (or after `--help` / `--version`), 2 on a usage error; errors
 /// loading the inputs are returned as `Err` and the binary exits 1 on them.
 pub fn run(args: Vec<String>) -> anyhow::Result<ExitCode> {
     let options = match args::parse(&args) {

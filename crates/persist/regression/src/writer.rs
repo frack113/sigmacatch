@@ -90,10 +90,10 @@ impl RegressionData {
     /// Expected number of matches, i.e. of events the rule fires on.
     ///
     /// One alert is one match (`Pipeline::engine` emits an alert per matching
-    /// event), even when the alert carries a grouped sample: an auditd record
-    /// group is one event with several lines, and the checker counts the hits
-    /// that replay produces, not the lines it had to read. Writing the record
-    /// count here declared 6 for a group the rule hits once.
+    /// event). An auditd record group produces one event per record, each
+    /// carrying every line of the group, and the checker counts the hits that
+    /// replay produces, not the lines it had to read. Writing the record count
+    /// here declared 6 for a group the rule hits once.
     fn match_count(&self) -> usize {
         self.alerts.len()
     }

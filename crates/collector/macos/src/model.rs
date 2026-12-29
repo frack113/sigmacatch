@@ -383,9 +383,9 @@ impl RawNotification {
 
     /// Resolve `User` from `UserId` when the source supplied no account name.
     ///
-    /// Both backends carry the acting uid, but only the native one resolves it
-    /// on its own. Keeping the fallback here makes both paths agree and keeps
-    /// the behaviour testable without a macOS host.
+    /// Both backends call this helper with the same `user_name` resolver, so
+    /// the native and eslogger paths agree; the fallback stays testable
+    /// without a macOS host.
     pub fn fill_user_from_id(&mut self, resolve: impl Fn(u32) -> Option<String>) {
         if self.user.is_none() {
             self.user = self.user_id.and_then(resolve);

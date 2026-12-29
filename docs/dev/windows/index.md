@@ -7,7 +7,7 @@ sigmacatch 5xx extensions, under the `sigmacatch` provider and the
 
 <!-- markdownlint-disable MD033 -->
 <iframe src="../../media/interactive/windows-telemetry.html?embed=1" loading="lazy" title="Windows telemetry path, interactive (Flow + Live)"
-        style="display:block;width:100%;aspect-ratio:1068/512;border:0;margin:0 auto"></iframe>
+        style="display:block;width:100%;aspect-ratio:1144/512;border:0;margin:0 auto"></iframe>
 <!-- markdownlint-enable MD033 -->
 
 *User-mode ETW (`etw`) covers network, DNS, registry, WMI and unloads with no
@@ -70,7 +70,8 @@ eBPF tracepoints are the "no-Sysmon" source there, kernel ETW providers are the
 
 Reference implementation: [Rustinel](https://github.com/Karib0u/rustinel)
 (same stack: Rust + Sigma + Sysmon-style fields, ships no driver). Its
-provider table, field maps and buffer findings are the authority for this plan.
+provider table, field maps and buffer findings are the reference behind this
+collector.
 
 ## Fidelity principle
 
@@ -95,9 +96,10 @@ Concretely:
   **not** committed. A partial `TargetFilename` is worse than no event.
 - Registry `TargetObject` is emitted in Sysmon's abbreviated form
   (`HKLM\…` / `HKU\…`), converted from the provider's NT path by
-  `registry_format::abbreviate`. Measured: the provider's `RelativeName` is only
-  a full NT path when the base key is a root, so an event is committed only when
-  the `BaseObject`/`KeyObject` chain resolves to a root.
+  `registry_format::abbreviate`. Measured on the Windows 11 test VM in
+  November 2026: the provider's `RelativeName` is only a full NT path when the
+  base key is a root, so an event is committed only when the
+  `BaseObject`/`KeyObject` chain resolves to a root.
 
 ## What each feature adds
 

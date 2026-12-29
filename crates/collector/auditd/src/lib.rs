@@ -9,10 +9,11 @@
 //! - Implements `EventProducer` trait — calls `run(tx, stop)` to collect and send events
 //!
 //! On Linux, the collector tails the audit log and hands each line to
-//! [`EventGrouper`], the builder the regression replay uses too: records
-//! sharing an audit event id are grouped, and each emitted event carries the
+//! [`EventGrouper`], the builder the regression replay shares: records
+//! sharing an audit event id are grouped, and each live event carries the
 //! complete original audit event lines — required for the `.log` regression
-//! data file. The blocking tail loop runs in `spawn_blocking`; stopping is
+//! data file. The replay grouper (`EventGrouper::replay`) builds
+//! detection-only events (no lines). The blocking tail loop runs in `spawn_blocking`; stopping is
 //! done via the `stop` watch or by dropping the receiver. Log rotation (inode
 //! change) is detected and the file re-opened.
 //! The crate is Linux-only: on any other target it compiles to nothing.
@@ -126,7 +127,8 @@ mod tests {
     const PATH: &[u8] =
         b"type=PATH msg=audit(1717056137.482:90412): item=1 name=\"/etc/shadow\" nametype=NORMAL\n";
 
-    /// The live handler emits what the replay reads from the same lines.
+    /// The live handler and the replay parser agree on the detection view and
+    /// event time of the same lines; the replay event carries no raw copy.
     #[test]
     fn handler_matches_the_replay() {
         let mut handler = AuditdHandler::default();
@@ -135,14 +137,14 @@ mod tests {
         assert!(handler.on_line(PATH).unwrap().is_empty());
         let live = handler.on_idle().unwrap();
 
-        let (replayed, _) = sigmacatch_core::audit_reader::parse_auditd_lines(
+        let (replayed, _) = sigmacatch_core::audit_reader::parse_auditd_lines_replay(
             &[SYSCALL, b"garbage\n", PATH].concat(),
         );
         assert_eq!(live.len(), replayed.len());
         for (live, replayed) in live.iter().zip(&replayed) {
             assert_eq!(live.event_json, replayed.event_json);
-            assert_eq!(live.event_json_raw, replayed.event_json_raw);
-            assert_eq!(live.event_raw, replayed.event_raw);
+            assert_eq!(live.replay_event_time(0), replayed.replay_event_time(0));
+            assert!(replayed.event_raw.is_empty());
         }
     }
 

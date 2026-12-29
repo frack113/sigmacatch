@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: 2026 sigmacatch contributors
 
-//! Sysmon-schema field rendering shared by every sigmacatch input.
+//! Schema field rendering shared by the sigmacatch inputs.
 //!
-//! The ETW, kernel-sensor, eBPF and Endpoint Security inputs all emit events in
-//! the Sysmon schema, and the committed regression data is matched against
-//! their exact field shapes. The renderers live here once, platform-neutral,
-//! so their unit tests run on every CI leg.
+//! The ETW, kernel-sensor and eBPF inputs emit events in the Sysmon schema,
+//! and the committed regression data is matched against their exact field
+//! shapes; macOS Endpoint Security uses macOS Sigma field names and shares
+//! the timestamp and hex renderers. The renderers live here once,
+//! platform-neutral, so their unit tests run on every CI leg.
 
 mod hex;
 mod network;

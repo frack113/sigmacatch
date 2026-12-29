@@ -367,8 +367,6 @@ impl SigmaRepo {
         Ok(())
     }
 
-    /// Fetch the specific working branch from origin.
-    /// Used when working_branch doesn't match sigmacatch/* pattern (issue #95).
     /// URL used for fork-side operations (push, `sigmacatch/*` fetch).
     /// Falls back to the `origin` remote for repositories cloned before
     /// `git.fork_repo_url` existed.
@@ -379,6 +377,8 @@ impl SigmaRepo {
         }
     }
 
+    /// Fetch the specific working branch from the fork remote.
+    /// Used when working_branch doesn't match sigmacatch/* pattern (issue #95).
     fn fetch_working_branch(&self, git_dir: &Path, branch_name: &str) -> Result<()> {
         let remote_url = self.fork_remote_url(git_dir)?;
         let ssh_url = https_to_ssh_url(&remote_url).unwrap_or_else(|| remote_url.clone());
@@ -773,8 +773,8 @@ impl SigmaRepo {
         Ok(())
     }
 
-    /// Stage files (relative to `work_tree`) into the git index and commit them
-    /// in a single batch.
+    /// Filter out paths that must not be staged: any containing a NUL byte or
+    /// `..`, each skipped with a warning.
     fn valid_commit_paths(files: &[String]) -> Vec<&str> {
         files
             .iter()
@@ -838,8 +838,9 @@ impl SigmaRepo {
     /// generated files stay on disk and are reconciled by the next startup.
     /// When contrib is disabled, commits stay local and no push is attempted.
     ///
-    /// `should_abort` is polled before each rule commit (Ctrl+C during a large
-    /// batch must not block shutdown behind a long commit/push sequence). On
+    /// `should_abort` is polled before each rule commit after the first (Ctrl+C
+    /// during a large batch must not block shutdown behind a long commit/push
+    /// sequence; the first rule still lands). On
     /// abort the already-made commits are kept — the local branch is strictly
     /// ahead of the remote, so a later run can still push them — and the
     /// remaining rules are left for the next cycle.
@@ -914,8 +915,8 @@ impl SigmaRepo {
         Ok(())
     }
 
-    /// Push the working branch to origin. No-op (logged) when contrib is
-    /// disabled.
+    /// Push the working branch to the fork remote (falling back to `origin`).
+    /// No-op (logged) when contrib is disabled.
     pub fn push(&self) -> Result<()> {
         if self.offline {
             info!("Offline mode — skipping push");

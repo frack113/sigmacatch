@@ -30,6 +30,7 @@ AGENTS.md
 .agents/
 .opencode/
 .archify/
+state/
 
 # docs build
 /site/

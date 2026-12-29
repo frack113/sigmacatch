@@ -81,7 +81,8 @@ struct Sample<'a> {
 impl SigmahqRegression {
     /// Record a correlation firing: write one data file per Path (channel,
     /// log source or provider) plus an `info.yml` that names only the
-    /// correlation rule with `path` as a list and `match_count: 1`.
+    /// correlation rule with `path` as a list when there are several files (a
+    /// scalar string for a single one) and `match_count: 1`.
     pub(crate) fn add_correlation(&mut self, alert: &Alert) -> Option<Vec<String>> {
         let output_path = self.output_path.clone()?;
         let rule_id = &alert.rule_id;
@@ -228,7 +229,7 @@ impl SigmahqRegression {
     }
 
     /// Check the contributing events (one format, a time-zone-independent
-    /// replay, a provider, bounded sizes) and group them by Path.
+    /// replay, a provider, bounded Evtx/Log sizes) and group them by Path.
     fn prepare_sample<'a>(
         &self,
         alert: &Alert,
@@ -280,8 +281,9 @@ impl SigmahqRegression {
             error!("Correlation {:?}: {reason}", alert.rule_title);
             Refused
         })?;
-        // Each Path file is bounded like a single-event blob: the checker
-        // rejects a larger sample.
+        // Each Path file is bounded like a single-event blob for Evtx and Log
+        // formats: the checker rejects a larger sample. JSON events are sized
+        // per event by the engine instead.
         if bounded
             && let Some((file_name, _)) = groups.iter().find(|(_, group_alerts)| {
                 group_alerts

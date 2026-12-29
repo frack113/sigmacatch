@@ -13,10 +13,13 @@ stock SigmaHQ Sysmon rules match unchanged; only the provenance differs:
 | User-mode sources | — | ETW (`Kernel-Network`, `Kernel-Registry`, `Kernel-Process`, `DNS-Client`, `WMI-Activity`) |
 | Event Log channels | — | all Windows channels (PowerShell, Security, System, …) |
 
-Every "✅" below was produced and read back on the Windows 11 test VM; the
-method is the same for all of them — a Rust ETW probe for the user-mode path
-and a kernel-sensor probe for the kernel path, plus one end-to-end run through
-the detector for the field predicates (`match_count: 1`).
+Every "✅" below was produced and read back on the Windows 11 test VM during
+0.12.0 development; the method is the same for all of them — a Rust ETW probe
+for the user-mode path and a kernel-sensor probe for the kernel path, plus one
+end-to-end run through the detector for the field predicates (`match_count:
+1`). The corpus counts are from the SigmaHQ checkout
+`e1471b4cc` (2026-12-13): 3806 rule YAML files, 3803 of them parsed
+(`rules-compliance` is excluded).
 
 ## Sysmon Event IDs
 
@@ -44,10 +47,10 @@ the detector for the field predicates (`match_count: 1`).
 | 20 | WmiEventConsumer | `wmi_event` | ETW `WMI-Activity` 5858 | ⚠️ | `Type`, `Destination`, `ProcessGuid` — `Name`, `EventNamespace`, `Operation`, `User` are present |
 | 21 | WmiEventConsumerToFilter | `wmi_event` | ETW `WMI-Activity` 5858 | ✅ | `ProcessGuid`; `Consumer` and `Filter` are present |
 | 22 | DnsQuery | `dns_query` | ETW `DNS-Client` 3008 | ✅ | `ProcessGuid`, `User` |
-| 23 | FileDelete | `file_delete` | driver minifilter disposition (13/64) | ✅ | `ProcessGuid`, `Hashes`, `IsExecutable`, `Archived` |
+| 23 | FileDelete | `file_delete` | driver minifilter disposition (13/64) | ✅ | `ProcessGuid`, `IsExecutable`, `Archived`; `Hashes` is best effort — see below |
 | 24 | ClipboardCapture | `clipboard_capture` | — | ❌ | no public ETW provider nor documented kernel hook |
 | 25 | ProcessTampering | `process_tampering` | ETW `Kernel-Process` 6, when the unloaded image is the process's own and it is still running | ✅ | `ProcessGuid`; only `Type=ImageUnloaded` (no herpaderping) |
-| 26 | FileDeleteDetected | `file_delete_detected` | driver, the same disposition that reports 23 | ✅ | `Hashes`, `IsExecutable`, `Archived`, `ProcessGuid` — no archive is kept, so 23 and 26 carry the same shape |
+| 26 | FileDeleteDetected | `file_delete_detected` | driver, the same disposition that reports 23 | ✅ | `IsExecutable`, `Archived`, `ProcessGuid`; `Hashes` is best effort, same as 23 — no archive is kept, so 23 and 26 carry the same shape |
 | 27 | FileBlockExecutable | `file_block_executable` | — | ❌ | Sysmon's own blocking feature |
 | 28 | FileBlockShredding | `file_block_shredding` | — | ❌ | Sysmon's own blocking feature |
 | 29 | FileExecutableDetected | `file_executable_detected` | user mode, ~300 ms after a created file, when it starts with `MZ` | ✅ | `ProcessGuid`; `Hashes` over the first 16 MiB, `TargetFilename`/`Image` present |
@@ -77,8 +80,9 @@ match on a sigmacatch host:
 
 - **`ProcessGuid`** — every event carries `ProcessId` and `Image`, never a
   per-process GUID. Pivoting on `ProcessGuid` is impossible; `ProcessId` +
-  `Image` + `UtcTime` is the equivalent. No rule of the 3807 in SigmaHQ reads
-  the field, so nothing in the corpus depends on it.
+  `Image` + `UtcTime` is the equivalent. No rule of the 3806 YAML files in
+  the SigmaHQ tree (`e1471b4cc`) reads the field, so nothing in the corpus
+  depends on it.
 - **`Hashes`** — present on 1, 6, 7 (computed once per image path and cached)
   and on 23/26 when the content is still readable, which it usually is because
   the disposition is reported in the pre-operation; an unreadable file leaves the

@@ -93,7 +93,7 @@ fn test_is_contrib_true_when_some_true() {
     assert!(cfg.is_contrib());
 }
 
-/// Fully offline + no contrib → no network needed (no token required).
+/// Fully offline + no contrib → no network needed.
 #[test]
 fn test_needs_network_false_fully_offline() {
     let cfg = GitConfig {

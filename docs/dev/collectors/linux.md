@@ -6,9 +6,10 @@ bails at startup.
 - **auditd** — when `/var/log/audit/audit.log` exists: tail,
   linux-audit-parser parsing, grouping by event id `timestamp:sequence`,
   logsource `product:linux, service:auditd`. The events are built by
-  `sigmacatch_core::audit_reader::EventGrouper`, the builder `regressiondata-check`
-  replays `.log` entries with, so a replayed record carries the same fields
-  (`node` included), the same raw view and every line of its audit event.
+  `sigmacatch_core::audit_reader::EventGrouper`; `regressiondata-check` replays
+  `.log` entries with `EventGrouper::replay()`, a detection-only view: the same
+  fields (`node` included), a minimal `{stamp}` raw view for event time, and no
+  group lines or raw field map.
 - **builtin syslog** — tails every existing file among central
   (`/var/log/messages`, `/var/log/syslog`), authpriv (`/var/log/secure`,
   `/var/log/auth.log`) and cron (`/var/log/cron`, `/var/log/cron.log`):
@@ -21,11 +22,12 @@ The `sysmon` and `ebpf` features add a dedicated collector:
 - **Sysmon eBPF (feature `ebpf`)** — embedded Aya probes
   (`sensor/ebpf`, nightly+bpf-linker, excluded from workspace). Coverage includes
   process creation/termination (EID 1/5), writes (EID 2, regular files only), network
-  connect/accept/listen (EID 3/500), image load (EID 6, including legacy
-  `init_module` and `finit_module` module loads), process access (EID 10), file
-  create/delete (EID 11/23), pipe creation (EID 17), DNS query/response (EID 22/508),
-  process tampering (EID 25), and extensions 501-507 for credential/capability changes,
-  rename/chmod/chown/truncate and module unload. Events are rendered as nested
+  connect/accept/listen (EID 3/500), driver/module load (EID 6, including legacy
+  `init_module` and `finit_module`), raw access to a device (EID 9), process
+  access (EID 10), file create/delete (EID 11/23), pipe creation (EID 17), DNS
+  query/response (EID 22/508), process tampering (EID 25), and extensions
+  501-507 for credential/capability changes, rename/chmod/chown/truncate and
+  module unload. Events are rendered as nested
   Sysmon-shaped JSON, mapped through the Linux field pipeline and injected via the same
   engine. Fork lineage, `accept(NULL)`, `recvfrom(NULL)` and `execveat(AT_EMPTY_PATH)` are
   handled explicitly. Runtime requirements: root, CAP_SYS_ADMIN, or both CAP_BPF+CAP_PERFMON

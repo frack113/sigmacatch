@@ -69,6 +69,8 @@ Options:
 - `--format <FORMAT>` — `markdown` (default) or `json`.
 - `--max-events <N>` — cap of events replayed per `regression_data` entry
   (default: 1000).
+- `--version`, `-V` — print `overlapdata-check <version>` and exit.
+- `--help`, `-h` — print usage and exit.
 
 Exit 0 when the run completes, 1 on an unreadable input or an empty corpus (or
 a rule under test that fails to compile), 2 on a usage error. An overlap never
@@ -135,14 +137,17 @@ jobs:
 ```
 
 With `rules` empty, the action lists the pull request's changed files through
-the GitHub API and keeps the `rules*/**/*.yml` ones (removed files excluded).
+the GitHub API and keeps the `rules*/**/*.yml` and `.yaml` ones (removed files
+excluded).
 Pass `rules` explicitly (one per line or space separated) to check a fixed
 list instead, or outside a pull request event.
 
 Each rule is checked on its own (`--rule` without `--regression-data`): the
 rule is replayed against every corpus `regression_data`, and its own entry is
-excluded by the id binding. Warnings stay out of the report. A pull request
-that changes no rule file only gets a notice and passes.
+excluded by the id binding. The action sets `RUST_LOG=error`, so tracing
+warnings stay out of the step log; the report's own warnings (see
+[Output](#output)) still appear under `## Warnings`. A pull request that
+changes no rule file only gets a notice and passes.
 
 Pin the action by the commit of a release tag: its default `version` is the
 first release carrying `overlapdata-check`. Inputs:
@@ -150,7 +155,7 @@ first release carrying `overlapdata-check`. Inputs:
 | Input | Default | Meaning |
 |---|---|---|
 | `path` | `.` | Root of the Sigma repository (`rules*/` and `regression_data/`) |
-| `rules` | empty | Rule files of the pull request, one per line or space separated; empty detects the changed `rules*/**/*.yml` files via the pull request files API |
+| `rules` | empty | Rule files of the pull request, one per line or space separated; empty detects the changed `rules*/**/*.yml`/`.yaml` files via the pull request files API |
 | `max-events` | `1000` | Cap of events replayed per entry |
 | `version` | the action's release | sigmacatch release tag to download |
 | `sha256` | empty | Expected digest of the binary. Set: checked against it and nothing but the download is contacted. Empty: GitHub build provenance is verified instead |

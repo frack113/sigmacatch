@@ -171,8 +171,8 @@ pub(crate) struct RunSummary<'a> {
     pub(crate) total_files: usize,
     pub(crate) failed: &'a [CheckFail],
     pub(crate) failed_files: &'a [Option<String>],
-    /// Number of `info.yml` files whose every check was skipped (file-level,
-    /// like `valid` and `total_files`).
+    /// Number of `info.yml` files whose status is `SKIP`: at least one skipped
+    /// check and no failure (file-level, like `valid` and `total_files`).
     pub(crate) skipped_files: usize,
     pub(crate) warnings: usize,
 }

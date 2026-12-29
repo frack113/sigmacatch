@@ -581,8 +581,8 @@ fn test_get_sigma_id_trusts_existence() {
 
     let reg = SigmahqRegression::new_from_path(&base).unwrap();
     let ids = reg.get_sigma_id();
-    // broken data is trusted because we only check existence now
-    // order follows the directory scan order
+    // broken data is trusted because we only check existence now;
+    // the order follows path sort order (`load_all` sorts by path)
     assert_eq!(ids.len(), 2);
     assert!(ids.contains(&good_id) && ids.contains(&broken_id));
 }
@@ -1353,9 +1353,9 @@ fn test_failed_generation_cleans_partial_files() {
     );
 }
 
-/// The `MAX_DATA_BLOB_SIZE` guard also applies to the local skip-set
-/// scan: an oversized blob is treated as broken so the rule is
-/// re-captured instead of parsing unbounded memory.
+/// The skip-set scan (`data_file_exists` / `get_sigma_id`) is existence-only:
+/// an oversized blob still counts as present. `MAX_DATA_BLOB_SIZE` is enforced
+/// by `DataFormat::cheap_validate` in `regressiondata-check`.
 #[test]
 fn test_oversized_evtx_is_treated_as_broken() {
     let tmp = tempfile::tempdir().unwrap();

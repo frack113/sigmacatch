@@ -4,10 +4,9 @@
 //! Parse EVTX files into [`Event`] objects for the detection engine.
 //!
 //! Pattern: producer → mpsc channel → detection engine
-
-//! `EventCollector` — file-based EVTX collector with internal FIFO.
 //!
-//! Pattern: collector → convert → FIFO (Event)
+//! `EventCollector` is a file-based producer: it loads each file into a
+//! `Vec<Event>` and sends the events over the mpsc channel.
 
 use std::path::Path;
 use std::sync::Arc;

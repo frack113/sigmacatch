@@ -53,7 +53,7 @@ impl LinuxInput {
         }
     }
 
-    /// Name used in the startup mode line.
+    /// Name for the eBPF source in `CollectorKind::mode()`.
     fn mode_name(self) -> &'static str {
         match self {
             Self::Ebpf => "sysmon(ebpf)",

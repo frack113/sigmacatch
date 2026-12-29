@@ -28,7 +28,8 @@ pub struct WmiOperation {
     pub class: String,
     /// `Name="..."` from the object path, when the record carries one.
     pub name: Option<String>,
-    /// The object path part after the class, for the binding members.
+    /// The full object path (class plus binding members), e.g.
+    /// `__FilterToConsumerBinding.Consumer=...`.
     pub target: String,
 }
 

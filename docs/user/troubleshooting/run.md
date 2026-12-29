@@ -66,8 +66,7 @@ the clone fetch phase, `git.fetch_timeout_secs` bounds fetch, pull, unshallow
 and push. The cancellation is classified as transient, so it is retried like
 any other network failure; the run only fails if every attempt times out.
 Deadlines are cooperative: a remote stalled *inside* a single blocking read is
-not interrupted until that read returns, and ref discovery (`list_refs`) has
-no deadline in grit-lib 0.5.x.
+not interrupted until that read returns, and ref discovery has no deadline.
 
 **Fix:** if the network is genuinely slow, raise the timeout (`clone_timeout_secs`
 ≤ 3600, `fetch_timeout_secs` ≤ 1800). If the remote is unreachable, fix the
@@ -85,7 +84,8 @@ branch (a still-open PR).
 ## A rule is skipped for an unresolved `|expand` placeholder
 
 **Symptom:** startup logs `Skipping rule '<title>' (<path>): unresolved
-|expand placeholder; configure it under 'placeholders:' in config.yaml`.
+|expand placeholder; configure it under 'placeholders:' in config.yaml
+(<reason>)`.
 
 **Cause:** the rule matches on a Sigma placeholder (`%name%` with the
 `|expand` modifier) and `placeholders:` in `config.yaml` defines no variable
@@ -107,7 +107,10 @@ check the rule's `|expand` value for the exact spelling and case.
 
 ## A generic `category: network` rule never matches
 
-**Symptom:** startup logs `Rule '<title>' (<path>) uses the generic category: network logsource without the connection or dns service`, the `Loaded ...` line reports `N generic network rules out of scope`, and `--dry-run` prints the matching `WARNING`.
+**Symptom:** startup logs ``Rule "<title>" at "<path>" uses the generic
+`category: network` logsource without the `connection` or `dns` service — …``
+(Rust `Debug` quoting), the `Loaded ...` line ends with `N generic network
+rules out of scope`, and `--dry-run` prints the matching `WARNING`.
 
 **Cause:** a compiled rule carries one concrete category, so sigmacatch routes
 only the two services defined by the Sigma taxonomy for the generic network
@@ -138,4 +141,5 @@ is back in scope and gets re-captured.
   overridden automatically — set `product: linux` or remove the key so the
   collector default applies.
 - **Very restrictive filters** (`min_status: stable`, `min_level: high` or
-  `critical`) load, but log a warning at startup.
+  `critical`) load, but print a `WARNING` on stderr before logger init — it is
+  not in the log file.

@@ -36,14 +36,12 @@ theme:
 nav:
   - Home: index.md
   - Getting Started: getting-started.md
-  - Roadmap: roadmap.md
-  - Changelog: changelog.md
   - User:
     - CLI: user/cli.md
-    - Diagnostics: user/diagnostics.md
+    - Configuration: user/config.md
+    - Diagnostic subcommands: user/diagnostics.md
     - regressiondata-check: user/regressiondata-check.md
     - overlapdata-check: user/overlapdata-check.md
-    - Configuration: user/config.md
     - Troubleshooting:
       - Overview: user/troubleshooting.md
       - Run and git: user/troubleshooting/run.md
@@ -57,6 +55,11 @@ nav:
   - Dev:
     - Architecture: dev/architecture.md
     - Layout: dev/layout.md
+    - Code analysis: dev/code-analysis.md
+    - Build: dev/build.md
+    - Pipeline: dev/pipeline.md
+    - Design Notes: dev/design-notes.md
+    - SigmaHQ Workflow: dev/git.md
     - Collectors:
       - Overview: dev/collectors/index.md
       - Windows: dev/collectors/windows.md
@@ -71,17 +74,18 @@ nav:
       - Driver events: dev/windows/driver-events.md
       - Sysmon coverage: dev/windows/coverage.md
       - Measurements: dev/windows/evidence.md
-      - Windows dev VM: dev/windows/vm.md
     - macOS telemetry:
       - Overview: dev/macos/index.md
-      - macOS dev VM: dev/macos/vm.md
     - Linux telemetry:
       - Overview: dev/linux/index.md
+    - Test VMs:
+      - Windows dev VM: dev/windows/vm.md
       - Linux dev VM: dev/linux/vm.md
-    - Pipeline: dev/pipeline.md
-    - Design Notes: dev/design-notes.md
-    - Build: dev/build.md
-    - SigmaHQ Workflow: dev/git.md
+      - macOS dev VM: dev/macos/vm.md
+      - Diagnostics synthesis: dev/diagnostics-synthesis.md
+  - Project:
+    - Roadmap: roadmap.md
+    - Changelog: changelog.md
 
 plugins:
   - search

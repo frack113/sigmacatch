@@ -3,13 +3,14 @@
 
 //! sigmacatch eBPF probes.
 //!
-//! - `syscalls/sys_enter_execve` / `sys_enter_execveat`: stage `image` + first
-//!   argv elements per task (race-free capture, spec constraint);
-//! - `sched/sched_process_exec`: emit [`ExecEvent`] on the `EVENTS` ring
-//!   buffer;
-//! - `sched/sched_process_exit`: emit [`ExitEvent`] for group leaders;
-//! - `syscalls/sys_enter_openat` (O_CREAT) + `sys_exit_openat`: emit
-//!   [`FileCreateEvent`] on successful creations.
+//! The probe set covers process lineage (`sys_enter_execve`/`execveat` +
+//! `sched_process_exec`, `sched_process_exit` for every task — userspace keeps
+//! group leaders — fork), file events (create via `open`/`openat`/`openat2`,
+//! delete, rename, chmod/chown, truncate, writes, raw device reads, pipes),
+//! network (connect/accept/bind/listen, DNS query/response), process access
+//! (`ptrace`, `process_vm_writev`), kernel module load/unload, and
+//! credential/capability changes. Every record is emitted on the `EVENTS` ring
+//! buffer; see the record structs in `ebpf_common`.
 
 #![no_std]
 #![no_main]
@@ -222,7 +223,7 @@ const _: () = assert!(EVENTS_ABI_MAP.len() <= 15);
 #[map(name = "EXEC_ARGS")]
 static EXEC_ARGS: LruHashMap<u32, PendingExec> = LruHashMap::with_max_entries(EXEC_ARGS_MAX, 0);
 
-// BPF stack is 512 bytes: the ~256-byte staging buffer must live in a map.
+// BPF stack is 512 bytes: the ~384-byte staging buffer must live in a map.
 #[map(name = "STAGE_SCRATCH")]
 static STAGE_SCRATCH: PerCpuArray<PendingExec> = PerCpuArray::with_max_entries(MAX_ENTRIES, 0);
 

@@ -3,7 +3,9 @@
 The per-event implementation notes for the ids the kernel sensor owns beyond
 process telemetry. Start with [Kernel driver](driver.md) for the
 mechanism (callbacks, minifilter, ring protocol) and [Sysmon coverage](coverage.md)
-for the full id-by-id state.
+for the full id-by-id state. Figures quoted here were measured on the Windows
+11 test VM in November 2026 (0.12.0 development); [Measurements](evidence.md)
+holds the full traces.
 
 ## Pipes, alternate data streams and remote threads
 
@@ -98,5 +100,6 @@ catalog-signed images.
 
 The create-time, create/delete/rename, ACL/owner, truncate, raw-read, driver
 load and PE-detected events (EID 2/11/23/503/504/505/506/9/6/29) are covered by
-the minifilter and the image/process callbacks; their implementation details
-and measured traces are in [Measurements](evidence.md#vm-validation).
+the minifilter and the image/process callbacks; the measured traces of the
+ids it covers are in [Measurements](evidence.md#vm-validation) (EID 29 has no
+trace there yet).

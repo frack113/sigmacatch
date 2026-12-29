@@ -107,7 +107,8 @@ pub fn find_file(dir: &Path, name: &str) -> Option<PathBuf> {
 pub enum Finish {
     /// Return `Ok` at once: the channel closes.
     Return,
-    /// Return an error at once (a live run logs it and keeps going).
+    /// Return an error at once (a live run logs it, stops the loop and fails
+    /// the run).
     Fail,
     /// Hold the channel open until the runner asks for shutdown.
     AwaitStop,

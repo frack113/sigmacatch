@@ -1,41 +1,46 @@
 # Diagnostic subcommands
 
 `check-filter` and `list-rules` are subcommands of `sigmacatch`, **always
-compiled** — no feature is required. An absent subcommand starts the normal
+compiled** — no feature is required. The `--check-filter` and `--list-rules`
+spellings are accepted as aliases. An absent subcommand starts the normal
 collection loop (or, with `--evtx`, the one-shot EVTX pass); an unknown first
 argument is not a subcommand and is rejected by the main parser
 (`unknown flag`, exit 1).
 
-> **Prerequisite:** every subcommand loads `config.yaml` through
-> `Config::load`, which runs **full** validation (including
+> **Prerequisite:** every subcommand reads `config.yaml` with the same
+> **full** validation as a run (including
 > `git.author`/`email`/SSH key) — not just the `filter` section. On a fresh
 > machine with the default `config.yaml`, a diagnostic subcommand can
 > therefore fail on a git error before reaching its own work.
 
-An explicit `filter.product` from the config wins. Unlike the collection loop,
-a subcommand never applies the collector's product default: with the key absent
-it filters nothing and reports every product's rules.
+`list-rules` honours `config.filter`: an explicit `filter.product` wins and,
+unlike the collection loop, the collector's product default is never applied —
+with the key absent it filters nothing and reports every product's rules.
+`check-filter` ignores `config.filter` entirely and runs its fixed test matrix
+(windows/linux/macos and all status/level/author values) against the corpus.
 
 ## check-filter
 
 **Usage:** `sigmacatch check-filter [--json]`
 
-**Purpose:** validates `SigmaFilterConfig` (product / status / level /
-author) against the real Sigma rule set. No CLI args beyond `--json` — runs
-every filter combination automatically.
+**Purpose:** checks that the four filter dimensions (product, status, level,
+author) behave as documented on a real Sigma rule tree. No option besides
+`--json`: it runs a fixed matrix of filter combinations on its own and ignores
+the `filter:` section of your `config.yaml`.
 
-**Pipeline:**
+**What it checks:**
 
-1. Loads all rules once from `git.sigma_repo_path` (`SigmahqRules::new_from_path`; the
-   hard-coded `./sigma` of `SigmahqRules::new()` is not used, so a non-default path is honoured)
-2. For each filter combination: applies the filter and reads `LoadStats`
-3. Independently recomputes ground-truth counts per dimension (`count_ground_truth`)
-4. Compares each bucket: `loaded`, `product`, `status`, `level`, `author`, `total`
-5. Reports per-test pass/fail + summary (exit 1 if any mismatch)
+1. Loads the rules once from `git.sigma_repo_path` (a custom path is honoured).
+2. Applies every filter of the matrix and records the counts the filter reports
+   per dimension.
+3. Counts the same dimensions again, directly from the raw rule set.
+4. Compares every bucket — `loaded`, `product`, `status`, `level`, `author`,
+   `total` — and prints pass/fail per test plus a summary (exit 1 on any
+   mismatch).
 
-This is **not circular**: the stats come from `filter()`, the ground truth
-is counted directly from the raw rules — so a self-consistent but wrong
-`stats()` would still fail.
+The counts compared are independent: the filter reports the first set and the
+raw rules are counted for the second, so a filter that returns a self-consistent
+but wrong number still fails.
 
 ## list-rules
 
@@ -46,17 +51,19 @@ shows the ratio of rules that have local regression data (`with_data /
 total`, not a percentage); the ids on pending remote `sigmacatch/*` branches
 are counted in the skip set without being listed separately. The local half of
 that count only looks for `<rule_id>.evtx`: on a Linux or eBPF machine, whose
-data is `.log`/`.json`, committed local data is not counted. The missing-technique
-list produced by `list-rules --json --coverage` is the working view of what still
+data is `.log`/`.json`, committed local data is not counted.
+`list-rules --json --coverage` exposes the rules without data as
+`coverage.rules_without_data` (rule titles) — the working view of what still
 needs captured data.
 
 **Pipeline:**
 
-1. `Config::load("config.yaml")` (filter section)
-2. Loads Sigma rules from `git.sigma_repo_path` + filter config
-3. Per rule: id, title, status, level, techniques (`attack.t*` technique IDs and bare
-   `attack.<tactic>` tags; non-technique ATT&CK identifiers `attack.g*`/`s*`/`ds*`/`m*`/`a*`
-   and other tag namespaces are ignored), path, and an ART link built from **every** extracted
+1. Reads the `filter:` section of `config.yaml`
+2. Loads the Sigma rules from `git.sigma_repo_path`, filtered
+3. For each rule prints: id, title, status, level, techniques (`attack.t*`
+   technique IDs and bare `attack.<tactic>` tags; non-technique ATT&CK
+   identifiers `attack.g*`/`s*`/`ds*`/`m*`/`a*` and other tag namespaces are
+   ignored), path, and an `attack.mitre.org` link built from **every** extracted
    tag joined with `/` — not just the first sub-technique
 
 ```bash
@@ -76,8 +83,8 @@ session — the artifact retrieved afterwards — to `logs/diagnostics.jsonl`
 creates). The file is truncated at start: one file per run. At start the
 binary prints one notice line on stderr with the path; no per-cycle stderr
 line, nothing on stdout. It is not a subcommand, so `check-filter` and
-`list-rules` never write it, and `--dry-run` (before logger init, no engine, no
-loop) creates neither the file nor the notice.
+`list-rules` never write it, and `--dry-run` (before logger init, no monitor or
+collection loop) creates neither the file nor the notice.
 
 JSON Lines, not one JSON document: a crash mid-run keeps every cycle written
 so far; each record is flushed as it is written.
@@ -91,7 +98,7 @@ inside the objects (the file is not stamped by a terminal).
 resolved:
 
 ```json
-{"schema":1,"kind":"session","ts":"2026-12-27T12:00:00Z","version":"0.11.0","collector":"sigmacatch","sources":["driver","etw-main","winevt"],
+{"schema":1,"kind":"session","ts":"2026-12-27T12:00:00Z","version":"0.12.0","collector":"sigmacatch","sources":["winevt","driver","etw-main"],
  "rules":{"loaded":412,"candidates":3700,"existing_skipped":3210,"filtered":78,"parse_failed":0,"engine_skipped":1,"correlations_loaded":14}}
 ```
 
@@ -99,7 +106,8 @@ resolved:
   platform and the inputs are in `sources`.
 - `rules.loaded` is the set actually loaded into the engine; `candidates` is the
   total before any filter, the existing-data skip included
-  (`candidates == loaded + filtered + existing_skipped`); `existing_skipped` is
+  (`candidates == loaded + filtered + existing_skipped`, except an internal
+  base rule dropped as an orphan, which no bucket counts); `existing_skipped` is
   what already had regression data; `filtered` collapses the
   product/status/level/author filters; `parse_failed` and `engine_skipped` are
   the silent coverage losses (a rule file that did not parse, a rule the engine
@@ -116,9 +124,9 @@ resolved:
   "regression":{"files_written":5},
   "process":{"rss_peak_bytes":52428800,"cpu_user_ms":1200,"cpu_sys_ms":300},
   "sources":[
+    {"name":"winevt","measurable":false},
     {"name":"driver","measurable":true,"events_read":900,"mapped":898,"map_failed":2,"ring_overwritten":0,"ring_occupancy":12},
-    {"name":"etw-main","measurable":true,"events_lost":0,"realtime_buffers_lost":0,"buffers_written":128},
-    {"name":"winevt","measurable":false}
+    {"name":"etw-main","measurable":true,"events_lost":0,"realtime_buffers_lost":0,"buffers_written":128}
   ]
 }
 ```
@@ -128,7 +136,8 @@ resolved:
   `rules.retired` and `regression.files_written` are per cycle; `rules.active`
   is the rule set still evaluated after retirement. `events.received` counts
   every event taken from the fan-in channel, the dropped ones included;
-  `events.dropped` counts those that arrived while a generation was running. `process.cpu_*` is read
+  `events.dropped` counts those that arrived while a generation was running
+  (the loop awaits generation inline today, so it stays 0). `process.cpu_*` is read
   from `getrusage` on Unix and `GetProcessTimes` on Windows (milliseconds);
   `rss_peak_bytes` from `ru_maxrss` (KiB on Linux, bytes on macOS, normalised)
   and `GetProcessMemoryInfo` on Windows.
@@ -175,3 +184,7 @@ with `-v/--verbose`.
 sigmacatch --diagnostics
 jq -c 'select(.kind == "final") | .sources' logs/diagnostics.jsonl
 ```
+
+A worked snapshot across the test VMs (Windows, AlmaLinux, macOS x86_64 and
+arm64) at the current version is in
+[Diagnostics synthesis](../dev/diagnostics-synthesis.md).

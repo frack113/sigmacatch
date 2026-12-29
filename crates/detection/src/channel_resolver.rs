@@ -3,11 +3,12 @@
 
 //! Windows event channel resolution from **post-pipeline** rule logsources.
 //!
-//! The `windows` pipeline rewrites every sysmon-routed category to
-//! `service: sysmon` (see `pipelines/windows.yml`), so the compiled rule
-//! logsource is the single source of truth: category → service lives in the
-//! pipeline, service → channel lives here. Rules whose category the pipeline
-//! does not touch (ps_module, ps_script, ...) fall back to their category.
+//! The `windows` pipeline rewrites the sysmon-routed categories to
+//! `service: sysmon` and the PowerShell categories to `service: powershell` /
+//! `powershell-classic` (see `pipelines/1_win_logsource.yml`), so the compiled
+//! rule logsource is the single source of truth: category → service lives in
+//! the pipeline, service → channel lives here. A rule the pipeline leaves with
+//! no service falls back to its category through `CATEGORY_CHANNELS`.
 
 use rsigma_eval::compiler::CompiledRule;
 use std::collections::{HashMap, HashSet};

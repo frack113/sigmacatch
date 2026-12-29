@@ -1,116 +1,81 @@
 # Roadmap
 
-Planned evolutions for sigmacatch. Items are listed in no strict order; each
-becomes a tracked change when picked up. The project is WIP, so this list is
-not a commitment, just the current intent.
+Planned evolutions for sigmacatch. Each item links its tracking issue and gives
+the short version; the issue holds the detail. The project is WIP, so this
+list is the current intent, not a commitment.
 
 ## Regression data
 
-- Upstream the `log` and `raw` test types into the SigmaHQ regression
-  specification. sigmacatch records line-oriented Linux data (auditd, syslog,
-  Sysmon tail) as `log` and unprocessed Cisco output as `raw`; the spec only
-  knows `evtx`/`json`/`ndjson`/`jsonl`, so the upstream runner skips both and
-  `regressiondata-check` reports the gap as a warning. The follow-up PR depends
-  on [#6471](https://github.com/SigmaHQ/sigma/pull/6471) — the `rules` /
-  `test_cases` rewrite of `info.yml` — landing first, and must also settle the
-  runner side (`type: log` dispatch, `type: raw` handling) and the
-  `SIGMA_SPEC_TYPES` list the validator documents
-  ([`regression_data/validation.md`](regression_data/validation.md)), whose code
-  counterpart is `logtype::SIGMA_SPEC_TYPES`.
-- Reconcile the spec-side regression schema with the `rules`/`test_cases`
-  rewrite. [sigma-specification#217](https://github.com/SigmaHQ/sigma-specification/pull/217)
-  adds the regression-data JSON schema and spec page, but codifies the pre-#6471
-  shape (`rule_metadata`/`regression_tests_info`, `<rule-id>.<ext>` sample
-  naming, rule-side `regression_tests_path`, `additionalProperties: false`) and
-  the lenient `match_count` of the runner on `main` today (a minimum; excess
-  only warns), while sigmacatch follows #6471 (strict `match_count`, arbitrary
-  sample names, rules referenced by `id` only). The spec's `v2.2.0` branch
-  already carries `sigmahq/sigmahq-regression-convention.md` describing the same
-  pre-#6471 shape. Until schema and #6471 agree, sigmacatch `info.yml` files
-  fail the schema and `log`/`raw` cannot join the `type` enum.
-- Close the parity gaps between `regressiondata-check` and the SigmaHQ
-  runner ([#210](https://github.com/frack113/sigmacatch/issues/210)): the
-  pre-6471 `info.yml` keys are read, an entry with no `test_cases` is skipped
-  with a warning, the JSON payload carries per-test-case hit counts,
-  `--rules <DIR>` restricts the rule directories loaded. What remains is the
-  `Mimikatz Use` double count of evtx-sigma-checker, an upstream decision.
-  Measured parity is in
+- [issue #191](https://github.com/frack113/sigmacatch/issues/191) — Upstream
+  the `log` and `raw` test types into the SigmaHQ regression specification.
+  Waits on SigmaHQ/sigma#6471 and the runner side (`type: log` dispatch,
+  `type: raw` handling, `SIGMA_SPEC_TYPES`).
+- [issue #192](https://github.com/frack113/sigmacatch/issues/192) — Reconcile
+  the spec-side regression schema with the `rules`/`test_cases` rewrite. Until
+  schema and #6471 agree, sigmacatch `info.yml` files fail the schema and
+  `log`/`raw` cannot join the `type` enum.
+- [issue #210](https://github.com/frack113/sigmacatch/issues/210) — Close the
+  parity gaps with the SigmaHQ runner. One item left: the `Mimikatz Use`
+  double count of evtx-sigma-checker, an upstream decision. Measured parity
+  is in
   [regressiondata-check](user/regressiondata-check.md#parity-with-the-sigmahq-runner).
+- [issue #260](https://github.com/frack113/sigmacatch/issues/260) — Replay
+  macOS JSON samples in `regressiondata-check`: they currently fall back to the
+  Windows logsource, and no macOS entry is replayed in CI.
+- [issue #262](https://github.com/frack113/sigmacatch/issues/262) — Upstream
+  the correlation regression-data format (`path` as a list) and include
+  correlation entries in automatic PRs.
+- [issue #261](https://github.com/frack113/sigmacatch/issues/261) — Report
+  regression-data coverage across every sample format: `list-rules --coverage`
+  counts `.evtx` only, and the "rule with no entry" audit has no tool.
 
 ## Sigma specification
 
-Rule parsing and evaluation delegate to `rsigma` 0.31.0, which covers the full
-v2.1.0 detection surface: every modifier (`neq`, `fieldref`, `base64offset`,
-the time modifiers, the `utf16`/`utf16le`/`wide`/`utf16be` family), keyword
-search, quantifiers (`1 of selection*`), the special field values (`''`,
-`null`), and `|expand` placeholders resolved from the `placeholders:` block of
-`config.yaml` (the five standard names plus custom ones). Rule validity is
-enforced through rsigma's diagnostics rather than the
-upstream JSON schemas; no action planned there. v2.1.0 is still the current
-release (2025-09-12) and has not changed normatively since — only typo fixes —
-so the specification reference stays valid. The gaps below are what remains to
-be spec-complete.
-
-- Correlation engine follow-up. The `rsigma-eval` 0.31.0 `CorrelationEngine`
-  is wired in (`regression.correlation`, default off): event_count,
-  value_count, temporal, temporal_ordered, absence and the metric operators
-  are captured, with one regression file per Path and replay through
-  `regressiondata-check` (#196). Deadman correlations are not captured, and
-  chained correlations are not captured yet. Revisit the shape when the
-  upstream v2.2.0 correlation changes land
+- [issue #255](https://github.com/frack113/sigmacatch/issues/255) —
+  Correlation follow-up: capture deadman and chained correlations, waiting on
+  the upstream v2.2.0 correlation changes
   ([#196](https://github.com/SigmaHQ/sigma-specification/pull/196),
   [#205](https://github.com/SigmaHQ/sigma-specification/pull/205)).
-  `detection.timeframe` (v1.x aggregation) stays ignored.
-- Apply global filter rules. `filter:` documents are dropped, counted and
-  warned about (zero in the corpus today), but not applied: the rules they
-  target evaluate without their filter conditions. The regression-data side is
-  the practical hook: `regressiondata-check` already applies a JSON test
-  case's `filters` (#193). v2.2.0 adds `filter.rules: any`.
-- Route service-less generic `category: network` rules. The generic network
-  logsource is routed for its two taxonomy services (`connection` → Sysmon
-  EID 3, `dns` → EID 22); a rule that omits the service should cover both,
-  which requires splitting it across two concrete categories
-  (`network_connection` and `dns_query`) because logsource pruning matches one
-  category exactly. Such rules stay out of scope (counted and warned) until
-  then.
-- Capture flow-level generic network fields. The routed `connection` and
-  `dns` rules use the Sysmon connection-setup and DNS query events:
-  `source.*`/`destination.*` IPs and ports, `network.transport`,
-  `network.type`, `network.community_id`, `dns.question.name` and
-  `dns.question.type` are mapped, but `event.duration`, byte/packet counters,
-  `network.state`/`history` and DNS ids/flags/answers TTL need flow
-  accounting (a Zeek-style or packet input). macOS Endpoint Security exposes
-  no IP network event either: macOS network telemetry needs Network Extension
-  or BPF.
-- Watch the v2.2.0 branch (unreleased). Adoption candidates when it lands:
-  `output_fields` replacing `fields`
-  ([#225](https://github.com/SigmaHQ/sigma-specification/pull/225) — sigmacatch
-  does not consume `fields` today, so the rename is a no-op until a writer
-  picks it up); the MITRE ATLAS tag namespace
-  ([#223](https://github.com/SigmaHQ/sigma-specification/pull/223)); macOS ESF
-  categories/fields
-  ([#204](https://github.com/SigmaHQ/sigma-specification/pull/204)) and the
-  macOS Unified Log logsource
-  ([#230](https://github.com/SigmaHQ/sigma-specification/pull/230)), to align
-  with the macOS collector's field vocabulary; scalar values in lists/maps and
-  the `re`/`fieldref`/`neq` clarifications (rsigma 0.31.0 already matches).
-  YAML anchors/aliases
-  ([#224](https://github.com/SigmaHQ/sigma-specification/pull/224)) work
-  through serde_yaml with no change; the taxonomy split
-  ([#226](https://github.com/SigmaHQ/sigma-specification/pull/226)) is
-  documentation-only.
+- [issue #256](https://github.com/frack113/sigmacatch/issues/256) — Apply
+  global filter rules: `filter:` documents are dropped, counted and warned
+  about (zero in the corpus today), not applied. The regression-data side
+  already honours a JSON test case's `filters`
+  ([#193](https://github.com/frack113/sigmacatch/issues/193)).
+- [issue #257](https://github.com/frack113/sigmacatch/issues/257) — Route
+  service-less generic `category: network` rules across both taxonomy services
+  (`connection` → Sysmon EID 3, `dns` → EID 22); they stay out of scope
+  (counted and warned) until then.
+- [issue #258](https://github.com/frack113/sigmacatch/issues/258) — Capture
+  flow-level network fields (`event.duration`, byte/packet counters,
+  `network.state`/`history`, DNS ids/flags/answers TTL) and macOS network
+  telemetry (Network Extension or BPF).
+- [issue #199](https://github.com/frack113/sigmacatch/issues/199) — Watch the
+  v2.2.0 branch: `output_fields` replacing `fields`, the MITRE ATLAS tag
+  namespace, macOS ESF categories/fields and the Unified Log logsource;
+  rsigma 0.31.0 already matches the `re`/`fieldref`/`neq` clarifications.
 
 ## Distribution
 
-- The Windows release executables stay unsigned
-  ([#212](https://github.com/frack113/sigmacatch/issues/212)): SignPath
-  Foundation declined the application for lack of public visibility and no
-  paid certificate is used. Document the SmartScreen prompt in the download
-  path ([Code signing](dev/build.md#code-signing)); reapply once the project
-  has more adoption. The kernel driver stays unsigned and lab-only.
+- [issue #259](https://github.com/frack113/sigmacatch/issues/259) — Decide
+  macOS release signing and notarization, or document the Gatekeeper prompt as
+  SmartScreen is documented for Windows.
 
-## Documentation
+Decision on record
+([issue #212](https://github.com/frack113/sigmacatch/issues/212), closed): the
+Windows release executables stay unsigned — SignPath Foundation declined the
+application for lack of public visibility and no paid certificate is used. The
+download path documents the SmartScreen prompt
+([Code signing](dev/build.md#code-signing)); a reapplication is a new issue
+once adoption grows.
 
-- Keep changelog and roadmap in `docs/`, not at the repository root. Roadmap
-  lives at `docs/roadmap.md`; changelog lives at `docs/changelog.md`.
-  The release notes are the tag's section of `docs/changelog.md`.
+## CI and testing
+
+- [issue #265](https://github.com/frack113/sigmacatch/issues/265) — Fuzz the
+  untrusted-input parsers (EVTX, event XML, syslog, audit) that the security
+  policy puts in scope.
+- [issue #264](https://github.com/frack113/sigmacatch/issues/264) — Automate
+  live collector smoke tests on the test VMs; the launch scripts live with the
+  maintainer today.
+- [issue #263](https://github.com/frack113/sigmacatch/issues/263) — Adopt an
+  Archify code-analysis baseline in CI
+  ([Code analysis](dev/code-analysis.md)).

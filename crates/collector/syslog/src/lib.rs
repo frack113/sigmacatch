@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: 2026 sigmacatch contributors
 
-//! Linux syslog event collector (tail of the central syslog file).
+//! Linux syslog event collector (tail of the central, authpriv and cron files).
 //!
 //! The builtin linux Sigma rules (`sigma/rules/linux/builtin/{sshd,syslog,cron,
 //! vsftpd,clamav,guacamole}`) are keyword rules matched against the raw message
-//! text. Each non-sysmon line of the central syslog is emitted as one [`Event`]
+//! text. Each non-sysmon line of those files is emitted as one [`Event`]
 //! carrying `product: linux` and a `service` derived from the RFC3164 program
 //! tag (`sshd` → `sshd`, `CRON` → `cron`, …). Sysmon-for-Linux lines
 //! (program tag `sysmon`, XML body) are excluded and handled by the dedicated
 //! sysmon collector to prevent double-capture. Non-matching lines are dropped.
 //!
 //! # API
-//! - `EventCollector::new()` → collector discovering the first existing default
-//!   syslog path at start-up
+//! - `EventCollector::new()` → collector discovering every existing default
+//!   file (central, authpriv, cron) at start-up
 //! - `EventCollector::with_path(path)` → collector pinned to a custom path
 //! - Implements `EventProducer` — calls `run(tx, stop)` to collect
 //!
@@ -158,7 +158,8 @@ fn build_event(kind: SourceKind, raw: &[u8], record: &Record) -> Event {
 
 /// Linux syslog event collector (implements `EventProducer` directly).
 pub struct EventCollector {
-    /// Pinned path, or `None` to discover the first existing default path.
+    /// Pinned path, or `None` to discover every existing default file across
+    /// the central, authpriv and cron sources.
     path: Option<String>,
     tail: sigmacatch_input_tail::TailOptions,
 }

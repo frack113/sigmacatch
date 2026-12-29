@@ -32,8 +32,10 @@ Required checks for code changes:
 - `cargo fmt --check` — passed
 - `cargo clippy --all-targets -- -W warnings` — passed
 - `cargo test --locked` — passed
+- `cargo clippy --all-targets --no-default-features --features macos -- -W warnings` — passed (macOS host/VM)
+- `cargo test --locked -p sigmacatch --no-default-features --features macos` — passed (macOS host/VM)
 - `cargo xwin build --release --target x86_64-pc-windows-msvc` — passed
-- `uvx typos .` / `uvx zizmor .` / `markdownlint` — passed (if applicable)
+- `pipx run typos .` / `pipx run zizmor .` / `markdownlint` — passed (if applicable)
 
 ## How to build / run
 

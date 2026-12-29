@@ -19,8 +19,8 @@ unmerged pending PRs — a fresh VM does not re-capture their data), built once 
 `engine.retire_rules`, which rebuilds from the already-compiled survivors and only falls back to
 a full `reload_rules` when a HIR cache is configured. The skip set only requires a data file whose
 extension matches the sink format and that is non-empty: a non-empty but structurally broken file
-stays in it — `DataFormat::cheap_validate` has no caller outside its tests, so
-`regressiondata-check` is what catches that case.
+stays in it — `regressiondata-check` is what catches that case, reusing
+`DataFormat::cheap_validate` for its structural check.
 
 ## Output always in the sigma repo
 
@@ -35,22 +35,26 @@ by `rules[].id` (SigmaHQ/sigma#6471). The full set format is specified in
 
 ## Collector observability
 
-The collector excludes non-existent channels once on
-`ERROR_EVT_CHANNEL_NOT_FOUND` (a single `error!`). A live channel logs "initial query OK"
-only when its initial drain found the channel empty, and "still alive — 0 new events" on each
-idle 60 s cycle; a busy channel logs neither. The collector logs a `warn!` when events are
-fetched but dropped at render/parse. On Windows the driver is probed once at startup by
-`etw_driver::is_available()`: it opens the device, compares the protocol version, and logs the
-outcome — `info!` when no kernel sensor is loaded, `warn!` on a protocol mismatch. The probe runs
-lazily at build time (after the logger is initialised) and its answer is cached for the run. The
-producer repeats the check defensively, but it is only spawned after a `true` answer, so the probe
-is where the message comes from. Next to the process session the ETW main session stays optional
-and a failure is a `warn!`; in `main_only` mode (driver loaded) it is the whole source, so its
-failure is returned: the fan-in logs it and the remaining sources keep running. When every source
-has failed, a live run now stops with that error after the final flush instead of idling.
-The Linux collectors detect tail-file rotation (inode change) and re-open
-the file; the builtin syslog collector excludes lines tagged `sysmon` to avoid double
-capture (handled by the dedicated Sysmon-for-Linux collector).
+- **Channel lifecycle.** The collector excludes a non-existent channel once, on
+  `ERROR_EVT_CHANNEL_NOT_FOUND`, with a single `error!`. A live channel logs
+  "initial query OK" only when its initial drain found it empty, and "still
+  alive — 0 new events" on each idle 60 s cycle; a busy channel logs neither.
+- **Dropped events.** A `warn!` is logged when events are fetched but lost at
+  render or parse.
+- **Driver probe.** On Windows, `etw_driver::is_available()` runs once at
+  build time (after logger init) and its answer is cached for the run: it opens
+  the device, compares the protocol version, and logs `info!` when no kernel
+  sensor is loaded or `warn!` on a protocol mismatch. The producer repeats the
+  check defensively, but it is only spawned after a `true` answer, so the probe
+  is where the message comes from.
+- **ETW main session.** Next to the process session it is optional and a
+  failure is a `warn!`; in `main_only` mode (driver loaded) it is the whole
+  source, so its failure is returned — the fan-in logs it and the remaining
+  sources keep running. When every source has failed, a live run stops with
+  that error after the final flush instead of idling.
+- **Linux tails.** A rotated tail file (inode change) is detected and re-opened.
+  The builtin syslog collector excludes lines tagged `sysmon` to avoid double
+  capture (the dedicated Sysmon-for-Linux collector handles them).
 
 ## Memory: `Arc`-shared payloads + single-pass parse
 
@@ -63,12 +67,12 @@ deep copy of the JSON tree. `parse_winevt_xml_both` parses the Winevt XML once
 `Event::from_xml_injected`/`new_injected` inject the logsource fields
 (`product`/`service`/`category`) into the detection view **before** the
 payload is `Arc`-shared: the per-event path pays for one parse and no deep
-clone of the transformed tree. Measured on a constant-volume live stream:
-−47 % working set on Windows (247→130 MB) and −19 % RSS on Linux
-(~204→164 MB). <!-- markdownlint-disable MD033 -->
+clone of the transformed tree. Measured on a constant-volume live stream in
+November 2026 (0.12.0 development): −47 % working set on Windows (247→130 MB)
+and −19 % RSS on Linux (~204→164 MB). <!-- markdownlint-disable MD033 -->
 <iframe src="../media/interactive/event-pipeline.html?embed=1" loading="lazy"
         title="Event pipeline: one parse, shared payload (Flow + Live)"
-        style="display:block;width:100%;aspect-ratio:1068/512;border:0;margin:0 auto"></iframe>
+        style="display:block;width:100%;aspect-ratio:1193/512;border:0;margin:0 auto"></iframe>
 <!-- markdownlint-enable MD033 -->
 
 *One parse, two views, and a payload shared by reference between the rules.*
@@ -77,11 +81,12 @@ clone of the transformed tree. Measured on a constant-volume live stream:
 
 `regressiondata-check` and `overlapdata-check` replay samples instead of writing
 them back, so their events carry only the detection view:
-`Event::from_xml_replay`, `parse_evtx_bytes_replay`, `parse_syslog_lines_replay`
-and `parse_auditd_lines_replay` drop `event_json_raw`, `event_raw` and
-`event_json_raw_all`. Two pieces are kept where event-time extraction still
-reads them: a dateless RFC 3164 syslog line keeps its line, and an auditd record
-keeps a minimal `{stamp}` raw view. JSON events are built with
+`Event::from_xml_replay`, `parse_evtx_bytes_replay` and
+`parse_auditd_lines_replay` drop `event_json_raw`, `event_raw` and
+`event_json_raw_all`. Syslog replay keeps the original line for every event
+(`event_raw` — a dateless RFC 3164 line needs it to reconstruct its time) and
+nulls `event_json_raw`; an auditd record keeps a minimal `{stamp}` raw view and
+drops the group's lines. JSON events are built with
 `Event::new_injected(Value::Null, …)`.
 
 A non-correlation sample is replayed through `DetectionEngine::count_matches`,

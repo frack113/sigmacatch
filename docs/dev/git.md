@@ -72,12 +72,13 @@ pure-Rust ed25519 (`ssh-key`); the `gpgsig` header reproduces
 - **Retries with exponential backoff**: clone, fetch, pull, unshallow and push
   retry on transient failures (including a deadline cancellation surfacing as a
   timeout), capped at 60 s and bounded by `git.max_retries`. The paths differ by
-  one doubling: a pull doubles *before* sleeping (10 s, 20 s, 40 s, logged as
-  5 s, 10 s, 20 s), while clone, fetch, unshallow and push sleep first (5 s,
+  one doubling: a clone or a pull doubles *before* sleeping (10 s, 20 s, 40 s,
+  logged as 5 s, 10 s, 20 s), while fetch, unshallow and push sleep first (5 s,
   10 s, 20 s, logged as slept).
-- **Pack after local commits**: loose objects written by local commits are
-  consolidated into a V2 pack (zlib, no delta, rayon). Remote fetches need
-  none — grit-lib installs the received packs directly.
+- **Pack loose objects**: clone, pull and unshallow consolidate loose objects
+  into a V2 pack (zlib, no delta, rayon). Objects written by local commits stay
+  loose until the next of those operations. Remote fetches need none —
+  grit-lib installs the received packs directly.
 - **Diagnosable timings**: the clone logs `Cloning via SSH into <path>`, then
   `Fetch done in …`, `Checkout done in …` and `Clone finished in …`, so a slow
   first run is diagnosable from the log.
@@ -96,7 +97,7 @@ instead of blocking the run forever.
 <!-- markdownlint-disable MD033 -->
 <iframe src="../media/interactive/git-deadline.html?embed=1" loading="lazy"
         title="Git deadlines and retry, interactive (Flow + Live)"
-        style="display:block;width:100%;aspect-ratio:963/652;border:0;margin:0 auto"></iframe>
+        style="display:block;width:100%;aspect-ratio:1463/697;border:0;margin:0 auto"></iframe>
 <!-- markdownlint-enable MD033 -->
 
 ## Working branch
@@ -110,8 +111,10 @@ the `--branch` CLI flag; when absent, the default `sigmacatch/<YYYYMMDD>`
 - A branch outside the `sigmacatch/*` namespace (e.g. `feature/my-test`) is
   explicitly fetched from the fork before creation, so same-day re-runs and
   custom names stay in sync with the remote.
-- A same-day re-run that is already on `sigmacatch/<date>` skips the
-  master → working-branch round-trip and stays on the branch directly.
+- Startup always runs the default-branch (`master`/`main`) pull first: the
+  working branch name is set after `init()`, so a same-day re-run on
+  `sigmacatch/<date>` still takes the default-branch → working-branch
+  round-trip.
 - At startup, the same-day remote branch is validated (readable commit,
   ≥ 1 parent, tree with `rules/`); a missing branch is fine (fresh day).
 
@@ -134,7 +137,8 @@ failed push do not pollute the skip set at startup.
 
 The skip set (see [the design notes](design-notes.md)) is built
 from the worktree **plus** the trees of all remote `sigmacatch/*` branches —
-read via `list_refs` + an in-RAM walk of `regression_data/`, never a
+the namespace is fetched once, enumerated through `list_sigmacatch_remote_refs`
+and its `regression_data/` trees walked in RAM from the object store, never a
 checkout. Ids are extracted from `<uuid>.<ext>` filenames. Consequences:
 
 - A fresh VM does not re-capture data that is already on a still-open PR of

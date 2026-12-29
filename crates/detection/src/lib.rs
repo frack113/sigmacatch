@@ -64,9 +64,9 @@ const LIVE_CORRELATION_CLOCK_LAG_SECS: i64 = 60;
 const LIVE_CORRELATION_CLOCK_SKEW_SECS: i64 = 60;
 
 /// Live correlation time of `event`: its own time, or `now` when it has none.
-/// A skewed clock or a misread year must not move the correlation clock into
-/// the future: that would evict every buffered alert and fire absence
-/// deadlines early.
+/// A skewed clock or a misread year must not move the correlation clock far
+/// into the future (at most the accepted skew ahead of `now`): that would
+/// evict every buffered alert and fire absence deadlines early.
 fn correlation_time(event: &Event, now: i64) -> i64 {
     event
         .event_time_or_fallback(now)
@@ -116,17 +116,20 @@ pub struct DetectionEngine {
     events: Vec<Event>,
     alerts: Vec<Alert>,
     stats: EngineStats,
-    /// UUID → file path, shared via Arc to avoid cloning on reload.
+    /// UUID → file path; rebuilt from the provider on reload.
     rule_paths: Arc<HashMap<Uuid, PathBuf>>,
     /// Path to the HIR cache file (None = no caching).
     hir_cache_path: Option<PathBuf>,
     /// Engine toggles, re-applied each time the engine is rebuilt.
     engine_config: EngineConfig,
-    /// Correlation state, present when the rule set carries correlations.
+    /// Compiled live correlation state: built by the strict constructors only
+    /// when the rule set carries correlations. The lenient constructors keep
+    /// only `correlation_template` for `evaluate_with_correlations`.
     correlation: Option<CorrelationState>,
     /// Rebuild blueprint for stateless correlation replay (regressiondata-check).
     correlation_template: Option<CorrelationTemplate>,
-    /// Advance the correlation clock to the wall clock after each batch.
+    /// Advance the correlation clock to the wall clock (minus the
+    /// collector-latency lag) after each batch.
     live_correlation_clock: bool,
     /// Internal base rules of multi-document correlation files: they feed
     /// their correlation but never emit a regression alert of their own.
@@ -333,9 +336,10 @@ impl DetectionEngine {
         }
 
         if !loaded {
-            // 0.25 keeps each rule's HIR only when asked, and `save_hir`
-            // refuses to write without it. Enable it only when a cache is
-            // configured: retaining HIR costs memory on every run.
+            // rsigma-eval keeps each rule's HIR only when asked (0.25 did, and
+            // `save_hir` still refuses to write without it). Enable it only
+            // when a cache is configured: retaining HIR costs memory on every
+            // run.
             if hir_cache_path.is_some() {
                 engine.set_retain_hir(true);
             }
@@ -407,6 +411,10 @@ impl DetectionEngine {
     /// Compile `rules` like [`Self::new`] but skip rules that fail to compile
     /// instead of returning an error.  Suitable for validation tools where a
     /// handful of bad rules should not prevent checking the rest.
+    ///
+    /// Unlike [`Self::new`], a lenient engine builds no live correlation state
+    /// (`correlation` stays `None`); it keeps only `correlation_template`, which
+    /// [`Self::evaluate_with_correlations`] replays from.
     ///
     /// Returns the engine plus a vector of (rule_index, error) for rules that
     /// failed to compile, allowing callers to surface the failures. Rules the
@@ -558,8 +566,8 @@ impl DetectionEngine {
         let mut engine = Self::create_engine(&self.pipelines, &self.engine_config);
 
         // Retain HIR only when a cache path is set, so `save_hir` below can
-        // persist the freshly compiled rule set (0.25 keeps rule HIR only on
-        // request).
+        // persist the freshly compiled rule set (rsigma-eval keeps rule HIR
+        // only on request).
         if self.hir_cache_path.is_some() {
             engine.set_retain_hir(true);
         }
@@ -611,14 +619,19 @@ impl DetectionEngine {
     }
 
     /// Drop the `retired` rules from the live engine without recompiling the
-    /// survivors, then sync the rule bookkeeping to `rules` (which must already
-    /// have had the retired ids removed).
+    /// survivors, then refresh `rule_paths` from `rules` (which must already
+    /// have had the retired ids removed). The other bookkeeping
+    /// (`internal_rule_ids`, `correlation_template`, `skipped_rules`) is not
+    /// resynchronised on this path; a HIR cache configured falls back to
+    /// [`Self::reload_rules`], which rebuilds everything from `rules`.
     ///
     /// [`Self::reload_rules`] re-lowers and recompiles every remaining rule
     /// (about 3 s on the SigmaHQ Windows set) to get the same result: the
     /// survivors keep their already-compiled form and only the engine indexes
     /// are rebuilt. With a HIR cache configured the cache must be rewritten
-    /// from freshly compiled rules, so that case falls back to a full reload.
+    /// from freshly compiled rules, so that case falls back to a full reload —
+    /// the locked-rule filter below does not apply there: the caller must keep
+    /// a locked rule in `rules`.
     pub fn retire_rules(
         &mut self,
         retired: &HashSet<Uuid>,
@@ -801,7 +814,9 @@ impl DetectionEngine {
     ///
     /// Events must have logsource fields (product, service, category) already
     /// injected by the collector via `Event::inject_logsource_fields()`.
-    /// The bloom pre-filter and logsource pruning are both active.
+    /// Logsource pruning is always active; the bloom pre-filter and the
+    /// cross-rule Aho-Corasick prefilter apply when enabled in the `engine:`
+    /// config (`bloom_prefilter`, `cross_rule_ac`).
     ///
     /// Uses `evaluate_batch` for batch processing, which is significantly
     /// faster than per-event evaluation for large batches. Cross-rule Aho-Corasick

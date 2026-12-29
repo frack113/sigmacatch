@@ -1,8 +1,9 @@
 # Contributing
 
 Thanks for your interest in sigmacatch. This project captures real Windows events via the Windows
-Event Log API (winevt) and macOS events via Endpoint Security, matches them against SigmaHQ rules,
-and outputs structured regression data compatible with the SigmaHQ format.
+Event Log API (winevt), native ETW and a kernel driver, Linux events via auditd, syslog,
+Sysmon-for-Linux and eBPF, and macOS events via Endpoint Security, matches them against SigmaHQ
+rules, and outputs structured regression data compatible with the SigmaHQ format.
 
 ## Ways to help
 
@@ -60,7 +61,7 @@ The CI runs the same checks locally via:
 ```bash
 pipx run typos .
 pipx run zizmor .
-npx --yes markdownlint-cli2 "docs/**/*.md" "*.md"
+npx --yes markdownlint-cli2 "docs/**/*.md" "*.md" "tests/sigma-rules/*.md"
 cargo deny --all-features check advisories sources licenses bans
 ```
 

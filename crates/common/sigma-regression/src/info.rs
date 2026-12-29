@@ -12,8 +12,10 @@
 //! `test_cases` so the entries upstream still ships on its default branch are
 //! validated instead of losing the corpus, and records that provenance in
 //! [`InfoYml::legacy_shape`]. The model and every document this crate writes
-//! stay in the 6471 shape; a document mixing both key sets is refused rather
-//! than half-read. Two keys are accepted as informational because upstream
+//! stay in the 6471 shape; a document declaring both the modern and the legacy
+//! key for the same section is refused rather than half-read (the two
+//! sections may each use the modern or the legacy key). Two keys are accepted
+//! as informational because upstream
 //! ships them and its runner ignores them: `rules[].title` (kept during the
 //! migration) and the top-level `modified` date.
 
@@ -191,7 +193,7 @@ pub struct TestCase {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
     /// Data format (`evtx`, `json`, `ndjson`, `jsonl`; sigmacatch also writes
-    /// `log` and `raw`).
+    /// `log` and reads legacy `raw` entries without generating them).
     #[serde(rename = "type")]
     pub test_type: String,
     /// Event provider (e.g. `Microsoft-Windows-Sysmon`).

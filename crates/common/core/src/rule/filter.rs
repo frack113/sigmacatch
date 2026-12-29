@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: 2026 sigmacatch contributors
 
-//! Rule filtering: the configured product, level, status and tag filters.
+//! Rule filtering: the configured product, status, level, size and author filters.
 
 use super::{LoadStats, MinLevel, MinStatus, SigmaRule, SigmahqRules};
 use rsigma_parser::CorrelationRule;
@@ -13,13 +13,15 @@ use uuid::Uuid;
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "snake_case")]
 pub struct SigmaFilterConfig {
-    /// SigmaHQ `product` to keep (`windows`/`linux`); empty = no filter.
+    /// SigmaHQ `product` to keep (`windows`/`linux`/`macos`); empty = no filter.
     pub product: String,
     /// Keep only rules whose status ranks at or above this.
     pub min_status: Option<MinStatus>,
     /// Keep only rules whose level ranks at or above this.
     pub min_level: Option<MinLevel>,
-    /// Reject rules whose YAML exceeds this many bytes (0 = no limit).
+    /// Intended byte bound on a rule's YAML (config validates 1024..10 MB).
+    /// Not enforced by [`SigmahqRules::filter`] today: the filter runs on
+    /// parsed rules and no rule is dropped for its size.
     pub max_rule_size: usize,
     /// Keep only rules authored by this author (normalized).
     pub author: Option<String>,

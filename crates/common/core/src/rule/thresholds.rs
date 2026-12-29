@@ -23,8 +23,8 @@ pub struct LoadStats {
     /// rule in those files is missing from detection.
     pub rules_parse_failed: u64,
     /// Rules carrying a deprecated `detection.timeframe`, which aggregates over
-    /// a window. sigmacatch has no correlation engine, so the window is ignored
-    /// and each rule matches single events instead of an aggregate.
+    /// a window. sigmacatch does not evaluate that v1 aggregation, so the
+    /// window is ignored and each rule matches single events instead.
     pub rules_timeframe_ignored: u64,
     /// Correlation documents dropped because correlation capture is disabled
     /// (`regression.correlation: false`). A non-zero value means those
@@ -40,8 +40,9 @@ pub struct LoadStats {
     /// Correlations skipped because their required event count exceeds
     /// `regression.event_count_max`.
     pub correlation_rules_skipped_event_count: u64,
-    /// Absence correlations skipped because their condition shape cannot be
-    /// captured (see `rsigma_parser::analyze_absence`).
+    /// Correlations skipped as unsupported: an absence condition shape that
+    /// cannot be captured (see `rsigma_parser::analyze_absence`) or no valid
+    /// UUID `id`.
     pub correlation_rules_skipped_unsupported: u64,
     /// Correlations dropped by `SigmaFilterConfig` because at least one of
     /// their referenced base rules was filtered out.

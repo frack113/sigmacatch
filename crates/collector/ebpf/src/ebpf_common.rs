@@ -42,21 +42,24 @@ mod inner {
 
     /// Ring buffer record tag: process execution.
     pub const EVENT_EXEC: u32 = 1;
-    /// Ring buffer record tag: process termination (group leader only).
+    /// Ring buffer record tag: process termination (every task; userspace
+    /// keeps group leaders).
     pub const EVENT_EXIT: u32 = 2;
     /// Ring buffer record tag: outbound network connection attempt.
     pub const EVENT_NET: u32 = 3;
-    /// Ring buffer record tag: successful file creation via openat(O_CREAT).
+    /// Ring buffer record tag: successful file creation via
+    /// open/openat/openat2 with `O_CREAT`.
     pub const EVENT_FILE: u32 = 4;
-    /// Ring buffer record tag: outbound DNS query payload (UDP port 53).
+    /// Ring buffer record tag: outbound DNS query payload (sendto/sendmsg, no
+    /// destination-port filter kernel-side).
     pub const EVENT_DNS: u32 = 5;
     /// Ring buffer record tag: socket entered listening state (extension).
     pub const EVENT_LISTEN: u32 = 6;
     /// Ring buffer record tag: file deleted via unlink/unlinkat.
     pub const EVENT_FILE_DELETE: u32 = 7;
-    /// Ring buffer record tag: process access (ptrace / process_vm_*).
+    /// Ring buffer record tag: process access (ptrace).
     pub const EVENT_PROCESS_ACCESS: u32 = 8;
-    /// Ring buffer record tag: kernel module load (finit_module).
+    /// Ring buffer record tag: kernel module load (finit_module/init_module).
     pub const EVENT_DRIVER_LOAD: u32 = 9;
     /// Ring buffer record tag: raw device access (open on block/raw devices).
     pub const EVENT_RAW_ACCESS: u32 = 10;
@@ -142,7 +145,8 @@ mod inner {
         pub _pad1: u32,
     }
 
-    /// Process termination event emitted at `sched_process_exit` (group leader).
+    /// Process termination event emitted at `sched_process_exit` for every
+    /// task; userspace keeps the group leaders.
     #[repr(C)]
     #[derive(Debug, Clone, Copy, Pod, Zeroable)]
     pub struct ExitEvent {
@@ -327,8 +331,9 @@ mod inner {
         "NetEvent must stay 8-byte aligned for ring buffer records"
     );
 
-    /// File creation event emitted at `sys_exit_openat` when the staged
-    /// `sys_enter_openat` carried `O_CREAT` and the syscall succeeded.
+    /// File creation event emitted at `sys_exit_open`, `sys_exit_openat` or
+    /// `sys_exit_openat2` when the staged syscall carried `O_CREAT` and it
+    /// succeeded.
     ///
     /// `dirfd` lets userspace resolve relative paths through `/proc/<pid>/fd`
     /// (or `/proc/<pid>/cwd` for [`AT_FDCWD`]) even if the opener is still alive.
@@ -343,11 +348,11 @@ mod inner {
         pub uid: u32,
         /// Real GID of the creating task.
         pub gid: u32,
-        /// Directory-fd argument of openat (may be [`AT_FDCWD`]).
+        /// Directory-fd argument of the open call (may be [`AT_FDCWD`]).
         pub dirfd: i32,
         /// Explicit padding keeping the record size a multiple of 8 (zeroed).
         pub _pad0: i32,
-        /// Path as passed to openat (NUL-padded; may be relative).
+        /// Path as passed to the open call (NUL-padded; may be relative).
         pub path: [u8; PATH_LEN],
         /// Task comm at exit time (NUL-padded).
         pub comm: [u8; COMM_LEN],
@@ -424,11 +429,13 @@ mod inner {
         "FileDeleteEvent must stay 8-byte aligned for ring buffer records"
     );
 
-    /// Outbound DNS query captured from `sendto`/`sendmsg` to UDP port 53.
+    /// Outbound DNS query payload captured from `sendto`/`sendmsg` (no
+    /// destination-port filter kernel-side; userspace parses the query).
     ///
     /// Only the bounded raw wire payload crosses the ring buffer; `QueryName`
     /// parsing stays in userspace, out of the verifier-sensitive path (rustinel
-    /// pattern). QueryResults is not parsed — responses are not observed.
+    /// pattern). `QueryResults` is not parsed; inbound responses come from
+    /// [`DnsResponseEvent`].
     #[repr(C)]
     #[derive(Debug, Clone, Copy, Pod, Zeroable)]
     pub struct DnsEvent {
@@ -528,8 +535,9 @@ mod inner {
         "ListenEvent must stay 8-byte aligned for ring buffer records"
     );
 
-    /// Process access event emitted at `sys_enter_ptrace` (and optionally
-    /// `process_vm_*`). `request` carries the ptrace request code.
+    /// Process access event emitted at `sys_enter_ptrace`. `request` carries
+    /// the ptrace request code (`process_vm_writev` emits the tampering event
+    /// instead).
     #[repr(C)]
     #[derive(Debug, Clone, Copy, Pod, Zeroable)]
     pub struct ProcessAccessEvent {
@@ -579,8 +587,10 @@ mod inner {
         "ProcessAccessEvent must stay 8-byte aligned for ring buffer records"
     );
 
-    /// Kernel module load event emitted at `sys_exit_finit_module` on success.
-    /// Userspace resolves the module file path via `/proc/<pid>/fd/<fd>`.
+    /// Kernel module load event emitted at `sys_exit_finit_module` and
+    /// `sys_exit_init_module` on success. Userspace resolves the module file
+    /// path via `/proc/<pid>/fd/<fd>`; `fd` is -1 for `init_module`, which
+    /// carries no path.
     #[repr(C)]
     #[derive(Debug, Clone, Copy, Pod, Zeroable)]
     pub struct DriverLoadEvent {
@@ -592,7 +602,7 @@ mod inner {
         pub uid: u32,
         /// Real GID of the loading task.
         pub gid: u32,
-        /// File descriptor argument of `finit_module`.
+        /// File descriptor argument of `finit_module`; -1 for `init_module`.
         pub fd: i32,
         /// Explicit padding keeping the record size a multiple of 8 (zeroed).
         pub _pad0: i32,
@@ -1148,7 +1158,8 @@ mod inner {
         pub syscall: u32,
         /// File descriptor written to.
         pub fd: i32,
-        /// Bytes written (syscall result), or -1 on error.
+        /// Bytes written (syscall result); failed or zero-byte writes are not
+        /// emitted.
         pub bytes_written: i64,
         /// Task comm at event time (NUL-padded).
         pub comm: [u8; COMM_LEN],
@@ -1214,7 +1225,7 @@ mod inner {
         "ModuleUnloadEvent must stay 8-byte aligned for ring buffer records"
     );
 
-    /// Inbound DNS response captured from `recvfrom`/`recvmsg` on UDP port 53.
+    /// Inbound DNS response captured from `recvfrom` on UDP port 53.
     ///
     /// Carries the raw wire payload for userspace parsing (best-effort, extension).
     #[repr(C)]

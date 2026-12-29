@@ -2,6 +2,8 @@
 
 What the user-mode sessions map to, and how. The sessions themselves are in
 [ETW](etw.md); the ids the driver owns are in [Driver events](driver-events.md).
+Figures quoted here were measured on the Windows 11 test VM in November 2026
+(0.12.0 development); [Measurements](evidence.md) holds the full traces.
 
 ## Routing the main session (EID 3, 22, 500)
 
@@ -13,7 +15,7 @@ driver (`EventCollector::main_only`).
 | Sysmon EID | ETW source | Mapping |
 | --- | --- | --- |
 | 3 | `Kernel-Network` 12 (TCP connect), 42 (UDP send) | `saddr`/`sport` → source, `daddr`/`dport` → destination, `Protocol` from the id |
-| 22 | `DNS-Client` 3008 | `QueryName`, `QueryStatus`, `QueryResults` |
+| 22 | `DNS-Client` 3008 | `QueryName`, `QueryStatus`, `QueryResults`, `QueryType` (from `dns_type_name`) |
 | 500 | `Kernel-Network` 15 (accept) | `saddr`/`sport` as the listening endpoint, `Initiated=false` |
 | 507 | `Kernel-Process` 6 (`ImageUnload`) | `ImageName` → `ModuleName` |
 | 25 | `Kernel-Process` 6, same record as 507 | emitted when the unloaded image is the process's *own* and it is still running |
@@ -36,9 +38,10 @@ happens **before** TDH decoding — the session carries dense providers whose
 records are dropped, and decoding each of them was pure cost.
 
 The image notify routine the driver registers only fires on **load**, so EID
-507 comes from `Kernel-Process` `ImageUnload` (event 6, keyword `0x40`) instead;
-that provider is enabled a second time on the main session for it alone. The
-same record yields **EID 25** when the unloaded image is the process's own and
+507 comes from `Kernel-Process` `ImageUnload` (event 6) instead; the session
+subscribes to that provider with keywords `0x40 | 0x10` (image unloads plus
+process exits — the exit set feeds the tampering filter below). The same
+record yields **EID 25** when the unloaded image is the process's own and
 the process is still running (hollowing). Two filters keep the teardown out,
 because ETW does not order `ProcessStop` before the unloads it explains: the
 pid must not be in the exit set *and* `GetExitCodeProcess` must still report
@@ -67,8 +70,9 @@ spelling rules use (`\REGISTRY\MACHINE\…` → `HKLM\…`, `\REGISTRY\USER\…`
 `Details` on EID 13 is the value **data**, not the value name: the provider
 declares `CapturedData` but delivers it empty unless the enablement carries an
 `EVENT_FILTER_DESCRIPTOR` whose four-byte payload has bit `0x2` set (undocumented
-— it is how Sysmon-compatible collectors get the payload, and the ~180 SigmaHQ
-rules that match `Details` are written against it). `TraceSession::enable_provider`
+— it is how Sysmon-compatible collectors get the payload, and the SigmaHQ rules
+that match `Details` are written against it: 193 rule files mention the field in
+the `e1471b4cc` tree). `TraceSession::enable_provider`
 re-enables the registry provider with that descriptor; the failure is non-fatal
 and only costs `Details`.
 

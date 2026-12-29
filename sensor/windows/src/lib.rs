@@ -1,17 +1,22 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: 2026 sigmacatch contributors
 
-//! sigmacatch kernel sensor — D1: process creation into a ring buffer.
+//! sigmacatch kernel sensor: process, image, registry and minifilter file
+//! events into a ring buffer.
 //!
-//! The user-mode collector produces Sysmon-schema telemetry from ETW and the
-//! live process table. A few events cannot be produced that way on a host
-//! without Sysmon: process creation at the instant it happens (EID 1/5),
-//! `ObRegisterCallbacks`-grade process access (EID 10), named pipes (EID
-//! 17/18) and creation-time / alternate-data-stream / detected-delete file
-//! events (EID 2/15/26). This driver exists only for those.
+//! The user-mode collector produces most Sysmon-schema telemetry from ETW and
+//! the live process table. This driver supplies the events that cannot be
+//! produced that way on a host without Sysmon: process creation at the instant
+//! it happens (EID 1/5), `ObRegisterCallbacks`-grade process access (EID 10),
+//! remote threads (EID 8), image and driver loads (EID 6/7), registry renames
+//! (EID 14), named pipes (EID 17/18) and the minifilter file events (create
+//! EID 11/17/18, creation time EID 2, delete EID 23/26, rename EID 503,
+//! security EID 504/505, truncate EID 506, stream EID 15, open/write EID
+//! 509/510, raw read EID 9).
 //!
-//! D1 registers `PsSetCreateProcessNotifyRoutineEx` and copies every process
-//! create/exit into a fixed ring, read by the collector through
+//! Process create/exit go through `PsSetCreateProcessNotifyRoutineEx`, the
+//! rest through the registered notify routines and the minifilter; every
+//! record lands in a fixed ring read by the collector through
 //! `IOCTL_READ_EVENTS`. The record layout is shared with user mode through
 //! `sigmacatch-driver-protocol`.
 //!
@@ -356,7 +361,7 @@ unsafe extern "C" fn image_notify(
         );
         // `SystemModeImage` (bit 8 of Properties) marks a kernel image. This
         // callback only fires on load; unloads come from `Kernel-Process`
-        // (EID 507), see `inputs::etw`.
+        // (EID 507), see the `sigmacatch-input-etw` router.
         let properties = if image_info.is_null() {
             0
         } else {
@@ -434,8 +439,9 @@ unsafe extern "C" fn thread_notify(process_id: HANDLE, thread_id: HANDLE, create
     unsafe { ring_push(&event) };
 }
 
-/// The WDM driver object, kept for `CmRegisterCallbackEx` (which runs from the
-/// device-add callback, where `DriverEntry`'s argument is out of scope).
+/// The WDM driver object, kept for `CmRegisterCallbackEx` (called from
+/// `create_device`, called directly by `driver_entry` — there is no
+/// `EvtDriverDeviceAdd`).
 static mut WDM_DRIVER: *mut wdk_sys::DRIVER_OBJECT = core::ptr::null_mut();
 
 /// `CmRegisterCallbackEx` cookie, released on unload.
@@ -543,7 +549,7 @@ extern "system" fn driver_entry(
     driver: &mut wdk_sys::DRIVER_OBJECT,
     registry_path: PCUNICODE_STRING,
 ) -> NTSTATUS {
-    // SAFETY: written once, before the device-add callback can read it.
+    // SAFETY: written once, before `create_device` (called below) reads it.
     unsafe { WDM_DRIVER = driver as *mut wdk_sys::DRIVER_OBJECT };
     let mut config = WDF_DRIVER_CONFIG {
         Size: core::mem::size_of::<WDF_DRIVER_CONFIG>() as u32,
@@ -801,7 +807,7 @@ mod tests {
     fn copy_wide_copies_and_truncates() {
         static SRC: [u16; 4] = [b'h' as u16, b'i' as u16, b'!' as u16, 0];
         let src = UNICODE_STRING {
-            Length: 6, // "hi"
+            Length: 6, // "hi!" in UTF-16 code units (3 * 2 bytes)
             MaximumLength: 8,
             Buffer: SRC.as_ptr().cast_mut(),
         };

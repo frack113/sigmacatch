@@ -4,8 +4,8 @@
 //! Version resource of an image, the fields Sysmon reports on EID 7:
 //! `FileVersion`, `Description`, `Product`, `Company`, `OriginalFileName`.
 //!
-//! The block is read through `GetFileVersionInfoW` and `VerQueryValueW`, once
-//! per language/codepage pair the resource declares (the first pair wins). A
+//! The block is read through `GetFileVersionInfoW` and `VerQueryValueW`, using
+//! the first language/codepage pair the resource declares. A
 //! file without a version resource — most non-Microsoft binaries — yields
 //! `None` and the fields stay absent, which is what Sysmon does.
 

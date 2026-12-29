@@ -14,9 +14,9 @@ git:
   email: ""                     # required (any non-empty value containing @)
   fork_repo_url: null           # SSH URL of your fork; unset = git@github.com:<author>/sigma.git
                                 # (an empty string is rejected, not treated as the default)
-  ssh_key_path: ""              # absolute path to an SSH private key (empty = SSH agent)
+  ssh_key_path: null            # absolute path to an SSH private key (unset = SSH agent)
   sigma_repo_url: "git@github.com:SigmaHQ/sigma.git"   # SSH only
-  sigma_repo_path: "sigma"      # local clone path; relative paths resolve against the config dir
+  sigma_repo_path: "sigma"      # local clone path; a relative path resolves against the working directory
   offline: false                # true = zero git operations (no pull/clone/commit/push)
   contrib: false                # true = push commits to your remote fork
   working_branch: ""            # optional working branch; default sigmacatch/<YYYYMMDD>
@@ -59,20 +59,20 @@ stop_file: ".sigmacatch.stop"   # create this file to gracefully stop a continuo
 | `author` | `sigmacatch` | GitHub username. The placeholder `sigmacatch` is rejected and the value may only use `[A-Za-z0-9-]`; an empty value is accepted. Skipped entirely with `offline: true`. |
 | `email` | `""` | Commit email. Must contain `@`. Required unless `offline: true`. |
 | `fork_repo_url` | `git@github.com:<author>/sigma.git` | SSH URL of your fork: push target and source of pending `sigmacatch/*` branches. Must be an SSH URL; leave the key out (or `null`) to use the default — an empty string is rejected. |
-| `ssh_key_path` | *(unset)* | Absolute path to an SSH private key (ed25519). Empty = use the SSH agent. Must exist and be a file when a network op is active. `chmod 600` recommended. |
+| `ssh_key_path` | *(unset)* | Absolute path to an SSH private key (ed25519). Leave it unset (or `null`) to use the SSH agent — an empty string is not normalized to the agent and ends up as an empty `IdentityFile` line in `~/.ssh/config`. Must exist and be a file when a network op is active. `chmod 600` recommended. |
 | `sigma_repo_url` | `git@github.com:SigmaHQ/sigma.git` | SigmaHQ repository to clone/fetch. SSH only — an `https://` URL is rejected at startup. |
-| `sigma_repo_path` | `sigma` | Local clone path. Relative paths resolve against the config file's directory; must not be empty or contain `..`. |
+| `sigma_repo_path` | `sigma` | Local clone path. A relative path resolves against the process working directory; must not be empty or contain `..`. |
 | `offline` | `false` | Skip all git operations (no pull/clone/commit/push). On-disk files are used as-is (`.git` optional). **Neutralizes `contrib`** (forced to `false`). |
 | `contrib` | `false` | Push commits to your remote fork. Neutralized by `offline: true`. |
 | `working_branch` | *(unset)* | Working branch name. When empty, the default `sigmacatch/<YYYYMMDD>` branch is used. |
 | `shallow_clone` | `true` | Initial clone uses depth=1 (fast); with `contrib` on, the full history is fetched at startup, before the capture. Set `false` for full history. |
 | `sparse_checkout` | `true` | Cone-mode sparse checkout: only `rules/`, `rules-emerging-threats/`, `regression_data/` materialize. Set `false` for full worktree. |
-| `clone_timeout_secs` | `600` | Deadline for the clone fetch phase (>0 and ≤3600). A watchdog cancels the grit-lib transfer when it elapses; the retry loop re-attempts. Ref discovery has no deadline (grit-lib 0.5.x `list_refs` takes no cancel token). |
+| `clone_timeout_secs` | `600` | Deadline for the clone fetch phase (>0 and ≤3600). A watchdog cancels the transfer when it elapses; the retry loop re-attempts. Ref discovery has no deadline. |
 | `fetch_timeout_secs` | `300` | Deadline for fetch, pull, unshallow and push (>0 and ≤1800) — push reuses this budget. Same cancellation mechanism. |
 | `max_retries` | `3` | Max retry attempts for transient network failures. Must be ≤10. |
 
-> Both deadlines are cooperative: grit-lib honours the cancel token at its poll
-> boundaries (negotiation rounds, pack-stream rounds, push side-band rounds),
+> Both deadlines are cooperative: the git client checks for the cancel at its
+> poll boundaries (negotiation rounds, pack-stream rounds, push side-band rounds),
 > so a remote that stalls *inside* a single blocking read is not interrupted
 > until that read returns. A deadline cancellation is classified as transient
 > and retried like any other network failure.
@@ -93,7 +93,7 @@ All filters are optional; unset means no filtering.
 | `min_status` | *(unset)* | Keep only rules whose status ranks at or above this: `unsupported` < `deprecated` < `experimental` < `test` < `stable`. |
 | `min_level` | *(unset)* | Keep only rules whose level ranks at or above this: `informational` < `low` < `medium` < `high` < `critical`. |
 | `author` | *(unset)* | Keep only rules authored by this author (normalized). |
-| `max_rule_size` | `1048576` | Reject rules whose YAML exceeds this many bytes. Range 1024..10485760 (10MB). |
+| `max_rule_size` | `1048576` | Intended byte bound on a rule's YAML. Range 1024..10485760 (10MB); validated by config but not yet enforced by the rule filter. |
 
 > On Linux, set `product: linux` or leave the key out so the collector default applies. The
 > key counts as explicit as soon as it is present: `product: ""` disables the product filter
@@ -101,13 +101,14 @@ All filters are optional; unset means no filtering.
 > never overridden automatically.
 >
 > Setting `min_status` to `stable` or `min_level` to `high`/`critical` is very
-> restrictive and logs a warning at startup.
+> restrictive and prints a `WARNING` on stderr at startup — before logger init,
+> so it is not written to the log file.
 
 ## regression
 
 | Key | Default | Description |
 |---|---|---|
-| `max_failed_cycles` | `3` | After N consecutive failed capture cycles a rule is blocked (logged, removed from the skip set, no more re-capture). Min 1. |
+| `max_failed_cycles` | `3` | After N consecutive failed capture cycles a rule is retired from the active engine (logged, no more capture). Min 1. |
 | `add_json_output` | `false` | For EVTX/log data, also write the auxiliary `<rule_id>.json` (raw event). eBPF already writes JSON/NDJSON as its primary data file. See [Data files](../regression_data/data-files.md). |
 | `correlation` | `false` | Keep Sigma correlation rules for capture instead of dropping them. Correlation entries use a format extension (`path` as a list) not accepted by SigmaHQ yet, so they are written and checked locally but never included in automatic PRs. |
 | `correlation_max_timespan` | `15m` | Largest `timespan` a correlation may have to be captured live (Sigma duration such as `5s`, `15m`, `30m`). Bounds the in-memory buffer and the sample. Deadman correlations are never captured. |

@@ -17,7 +17,8 @@ matters (see [Naming validation](#naming-validation)).
 
 A set is **complete** if:
 
-- `info.yml` exists and declares at least one `rules` entry and one `test_cases` entry
+- `info.yml` exists and declares at least one `rules` entry; an entry with no
+  `test_cases` has nothing to replay and is skipped with a warning
 - every path of `test_cases[].path` (a string, or a list for a correlation test) is
   repository-relative (no absolute path, no `..`), and resolves to an
   existing, non-empty file that passes the writer's own
@@ -77,8 +78,9 @@ the normal multi-record eBPF layout.
 > **SigmaHQ spec vs sigmacatch extensions.** The upstream regression spec
 > defines only four `type` values — `evtx`, `json`, `ndjson` and `jsonl` — and
 > its runner skips every other value as an unknown test type. `log` and
-> `raw` are sigmacatch extensions: entries declaring them validate and replay
-> with `regressiondata-check`, but the upstream runner cannot read them.
+> `raw` are sigmacatch extensions: a `log` entry validates and replays with
+> `regressiondata-check`, while a `raw` entry is **skipped** (it is never
+> validated or replayed, as the upstream runner has no handler for it either).
 > `regressiondata-check` reports the gap without failing the run, one line
 > per distinct type:
 >
@@ -88,8 +90,9 @@ the normal multi-record eBPF layout.
 
 When `type` is unrecognised, readers infer the format from the data file's
 extension rather than defaulting, so already-committed sets survive a bad
-`type`. A `type` that is recognised but disagrees with the extension on disk
-is reported as a warning.
+`type`. `ndjson`/`jsonl` also resolve silently from the extension. Any other
+recognised `type` that disagrees with the extension on disk is reported as a
+warning.
 
 ## info.yml format validation
 
@@ -101,15 +104,17 @@ For an `info.yml` to be valid:
 4. The root `id` in the YAML (instance ID) is ignored for rule_id validation
 5. Pre-6471 key names (`rule_metadata`, `regression_tests_info`) are read through a key mapping (see [`info.yml`](info-yml.md#reading-a-pre-6471-entry)) and validated in the current model; a document mixing the two key sets is refused with an error naming the conflicting key, and any other unknown field is still an error. `rules[].title` is accepted as informational and never trusted over the rule's own title
 
-Unparsable `info.yml` files are skipped with a warning (never silently) so
-they cannot fall out of the skip set unnoticed.
+An unparsable `info.yml` is reported as a failed file (`<invalid info.yml>`)
+and counts in `X`, so it cannot fall out of the count unnoticed.
 
 ## Naming validation
 
 - The parent directory name is **never** validated against the rule_id
-- Nothing is filtered by file name: a file nobody references is simply never
-  opened — the run is read-only, so nothing outside the references is ever
-  touched either.
+- No other file is filtered by name: the one exception is the auxiliary
+  `<rule_id>.json`, which `regressiondata-check` opens and checks by naming
+  convention whenever it exists beside the entry, referenced or not — the
+  entries' `rules[].id` drive that lookup. Everything else nobody references
+  is never opened, and the run is read-only.
 
 ## Overlaps
 
