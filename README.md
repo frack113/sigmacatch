@@ -24,9 +24,9 @@
 > change without notice. Not production-ready.
 
 Real-time Sigma matcher: it captures Windows (Event Log, native ETW, lab-only
-kernel driver), Linux (auditd, syslog, Sysmon, eBPF) and macOS (Endpoint Security)
-events, evaluates SigmaHQ rules, and writes regression data ready for
-SigmaHQ pull requests.
+kernel driver), Linux (auditd, syslog, Sysmon-for-Linux, eBPF) and macOS
+(Endpoint Security) events, evaluates SigmaHQ rules, and writes regression data
+ready for SigmaHQ pull requests.
 
 ## Quick start
 
@@ -39,7 +39,10 @@ cargo build --release -p sigmacatch   # default features (foreign-OS inputs comp
 
 The first run writes a `config.yaml` with placeholder values and exits; fill
 it in and run again. The full path — every input feature, offline mode, fork
-setup — is in [Getting started](docs/getting-started.md).
+setup — is in [Getting started](docs/getting-started.md). No Rust toolchain?
+Take a [release binary](https://github.com/frack113/sigmacatch/releases/latest)
+and follow
+[Discover](docs/getting-started.md#discover-run-a-release-binary).
 
 ## Documentation
 
@@ -55,15 +58,7 @@ setup — is in [Getting started](docs/getting-started.md).
 - [Windows telemetry](docs/dev/windows/index.md) and [Sysmon coverage](docs/dev/windows/coverage.md)
 - [macOS telemetry](docs/dev/macos/index.md)
 - [Build](docs/dev/build.md)
-
-## Credits
-
-- [SigmaHQ](https://github.com/SigmaHQ/sigma) — the rule corpus.
-- [EDR Telemetry](https://www.edr-telemetry.com/) — the telemetry categories
-  behind the Windows coverage comparison.
-- [Archify](https://github.com/tt-a1i/archify) — the interactive diagrams.
-
-Thanks to [elhoim](https://github.com/elhoim) for his support.
+- [Roadmap](docs/roadmap.md) — what is planned, with its tracking issues
 
 ## Code signing
 
@@ -82,29 +77,43 @@ They are built from this repository by the
 The kernel driver image is unsigned too and lab-only
 ([Distribution](docs/dev/windows/driver.md#distribution)).
 
+## Maintainers
+
 Team roles — committer, reviewer and approver:
 [frack113](https://github.com/frack113). Pull requests from other contributors
 are reviewed by a committer. Every team member uses multi-factor
 authentication on GitHub.
 
-Privacy: this program will not transfer any information to other networked
-systems unless specifically requested by the user or the person installing or
-operating it. The git features (clone, fetch and push over SSH, as configured
-in `config.yaml`; off with `offline: true`) talk to the configured remotes,
-GitHub by default — see the
-[GitHub privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement).
-
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md). Questions and bug reports go to the
+[issue tracker](https://github.com/frack113/sigmacatch/issues).
 
 ## Security
 
 Report vulnerabilities privately — see [SECURITY.md](SECURITY.md).
 
+## Privacy
+
+This program will not transfer any information to other networked systems
+unless specifically requested by the user or the person installing or
+operating it. The git features (clone, fetch and push over SSH, as configured
+in `config.yaml`; off with `offline: true`) talk to the configured remotes,
+GitHub by default — see the
+[GitHub privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement).
+
+## Credits
+
+- [SigmaHQ](https://github.com/SigmaHQ/sigma) — the rule corpus.
+- [EDR Telemetry](https://www.edr-telemetry.com/) — the telemetry categories
+  behind the Windows coverage comparison.
+- [Archify](https://github.com/tt-a1i/archify) — the interactive diagrams.
+
+Thanks to [elhoim](https://github.com/elhoim) for his support.
+
 ## License
 
-MIT.
+[MIT](LICENSE).
 
 ## Version history
 
