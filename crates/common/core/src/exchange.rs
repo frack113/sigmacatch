@@ -164,6 +164,27 @@ impl Event {
         })
     }
 
+    /// Parse a Winevt XML string into a replay-only event: the detection view
+    /// with the logsource fields injected, nothing else.
+    ///
+    /// The raw XML and raw JSON views only the regression writer needs are
+    /// dropped (`event_json_raw` is JSON null, `event_raw` empty), so a replay
+    /// tool neither retains nor clones them. The event time is read from the
+    /// detection view, which carries `Event.System.TimeCreated`.
+    pub fn from_xml_replay(
+        xml: &str,
+        product: &str,
+        service: Option<&str>,
+    ) -> Result<Self, ParseError> {
+        let json = parse_winevt_xml(xml)?;
+        Ok(Self {
+            event_json_raw: Arc::new(Value::Null),
+            event_json: Arc::new(with_injected_logsource(json, product, service)),
+            event_raw: Arc::new(Vec::new()),
+            event_json_raw_all: None,
+        })
+    }
+
     /// Build an event from its JSON views and raw bytes, with the logsource
     /// fields already injected into the detection view (no post-Arc clone).
     pub fn new_injected(

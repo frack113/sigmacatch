@@ -232,6 +232,17 @@ fn rule_source<'a>(rules: &'a dyn RuleProvider, rule: &SigmaRule) -> Option<&'a 
         .get(&Uuid::parse_str(rule.id.as_deref()?).ok()?)
 }
 
+/// Rule id of one evaluation result. Parsed, not looked up by its text: the
+/// rule file may spell the id in uppercase (#219).
+fn result_rule_id(result: &EvaluationResult) -> Uuid {
+    result
+        .header
+        .rule_id
+        .as_deref()
+        .and_then(|id| Uuid::parse_str(id).ok())
+        .unwrap_or(Uuid::nil())
+}
+
 impl DetectionEngine {
     /// Compile `rules` and load the embedded platform pipelines.
     pub fn new(rules: &dyn RuleProvider) -> Result<Self, DetectionError> {
@@ -414,24 +425,99 @@ impl DetectionEngine {
         rules: &dyn RuleProvider,
         placeholders: &BTreeMap<String, Vec<String>>,
     ) -> Result<(Self, Vec<(usize, DetectionError)>), DetectionError> {
+        Self::new_lenient_with_options(rules, None, placeholders)
+    }
+
+    /// [`Self::new_lenient_with_placeholders`], with an optional HIR cache.
+    ///
+    /// A cache written by an earlier run whose key matches warm-starts the
+    /// engine instead of compiling every rule; a cold compile writes it. The
+    /// cache is written only when no rule failed to compile (placeholder
+    /// rejections aside), so a warm start can never hide a compile failure the
+    /// blob already excludes: the rejected rules are not in the blob and no
+    /// error reveals them, so the placeholder policy is replayed over the rule
+    /// set on the warm path, as the strict constructor does.
+    ///
+    /// Rules that fail to compile are returned in the second element, indexed
+    /// in the rule set; rules the placeholder policy rejects are reported
+    /// through [`Self::skipped_rules`] instead (a skip, not a compile failure).
+    pub fn new_lenient_with_options(
+        rules: &dyn RuleProvider,
+        hir_cache_path: Option<PathBuf>,
+        placeholders: &BTreeMap<String, Vec<String>>,
+    ) -> Result<(Self, Vec<(usize, DetectionError)>), DetectionError> {
         let engine_config = EngineConfig::default();
         let pipelines = Pipelines::parse(placeholders)?;
         let mut engine = Self::create_engine(&pipelines, &engine_config);
 
-        let errors = add_rules_parallel(&mut engine, &pipelines, rules.rules());
-        let failed: Vec<(usize, DetectionError)> = errors
-            .into_iter()
-            .map(|(idx, err)| {
-                tracing::warn!("Rule at index {idx} failed to compile (lenient): {err}");
-                (
-                    idx,
-                    DetectionError::AddRules {
-                        count: 1,
-                        total: rules.len(),
-                    },
-                )
-            })
-            .collect();
+        let cache_key = hir_cache_path
+            .as_ref()
+            .map(|_| hir_cache_key(rules, &pipelines.placeholders.vars));
+        let mut loaded = false;
+        if let Some(ref cache_path) = hir_cache_path
+            && let Some(ref key) = cache_key
+            && let Some(blob) = read_hir_cache(cache_path, key)
+        {
+            let mut cached = Self::create_engine(&pipelines, &engine_config);
+            match cached.load_hir(&blob) {
+                Ok(()) => {
+                    engine = cached;
+                    loaded = true;
+                    tracing::info!("Loaded HIR cache from {}", cache_path.display());
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        "HIR cache {} rejected by engine ({e}) — recompiling",
+                        cache_path.display()
+                    );
+                }
+            }
+        }
+
+        let mut failed: Vec<(usize, DetectionError)> = Vec::new();
+        let skipped_rules = if loaded {
+            scan_placeholder_rejections(rules, &pipelines)
+        } else {
+            if hir_cache_path.is_some() {
+                engine.set_retain_hir(true);
+            }
+            // `add_rules` keeps each rule's HIR so `save_hir` can persist it;
+            // the parallel path hands already-compiled rules to the engine and
+            // does not retain HIR.
+            let errors = if hir_cache_path.is_some() {
+                engine.add_rules(rules.rules())
+            } else {
+                add_rules_parallel(&mut engine, &pipelines, rules.rules())
+            };
+            let (errors, skipped) = split_placeholder_rejections(errors, rules, &pipelines);
+            failed = errors
+                .into_iter()
+                .map(|(idx, err)| {
+                    tracing::warn!("Rule at index {idx} failed to compile (lenient): {err}");
+                    (
+                        idx,
+                        DetectionError::AddRules {
+                            count: 1,
+                            total: rules.len(),
+                        },
+                    )
+                })
+                .collect();
+            if failed.is_empty()
+                && let (Some(cache_path), Some(key)) = (&hir_cache_path, &cache_key)
+            {
+                match engine.save_hir() {
+                    Ok(hir) => write_hir_cache(cache_path, key, &hir),
+                    Err(e) => {
+                        tracing::warn!("HIR cache {} not written: {e}", cache_path.display())
+                    }
+                }
+            }
+            skipped
+        };
+        for rule in &skipped_rules {
+            warn_skipped_rule(rule);
+        }
 
         let rule_paths = Arc::new(rules.rule_paths().clone());
         let internal_rule_ids = rules
@@ -446,12 +532,12 @@ impl DetectionEngine {
             Self {
                 engine,
                 pipelines,
-                skipped_rules: Vec::new(),
+                skipped_rules,
                 events: Vec::new(),
                 alerts: Vec::new(),
                 stats: EngineStats::default(),
                 rule_paths,
-                hir_cache_path: None,
+                hir_cache_path,
                 engine_config,
                 correlation: None,
                 correlation_template,
@@ -794,32 +880,54 @@ impl DetectionEngine {
         alerts
     }
 
+    /// Evaluate `events` like [`Self::evaluate`] and return how many alerts each
+    /// rule id produced, without building [`Alert`]s: no event payload is
+    /// cloned, and only one chunk of raw results is alive at a time. For replay
+    /// tools that only count hits.
+    pub fn count_matches(&self, events: &[Event]) -> HashMap<Uuid, usize> {
+        let mut counts: HashMap<Uuid, usize> = HashMap::new();
+        for chunk in events.chunks(Self::EVAL_CHUNK) {
+            for matches in self.evaluate_chunk(chunk) {
+                for result in matches {
+                    *counts.entry(result_rule_id(&result)).or_default() += 1;
+                }
+            }
+        }
+        counts
+    }
+
+    /// Events evaluated per batch: each event gets a dotted-path index
+    /// (borrowing its JSON), so rsigma's field probes are one hash lookup
+    /// instead of a path parse, and the indexes are dropped after each chunk
+    /// to keep the transient memory small.
+    const EVAL_CHUNK: usize = 2048;
+
     /// Batch-evaluate `events` and return the raw rsigma results per event,
     /// index-aligned with `events`.
     fn evaluate_matches(&self, events: &[Event]) -> Vec<Vec<EvaluationResult>> {
         if events.is_empty() {
             return Vec::new();
         }
-        // Evaluate in bounded chunks. Each event gets a dotted-path index
-        // (borrowing its JSON), so rsigma's field probes are one hash lookup
-        // instead of a path parse; the indexes are dropped after each chunk
-        // to keep the transient memory small.
-        const CHUNK: usize = 2048;
         let mut all_matches = Vec::with_capacity(events.len());
-        for chunk in events.chunks(CHUNK) {
-            let indexed: Vec<IndexedEvent<'_>> = chunk
-                .par_iter()
-                .map(|event| IndexedEvent::new(&event.event_json))
-                .collect();
-            let refs: Vec<&IndexedEvent<'_>> = indexed.iter().collect();
-
-            // Batch evaluation: single call to rsigma-eval's optimized engine,
-            // which uses the CandidateIndex, bloom pre-filter, cross-rule
-            // Aho-Corasick prefilter, and logsource extractor to skip
-            // non-matching rules efficiently.
-            all_matches.extend(self.engine.evaluate_batch(&refs));
+        for chunk in events.chunks(Self::EVAL_CHUNK) {
+            all_matches.extend(self.evaluate_chunk(chunk));
         }
         all_matches
+    }
+
+    /// Evaluate one bounded chunk of events.
+    fn evaluate_chunk(&self, chunk: &[Event]) -> Vec<Vec<EvaluationResult>> {
+        let indexed: Vec<IndexedEvent<'_>> = chunk
+            .par_iter()
+            .map(|event| IndexedEvent::new(&event.event_json))
+            .collect();
+        let refs: Vec<&IndexedEvent<'_>> = indexed.iter().collect();
+
+        // Batch evaluation: single call to rsigma-eval's optimized engine,
+        // which uses the CandidateIndex, bloom pre-filter, cross-rule
+        // Aho-Corasick prefilter, and logsource extractor to skip
+        // non-matching rules efficiently.
+        self.engine.evaluate_batch(&refs)
     }
 
     /// Build the detection alerts of one event from its raw results.
@@ -834,14 +942,7 @@ impl DetectionEngine {
         );
         let mut alerts = Vec::with_capacity(matches.len());
         for result in matches {
-            // Parsed, not looked up by its text: the rule file may spell the
-            // id in uppercase (#219).
-            let rule_id = result
-                .header
-                .rule_id
-                .as_deref()
-                .and_then(|id| Uuid::parse_str(id).ok())
-                .unwrap_or(Uuid::nil());
+            let rule_id = result_rule_id(result);
             let rule_path = self.rule_paths.get(&rule_id).cloned();
             alerts.push(Alert {
                 rule_id,

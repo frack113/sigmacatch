@@ -1423,3 +1423,64 @@ fn test_fingerprint_order_independent() {
 
     assert_eq!(forward, backward);
 }
+
+/// `subset` keeps the named rules and correlations plus the base rules a kept
+/// correlation references, and drops the rest with their paths and counters.
+#[test]
+fn subset_keeps_named_rules_and_correlation_base_rules() {
+    let other = MINIMAL_RULE.replace(
+        "id: 11111111-1111-1111-1111-111111111111",
+        "id: 22222222-2222-4222-9222-222222222222",
+    );
+    let unused = MINIMAL_RULE.replace(
+        "id: 11111111-1111-1111-1111-111111111111",
+        "id: 33333333-3333-4333-9333-333333333333",
+    );
+    let tmp = tempfile::tempdir().unwrap();
+    let rules_dir = tmp.path().join("sigma").join("rules");
+    fs::create_dir_all(&rules_dir).unwrap();
+    write_rules(
+        &rules_dir,
+        &[
+            ("base.yml", MINIMAL_RULE),
+            ("other.yml", &other),
+            ("unused.yml", &unused),
+            ("corr.yml", CORRELATION_RULE),
+        ],
+    );
+    let set = SigmahqRules::new_from_path_with_correlations(
+        &tmp.path().join("sigma"),
+        enabled_correlations(),
+    )
+    .unwrap();
+    assert_eq!(set.len(), 3);
+
+    // The correlation is named; its base rule is kept although the entry does
+    // not name it, and the unrelated rules are dropped.
+    let corr_id = Uuid::parse_str("55555555-5555-5555-5555-555555555555").unwrap();
+    let base_id = Uuid::parse_str("11111111-1111-1111-1111-111111111111").unwrap();
+    let other_id = Uuid::parse_str("22222222-2222-4222-9222-222222222222").unwrap();
+    let unused_id = Uuid::parse_str("33333333-3333-4333-9333-333333333333").unwrap();
+    let correlations: HashSet<Uuid> = [corr_id].into_iter().collect();
+    let subset = set.subset(&correlations);
+    assert_eq!(subset.len(), 1);
+    assert!(subset.get(&base_id).is_some(), "correlation base rule kept");
+    assert!(subset.get(&other_id).is_none());
+    assert!(subset.get(&unused_id).is_none());
+    assert_eq!(subset.correlations().len(), 1);
+    assert_eq!(
+        subset.get_correlation_path(&corr_id),
+        set.get_correlation_path(&corr_id)
+    );
+    assert_eq!(subset.stats().rules_loaded, 1);
+    assert_eq!(subset.stats().correlations_loaded, 1);
+
+    // A plain rule is selected by its own id, and the correlations are dropped.
+    let plain: HashSet<Uuid> = [other_id].into_iter().collect();
+    let plain_subset = set.subset(&plain);
+    assert_eq!(plain_subset.len(), 1);
+    assert!(plain_subset.get(&other_id).is_some());
+    assert!(plain_subset.correlations().is_empty());
+    assert!(plain_subset.get_rule_path(&other_id).is_some());
+    assert_ne!(plain_subset.fingerprint(), subset.fingerprint());
+}

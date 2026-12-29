@@ -444,18 +444,15 @@ impl InfoYml {
         Ok(Self::to_sigma_indent(&yaml))
     }
 
-    /// Parse an `info.yml` file, stripping BOM if present.
-    pub fn load(path: &Path) -> crate::Result<Self> {
-        let path = crate::long_path(path);
-        let mut content = std::fs::read_to_string(&path)
-            .map_err(|e| crate::Error::Invalid(format!("Failed to read info.yml: {}", e)))?;
-        if content.starts_with('\u{feff}') {
-            let mut chars = content.chars();
-            chars.next();
-            content = chars.as_str().to_string();
-        }
+    /// Parse an `info.yml` document from its text, stripping a BOM if present.
+    ///
+    /// A caller that has already read the file — a validator that also checks
+    /// its layout — parses it here instead of letting [`InfoYml::load`] read it
+    /// a second time.
+    pub fn parse(content: &str) -> crate::Result<Self> {
+        let content = content.strip_prefix('\u{feff}').unwrap_or(content);
         let raw: RawInfoYml =
-            serde_yaml::from_str(&content).map_err(|e| crate::Error::Yaml(e.to_string()))?;
+            serde_yaml::from_str(content).map_err(|e| crate::Error::Yaml(e.to_string()))?;
         let info = Self::from_raw(raw)?;
         if info.rules.is_empty() {
             return Err(crate::Error::Invalid(
@@ -476,6 +473,14 @@ impl InfoYml {
             }
         }
         Ok(info)
+    }
+
+    /// Parse an `info.yml` file, stripping BOM if present.
+    pub fn load(path: &Path) -> crate::Result<Self> {
+        let path = crate::long_path(path);
+        let content = std::fs::read_to_string(&path)
+            .map_err(|e| crate::Error::Invalid(format!("Failed to read info.yml: {}", e)))?;
+        Self::parse(&content)
     }
 }
 

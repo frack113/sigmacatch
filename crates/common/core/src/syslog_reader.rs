@@ -92,6 +92,22 @@ pub const FALLBACK_SERVICES: &[&str] = &["auth", "cron"];
 /// plus `product: linux` and the service (program mapping, else
 /// `fallback_service`, else the lowercased program).
 pub fn syslog_event(raw: &[u8], record: &SyslogRecord, fallback_service: Option<&str>) -> Event {
+    build_syslog_event(raw, record, fallback_service, false)
+}
+
+/// [`syslog_event`] for replay: the detection view plus the line (a dateless
+/// RFC3164 line has its time reconstructed from it), without the raw JSON
+/// copy only the regression writer needs.
+fn replay_syslog_event(raw: &[u8], record: &SyslogRecord, fallback_service: Option<&str>) -> Event {
+    build_syslog_event(raw, record, fallback_service, true)
+}
+
+fn build_syslog_event(
+    raw: &[u8],
+    record: &SyslogRecord,
+    fallback_service: Option<&str>,
+    replay: bool,
+) -> Event {
     let mut root = Map::new();
     root.insert("message".into(), Value::String(record.message.clone()));
     root.insert("program".into(), Value::String(record.program.clone()));
@@ -103,15 +119,36 @@ pub fn syslog_event(raw: &[u8], record: &SyslogRecord, fallback_service: Option<
         .map(str::to_string)
         .unwrap_or_else(|| record.program.to_lowercase());
     let json = Value::Object(root);
-    Event::new_injected(json.clone(), json, raw.to_vec(), "linux", Some(&service))
+    let raw_json = if replay { Value::Null } else { json.clone() };
+    Event::new_injected(raw_json, json, raw.to_vec(), "linux", Some(&service))
 }
 
 /// Build the [`Event`] for a Sysmon-for-Linux line (winevt XML body).
 /// `None` when the XML cannot be parsed (truncated by the syslog daemon).
 pub fn sysmon_event(raw: &[u8], record: &SyslogRecord) -> Option<Event> {
-    let (json_raw, json) = crate::exchange::parse_winevt_xml_both(&record.message).ok()?;
+    build_sysmon_event(raw, record, false)
+}
+
+/// [`sysmon_event`] for replay: only the detection view and the line.
+fn replay_sysmon_event(raw: &[u8], record: &SyslogRecord) -> Option<Event> {
+    build_sysmon_event(raw, record, true)
+}
+
+fn build_sysmon_event(raw: &[u8], record: &SyslogRecord, replay: bool) -> Option<Event> {
+    let json = if replay {
+        crate::exchange::parse_winevt_xml(&record.message).ok()?
+    } else {
+        let (json_raw, json) = crate::exchange::parse_winevt_xml_both(&record.message).ok()?;
+        return Some(Event::new_injected(
+            json_raw,
+            json,
+            raw.to_vec(),
+            "linux",
+            None,
+        ));
+    };
     Some(Event::new_injected(
-        json_raw,
+        Value::Null,
         json,
         raw.to_vec(),
         "linux",
@@ -123,6 +160,20 @@ pub fn sysmon_event(raw: &[u8], record: &SyslogRecord) -> Option<Event> {
 /// collectors would have emitted them. `None` when the sample holds no line
 /// or a non-empty line is not RFC3164 (an auditd sample, for instance).
 pub fn parse_syslog_lines(raw: &[u8], fallback_service: Option<&str>) -> Option<Vec<Event>> {
+    parse_syslog_lines_with(raw, fallback_service, false)
+}
+
+/// [`parse_syslog_lines`] building replay events (detection view plus the
+/// line only).
+pub fn parse_syslog_lines_replay(raw: &[u8], fallback_service: Option<&str>) -> Option<Vec<Event>> {
+    parse_syslog_lines_with(raw, fallback_service, true)
+}
+
+fn parse_syslog_lines_with(
+    raw: &[u8],
+    fallback_service: Option<&str>,
+    replay: bool,
+) -> Option<Vec<Event>> {
     let mut events = Vec::new();
     for line in raw.split_inclusive(|b| *b == b'\n') {
         if line.iter().all(u8::is_ascii_whitespace) {
@@ -130,9 +181,16 @@ pub fn parse_syslog_lines(raw: &[u8], fallback_service: Option<&str>) -> Option<
         }
         let record = parse_line(line)?;
         if record.is_sysmon() {
-            if let Some(event) = sysmon_event(line, &record) {
+            let event = if replay {
+                replay_sysmon_event(line, &record)
+            } else {
+                sysmon_event(line, &record)
+            };
+            if let Some(event) = event {
                 events.push(event);
             }
+        } else if replay {
+            events.push(replay_syslog_event(line, &record, fallback_service));
         } else {
             events.push(syslog_event(line, &record, fallback_service));
         }

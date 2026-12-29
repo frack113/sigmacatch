@@ -183,6 +183,40 @@ pub fn list_all(dir: &Path) -> Vec<PathBuf> {
     load_all(dir).into_iter().map(|(path, _)| path).collect()
 }
 
+/// One `info.yml` read and parsed from disk: the model and the text it was
+/// parsed from, so a validator that also checks the file layout does not read
+/// it a second time.
+#[derive(Debug, Clone)]
+pub struct LoadedInfo {
+    /// The parsed entry model.
+    pub info: InfoYml,
+    /// The file text the model was parsed from (BOM included).
+    pub raw: String,
+}
+
+/// Read and parse one `info.yml` candidate once.
+///
+/// `Err` carries the reason the file is not a usable entry, phrased as the
+/// checker reports it (`invalid info.yml — …`).
+pub fn load_candidate(path: &Path) -> std::result::Result<LoadedInfo, String> {
+    let raw = std::fs::read_to_string(long_path(path))
+        .map_err(|e| format!("invalid info.yml — Failed to read info.yml: {e}"))?;
+    let info = InfoYml::parse(&raw).map_err(|e| format!("invalid info.yml — {e}"))?;
+    Ok(LoadedInfo { info, raw })
+}
+
+/// Read and parse every candidate `info.yml` once, in parallel, in candidate
+/// order: each entry carries the loaded model or the reason it is not a usable
+/// entry, so a validator walking the tree once can report both.
+pub fn load_candidates(
+    candidates: &[PathBuf],
+) -> Vec<(PathBuf, std::result::Result<LoadedInfo, String>)> {
+    candidates
+        .par_iter()
+        .map(|path| (path.clone(), load_candidate(path)))
+        .collect()
+}
+
 /// Recursively load every parsable `info.yml` under `dir` (one that declares at
 /// least one `rules` entry), sorted by path. Each file is read and parsed once,
 /// in parallel.
@@ -191,17 +225,12 @@ pub fn load_all(dir: &Path) -> Vec<(PathBuf, InfoYml)> {
         warn!("list_all: directory does not exist: {}", dir.display());
         return Vec::new();
     }
-    let candidates = list_candidates(dir);
-    let mut loaded: Vec<(PathBuf, InfoYml)> = candidates
-        .into_par_iter()
-        .filter_map(|path| match InfoYml::load(&path) {
-            Ok(info) if !info.rules.is_empty() => Some((path, info)),
-            Ok(_) => {
-                warn!("{}: no 'rules' entry — ignored", path.display());
-                None
-            }
-            Err(e) => {
-                warn!("{}: invalid info.yml — ignored ({e})", path.display());
+    let mut loaded: Vec<(PathBuf, InfoYml)> = load_candidates(&list_candidates(dir))
+        .into_iter()
+        .filter_map(|(path, loaded)| match loaded {
+            Ok(loaded) => Some((path, loaded.info)),
+            Err(reason) => {
+                warn!("{}: {reason} — ignored", path.display());
                 None
             }
         })

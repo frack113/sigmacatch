@@ -2335,7 +2335,74 @@ fn test_lenient_engine_reports_placeholder_rule() {
     ]);
     let (engine, failed) = DetectionEngine::new_lenient(&rules).unwrap();
     assert_eq!(engine.rule_count(), 1);
+    assert!(
+        failed.is_empty(),
+        "a placeholder rejection is a skip, not a compile failure"
+    );
+    assert_eq!(engine.skipped_rules().len(), 1);
+}
+
+/// The lenient constructor honours an HIR cache like the strict one: a warm
+/// start reports the placeholder skips without recompiling.
+#[test]
+fn test_lenient_engine_warm_start_reports_placeholder_rule() {
+    let rules = rules_from(&[
+        ("good.yml", MINIMAL_RULE_YAML),
+        ("placeholder.yml", PLACEHOLDER_RULE_YAML),
+    ]);
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("lenient.hir");
+    let (cold, failed) = DetectionEngine::new_lenient_with_options(
+        &rules,
+        Some(cache.clone()),
+        &std::collections::BTreeMap::new(),
+    )
+    .unwrap();
+    assert!(failed.is_empty());
+    assert_eq!(cold.rule_count(), 1);
+    assert_eq!(cold.skipped_rules().len(), 1);
+
+    let (warm, failed) = DetectionEngine::new_lenient_with_options(
+        &rules,
+        Some(cache),
+        &std::collections::BTreeMap::new(),
+    )
+    .unwrap();
+    assert!(failed.is_empty());
+    assert_eq!(warm.rule_count(), 1);
+    assert_eq!(warm.skipped_rules().len(), 1);
+    assert_eq!(
+        warm.skipped_rules()[0].title,
+        "ADCS CDC Chase Certificate Request"
+    );
+}
+
+/// A set with a rule that failed to compile is never cached: a warm start
+/// could not reveal the failure the blob already excludes.
+#[test]
+fn test_lenient_engine_does_not_cache_compile_failures() {
+    let rules = rules_from(&[("bad.yml", BAD_RULE_YAML), ("good.yml", MINIMAL_RULE_YAML)]);
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("lenient.hir");
+    let (_cold, failed) = DetectionEngine::new_lenient_with_options(
+        &rules,
+        Some(cache.clone()),
+        &std::collections::BTreeMap::new(),
+    )
+    .unwrap();
     assert_eq!(failed.len(), 1);
+    assert!(
+        !cache.exists(),
+        "a failing set must not be written to the cache"
+    );
+
+    let (_again, failed) = DetectionEngine::new_lenient_with_options(
+        &rules,
+        Some(cache),
+        &std::collections::BTreeMap::new(),
+    )
+    .unwrap();
+    assert_eq!(failed.len(), 1, "the failure is reported on every run");
 }
 
 /// The policy only reads values that carry `|expand`: literal percent

@@ -18,6 +18,9 @@ pub(crate) const HELP: &str = "regressiondata-check — validate regression data
       --rules <DIR>        Load rules from DIR only (relative paths resolve\n\
                            against --path); repeatable. Default: every rules*\n\
                            directory under --path\n\
+      --hir-cache <FILE>   Cache the compiled rule subset in FILE: a matching\n\
+                           cache warm-starts the engine, a cold compile writes\n\
+                           it\n\
       --version, -V        Print the version and exit\n\
       --help, -h           Print this help and exit\n\
     \n\

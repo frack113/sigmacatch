@@ -218,7 +218,6 @@ impl SigmahqRules {
             correlation_paths,
             internal_rule_ids,
             shared_file_correlations: self.shared_file_correlations,
-            source_digests: self.source_digests,
             stats: LoadStats {
                 rules_loaded,
                 rules_filtered_product: filtered_product,

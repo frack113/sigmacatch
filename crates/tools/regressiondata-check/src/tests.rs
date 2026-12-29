@@ -3,7 +3,7 @@
 
 //! Unit tests of the checker, against temporary Sigma roots.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use sigmacatch_core::regression::logtype::LogType;
@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use crate::args::VERSION;
 use crate::entry::{
-    check_entry, out_of_spec_types, resolve_case_logtype, structural_problem,
+    Replay, check_entry, out_of_spec_types, resolve_case_logtype, structural_problem,
     validate_declared_tests, validate_references, validate_yaml_indentation,
 };
 use crate::report::{
@@ -278,7 +278,27 @@ fn run_entry_check(rules: &SigmahqRules, regression: &SigmahqRegression) -> Entr
         .iter()
         .filter_map(|rule| rule.id.as_deref().and_then(|id| Uuid::parse_str(id).ok()))
         .collect();
-    check_entry(0, regression, rules, &engine, &loaded, &HashSet::new())
+    check_entry_with(rules, regression, &engine, &loaded, &HashSet::new())
+}
+
+/// Entry 0 through a `Replay` context, without the raw `info.yml` map (the
+/// layout check reads the file when the map is absent).
+fn check_entry_with(
+    rules: &SigmahqRules,
+    regression: &SigmahqRegression,
+    engine: &DetectionEngine,
+    loaded: &HashSet<Uuid>,
+    correlation_ids: &HashSet<Uuid>,
+) -> EntryResult {
+    let raw_info = HashMap::new();
+    let replay = Replay {
+        rules,
+        engine,
+        loaded,
+        correlation_ids,
+        raw_info: &raw_info,
+    };
+    check_entry(0, regression, &replay)
 }
 
 /// The sample decides when the spelling is ambiguous: `ndjson` over an
@@ -387,7 +407,7 @@ fn check_correlation_entry(rules: &SigmahqRules, regression: &SigmahqRegression)
         .filter_map(|rule| rule.id.as_deref().and_then(|id| Uuid::parse_str(id).ok()))
         .collect();
     loaded.extend(correlation_ids.iter().copied());
-    check_entry(0, regression, rules, &engine, &loaded, &correlation_ids)
+    check_entry_with(rules, regression, &engine, &loaded, &correlation_ids)
 }
 
 /// The sample files are replayed by event time, not in `path` order: an
@@ -613,7 +633,7 @@ fn correlation_entry_replays_merged_path_list() {
     loaded.insert(corr_id);
     let correlation_ids: HashSet<Uuid> = [corr_id].into_iter().collect();
 
-    let r = check_entry(0, &regression, &rules, &engine, &loaded, &correlation_ids);
+    let r = check_entry_with(&rules, &regression, &engine, &loaded, &correlation_ids);
     assert_eq!((r.total, r.passed), (1, 1), "failed: {:?}", r.failed);
 
     fs::remove_dir_all(&tmp).unwrap();
@@ -675,7 +695,7 @@ fn correlation_entry_absence_fires_at_end_of_replay() {
     let loaded: HashSet<Uuid> = std::iter::once(corr_id).collect();
     let correlation_ids = loaded.clone();
 
-    let r = check_entry(0, &regression, &rules, &engine, &loaded, &correlation_ids);
+    let r = check_entry_with(&rules, &regression, &engine, &loaded, &correlation_ids);
     assert_eq!((r.total, r.passed), (1, 1), "failed: {:?}", r.failed);
 
     fs::remove_dir_all(&tmp).unwrap();
@@ -1133,7 +1153,8 @@ fn validate_yaml_indentation_rejects_the_zero_indent_pipelines_form() {
         ),
         &[&format!("{ENTRY_ID}.json")],
     );
-    let err = validate_yaml_indentation(0, &regression).expect("+0 pipelines must be rejected");
+    let err = validate_yaml_indentation(0, &regression, &HashMap::new())
+        .expect("+0 pipelines must be rejected");
     assert!(err.contains("indentation"), "{err}");
     assert!(dir.join("info.yml").exists());
     fs::remove_dir_all(&tmp).unwrap();
@@ -1151,7 +1172,10 @@ fn validate_yaml_indentation_accepts_the_readme_pipelines_form() {
         ),
         &[&format!("{ENTRY_ID}.json")],
     );
-    assert_eq!(validate_yaml_indentation(0, &regression), None);
+    assert_eq!(
+        validate_yaml_indentation(0, &regression, &HashMap::new()),
+        None
+    );
     fs::remove_dir_all(&tmp).unwrap();
 }
 
@@ -1282,7 +1306,7 @@ fn validate_yaml_indentation_accepts_comments_and_rejects_bad_indent() {
     fs::write(&path, commented).unwrap();
     let regression = SigmahqRegression::new_from_path(&reg_dir).unwrap();
     assert_eq!(
-        validate_yaml_indentation(0, &regression),
+        validate_yaml_indentation(0, &regression, &HashMap::new()),
         None,
         "4-space indent with comments must pass"
     );
@@ -1291,8 +1315,8 @@ fn validate_yaml_indentation_accepts_comments_and_rejects_bad_indent() {
     let bad = "id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\ndescription: test\ndate: 2026-01-01\nauthor: test\nrules:\n- id: aaaaaaaa-aaaa-4aaa-9aaa-aaaaaaaaaaaa\ntest_cases:\n- name: test\n  type: json\n  path: x.json\n";
     fs::write(&path, bad).unwrap();
     let regression = SigmahqRegression::new_from_path(&reg_dir).unwrap();
-    let err =
-        validate_yaml_indentation(0, &regression).expect("non-conformant indentation should fail");
+    let err = validate_yaml_indentation(0, &regression, &HashMap::new())
+        .expect("non-conformant indentation should fail");
     assert!(err.contains("indentation"), "got: {err}");
 
     fs::remove_dir_all(&tmp).unwrap();

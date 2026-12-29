@@ -38,6 +38,7 @@ mod attack;
 // Note: init_from_sigma_path was removed; use SigmahqRules::new() for production,
 // SigmahqRules::new_from_path() for tests with custom directories.
 
+use rayon::prelude::*;
 use rsigma_parser::CorrelationRule;
 use sha1::{Digest, Sha1};
 use sigmacatch_sysmon_format::to_hex;
@@ -88,10 +89,6 @@ pub struct SigmahqRules {
     /// the file references): they get their own entry subdirectory.
     shared_file_correlations: HashSet<Uuid>,
     stats: LoadStats,
-    /// Rule id -> digest of the YAML file the rule was loaded from (see
-    /// [`source_digest`]). Lets [`Self::fingerprint`] avoid re-serializing
-    /// every rule.
-    source_digests: HashMap<String, String>,
 }
 
 /// Read-only rule-set contract consumed by the detection engine.
@@ -314,8 +311,6 @@ impl SigmahqRules {
         self.rules.retain(|r| uuid_of(r.id.as_deref()) != Some(*id));
         let correlation_removed = self.remove_correlation(id);
         self.rule_paths.remove(id);
-        self.source_digests
-            .retain(|k, _| uuid_of(Some(k)) != Some(*id));
         self.internal_rule_ids.remove(id);
         self.rules.len() != before || correlation_removed
     }
@@ -385,7 +380,6 @@ impl SigmahqRules {
         self.correlations.retain(|c| kept(c.id.as_deref()));
         self.rule_paths.retain(|k, _| !ids.contains(k));
         self.correlation_paths.retain(|k, _| !ids.contains(k));
-        self.source_digests.retain(|k, _| kept(Some(k)));
         self.internal_rule_ids.retain(|id| !ids.contains(id));
         self.stats.correlations_loaded = self.correlations.len() as u64;
     }
@@ -432,39 +426,48 @@ impl SigmahqRules {
 
     /// Stable, order-independent fingerprint of the loaded rule set.
     ///
-    /// Computed from the serialized form of each rule, sorted before the final
-    /// hash, so it is invariant to `read_dir` traversal order and to which of
-    /// two identical-id sources wins the dedup, while changing with any rule
-    /// content. Used to key the HIR persistence cache.
+    /// One digest per rule, sorted before the final hash, so it is invariant to
+    /// `read_dir` traversal order and to which of two identical-id sources wins
+    /// the dedup, while changing with any rule content. Used to key the HIR
+    /// persistence cache.
     ///
-    /// Older sigmacatch versions annotated each matched rule's YAML on disk
-    /// with a `regression_tests_path:` key (removed by SigmaHQ/sigma#6471).
-    /// That annotation is surfaced as a rule `custom_attribute` and serialized,
-    /// but it never affects detection — so it is stripped here to keep the
-    /// fingerprint of an un-migrated clone stable across runs.
+    /// A rule with a UUID id and a known source file is digested from that
+    /// file's bytes, read here rather than at load time so a tool that never
+    /// keys a HIR cache on the set pays no hashing. Older sigmacatch versions
+    /// annotated each matched rule's YAML on disk with a
+    /// `regression_tests_path:` key (removed by SigmaHQ/sigma#6471). That
+    /// annotation never affects detection — so [`source_digest`] strips it and
+    /// keeps the fingerprint of an un-migrated clone stable across runs.
     ///
-    /// Both `custom_attributes` and the rule's named `detection` selections are
-    /// `HashMap`s, whose iteration order is randomized per process (and
-    /// preserved by `serde_json`'s `preserve_order` `Map`). Every rule is
-    /// therefore serialized with object keys recursively sorted
+    /// A rule without a readable source file is digested from its serialized
+    /// form. Both `custom_attributes` and the rule's named `detection`
+    /// selections are `HashMap`s, whose iteration order is randomized per
+    /// process (and preserved by `serde_json`'s `preserve_order` `Map`). Every
+    /// such rule is serialized with object keys recursively sorted
     /// (`canonical_json_bytes`), and surviving custom attributes are hashed
     /// separately in key-sorted order, so identical rule content always yields
     /// the same fingerprint no matter which process computes it.
     pub fn fingerprint(&self) -> String {
         let mut digests: Vec<String> = self
             .rules
-            .iter()
+            .par_iter()
             .map(|rule| {
-                // Fast path: the rule came from a file whose bytes were hashed
-                // at load time, so the digest covers its whole content.
+                // Fast path: hash the source file's bytes instead of
+                // re-serializing the rule, so an annotation the loader strips
+                // (`regression_tests_path:`) cannot rotate the fingerprint.
+                // Reading the file only here — a caller that never keys a HIR
+                // cache on the set never pays the hashing.
                 if let Some(id) = rule.id.as_deref()
-                    && let Some(source) = self.source_digests.get(id)
+                    && let Some(path) = Uuid::parse_str(id)
+                        .ok()
+                        .and_then(|uuid| self.rule_paths.get(&uuid))
+                    && let Ok(source) = std::fs::read_to_string(path)
                 {
                     let mut hasher = Sha1::new();
                     hasher.update(b"src\0");
                     hasher.update(id.as_bytes());
                     hasher.update([0]);
-                    hasher.update(source.as_bytes());
+                    hasher.update(source_digest(&source).as_bytes());
                     return to_hex(&hasher.finalize());
                 }
                 let mut sanitized = rule.clone();
@@ -494,6 +497,74 @@ impl SigmahqRules {
             hasher.update(b"\n");
         }
         to_hex(&hasher.finalize())
+    }
+
+    /// A copy of this set holding only the rules and correlations named by
+    /// `ids`, plus the base rules those correlations reference (a correlation
+    /// cannot be evaluated without them).
+    ///
+    /// A validation tool replaying a small regression corpus against a large
+    /// rule tree compiles only what the entries actually name: the rest of the
+    /// tree stays parsed for reference validation but never reaches the
+    /// engine. Ids are compared as UUIDs; a document without a UUID id is never
+    /// selected, and the per-rule paths, correlation paths and internal
+    /// base-rule marks of what is kept travel with it.
+    pub fn subset(&self, ids: &HashSet<Uuid>) -> Self {
+        let correlations: Vec<CorrelationRule> = self
+            .correlations
+            .iter()
+            .filter(|c| uuid_of(c.id.as_deref()).is_some_and(|id| ids.contains(&id)))
+            .cloned()
+            .collect();
+        let referenced = Self::referenced_base_rule_ids(&self.rules, correlations.iter());
+        let keep = |id: Option<&str>| {
+            uuid_of(id).is_some_and(|id| ids.contains(&id) || referenced.contains(&id))
+        };
+        let rules: Vec<SigmaRule> = self
+            .rules
+            .iter()
+            .filter(|rule| keep(rule.id.as_deref()))
+            .cloned()
+            .collect();
+        let kept_rules: HashSet<Uuid> = rules
+            .iter()
+            .filter_map(|rule| uuid_of(rule.id.as_deref()))
+            .collect();
+        let kept_correlations: HashSet<Uuid> = correlations
+            .iter()
+            .filter_map(|c| uuid_of(c.id.as_deref()))
+            .collect();
+        let mut stats = self.stats.clone();
+        stats.rules_loaded = rules.len() as u64;
+        stats.rules_total_candidate = rules.len() as u64;
+        stats.correlations_loaded = correlations.len() as u64;
+        Self {
+            rules,
+            rule_paths: self
+                .rule_paths
+                .iter()
+                .filter(|(id, _)| kept_rules.contains(id))
+                .map(|(id, path)| (*id, path.clone()))
+                .collect(),
+            correlations,
+            correlation_paths: self
+                .correlation_paths
+                .iter()
+                .filter(|(id, _)| kept_correlations.contains(id))
+                .map(|(id, path)| (*id, path.clone()))
+                .collect(),
+            internal_rule_ids: self
+                .internal_rule_ids
+                .intersection(&kept_rules)
+                .copied()
+                .collect(),
+            shared_file_correlations: self
+                .shared_file_correlations
+                .intersection(&kept_correlations)
+                .copied()
+                .collect(),
+            stats,
+        }
     }
 }
 

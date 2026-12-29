@@ -7,16 +7,21 @@
 use super::filter::{is_generic_network_rule, is_routable_generic_network_rule};
 use super::{
     CorrelationLoadConfig, DiagnosticSeverity, RulesError, SigmaRule, SigmahqRules,
-    parse_sigma_yaml, source_digest,
+    parse_sigma_yaml,
 };
 use crate::rule::discover::find_rules_dirs;
+use rayon::prelude::*;
 use rsigma_parser::{
     AbsenceKind, CollectionDiagnostic, ConditionOperator, CorrelationCondition, CorrelationRule,
-    CorrelationType, FilterRule, analyze_absence,
+    CorrelationType, FilterRule, SigmaCollection, analyze_absence,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
+
+/// Files parsed per parallel batch: bounds the transient parsed documents held
+/// next to the merged rule set.
+const PARSE_BATCH: usize = 256;
 
 /// Why a correlation rule cannot be captured live.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,9 +113,7 @@ impl SigmahqRules {
             return Err(RulesError::NoRulesDirs(sigma_path.to_path_buf()));
         }
         let mut loader = Loader::new(correlation_config);
-        for path in rule_files(&dirs)? {
-            loader.load_file(&path);
-        }
+        loader.load_files(&rule_files(&dirs)?);
         Ok(loader.finish())
     }
 
@@ -132,9 +135,7 @@ impl SigmahqRules {
             ));
         }
         let mut loader = Loader::new(correlation_config);
-        for path in files {
-            loader.load_file(&path);
-        }
+        loader.load_files(&files);
         Ok(loader.finish())
     }
 }
@@ -181,6 +182,12 @@ struct Loader {
     skipped_dupes: u64,
 }
 
+/// One rule file with the outcome of reading and parsing it.
+struct ParsedFile {
+    path: PathBuf,
+    parsed: Result<SigmaCollection, String>,
+}
+
 impl Loader {
     fn new(correlation_config: CorrelationLoadConfig) -> Self {
         Self {
@@ -191,14 +198,34 @@ impl Loader {
         }
     }
 
-    /// Load one rule file. An unreadable file is skipped silently, an
-    /// unparsable one is counted and warned about.
-    fn load_file(&mut self, path: &Path) {
-        let Ok(content) = std::fs::read_to_string(path) else {
-            return;
-        };
-        let digest = source_digest(&content);
-        let parsed = match parse_sigma_yaml(&content) {
+    /// Load every rule file: read and parse them in parallel batches, then
+    /// merge the batch in walk order. Only the parsing is parallel, so the
+    /// first file declaring a rule id is still the one kept and the diagnostics
+    /// keep their deterministic order. An unreadable file is skipped silently,
+    /// an unparsable one is counted and warned about.
+    fn load_files(&mut self, files: &[PathBuf]) {
+        for batch in files.chunks(PARSE_BATCH) {
+            let parsed: Vec<Option<ParsedFile>> = batch
+                .par_iter()
+                .map(|path| {
+                    let content = std::fs::read_to_string(path).ok()?;
+                    Some(ParsedFile {
+                        path: path.clone(),
+                        parsed: parse_sigma_yaml(&content).map_err(|err| err.to_string()),
+                    })
+                })
+                .collect();
+            for file in parsed.into_iter().flatten() {
+                self.merge_file(file);
+            }
+        }
+    }
+
+    /// Merge one parsed rule file into the set: diagnostics, correlation
+    /// policy, dedup and rule insertion. The sequential half of loading.
+    fn merge_file(&mut self, file: ParsedFile) {
+        let ParsedFile { path, parsed } = file;
+        let parsed = match parsed {
             Ok(parsed) => parsed,
             Err(err) => {
                 self.set.stats.rules_parse_failed += 1;
@@ -209,13 +236,13 @@ impl Loader {
                 return;
             }
         };
-        self.report_diagnostics(&parsed.diagnostics, path);
-        let kept = self.keep_correlations(&parsed.correlations, path);
+        self.report_diagnostics(&parsed.diagnostics, &path);
+        let kept = self.keep_correlations(&parsed.correlations, &path);
         self.mark_internal_base_rules(&kept, &parsed.rules);
-        self.add_correlations(kept, &parsed.rules, path);
-        self.drop_filters(&parsed.filters, path);
+        self.add_correlations(kept, &parsed.rules, &path);
+        self.drop_filters(&parsed.filters, &path);
         for rule in parsed.rules {
-            self.add_rule(rule, path, &digest);
+            self.add_rule(rule, &path);
         }
     }
 
@@ -380,7 +407,7 @@ impl Loader {
     }
 
     /// Add one rule, unless an earlier file already declared its id.
-    fn add_rule(&mut self, rule: SigmaRule, path: &Path, digest: &str) {
+    fn add_rule(&mut self, rule: SigmaRule, path: &Path) {
         if let Some(timeframe) = &rule.detection.timeframe {
             self.set.stats.rules_timeframe_ignored += 1;
             tracing::warn!(
@@ -412,7 +439,6 @@ impl Loader {
             if let Ok(uuid) = Uuid::parse_str(&id) {
                 self.set.rule_paths.insert(uuid, path.to_path_buf());
             }
-            self.set.source_digests.insert(id, digest.to_string());
             self.set.rules.push(rule);
         } else {
             self.skipped_dupes += 1;

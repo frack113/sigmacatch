@@ -3,7 +3,7 @@
 
 //! Validation of one `info.yml` entry: references, declared files, replay.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde_json::Value as JsonValue;
@@ -12,27 +12,38 @@ use sigmacatch_core::regression::DataFormat;
 use sigmacatch_core::regression::info::InfoYml;
 use sigmacatch_core::regression::logtype::{LogType, is_sigma_spec_type};
 use sigmacatch_core::rule::{SigmaRule, SigmahqRules};
-use sigmacatch_core::types::Alert;
 use sigmacatch_detection::{DetectionEngine, NamedYaml, count_raw_json_matches};
 use sigmacatch_output_regression::SigmahqRegression;
 use uuid::Uuid;
 
 use crate::report::{CaseCount, CheckFail, EntryResult};
 use crate::sample::{
-    extend_counted, json_values_to_events, parse_json_values, parse_log_sample,
-    validate_json_auxiliary, validate_json_file,
+    extend_counted, json_values_to_events, parse_json_sample, parse_log_sample,
+    validate_json_auxiliary,
 };
+
+/// Shared state one entry replay reads: the rule set under test (the subset the
+/// engine was built from), that engine, the ids the replay can attribute a hit
+/// to, and the raw `info.yml` texts so the layout check costs no second read.
+pub(crate) struct Replay<'a> {
+    pub(crate) rules: &'a SigmahqRules,
+    pub(crate) engine: &'a DetectionEngine,
+    pub(crate) loaded: &'a HashSet<Uuid>,
+    pub(crate) correlation_ids: &'a HashSet<Uuid>,
+    pub(crate) raw_info: &'a HashMap<PathBuf, String>,
+}
 
 /// Validate one regression entry against the engine. Pure with respect to
 /// shared state: nothing is printed, the caller reports the result.
 pub(crate) fn check_entry(
     idx: usize,
     regression: &SigmahqRegression,
-    rules: &SigmahqRules,
-    engine: &DetectionEngine,
-    loaded: &HashSet<Uuid>,
-    correlation_ids: &HashSet<Uuid>,
+    replay: &Replay<'_>,
 ) -> EntryResult {
+    let rules = replay.rules;
+    let engine = replay.engine;
+    let loaded = replay.loaded;
+    let correlation_ids = replay.correlation_ids;
     let mut r = EntryResult::default();
     let entry = match regression.get_entry(idx) {
         Some(e) => e,
@@ -63,7 +74,7 @@ pub(crate) fn check_entry(
     }
 
     // Validate info.yml indentation matches SigmaHQ 4-space style.
-    if let Some(indent_err) = validate_yaml_indentation(idx, regression) {
+    if let Some(indent_err) = validate_yaml_indentation(idx, regression, replay.raw_info) {
         r.total += 1;
         r.failed.push(CheckFail {
             rule_name: entry.rule_name.clone(),
@@ -193,19 +204,6 @@ pub(crate) fn check_entry(
                 break;
             }
 
-            // A JSON sample is held to the same layout as the auxiliary export.
-            if matches!(logtype, LogType::Json)
-                && let Some(err) = validate_json_file(data_path)
-            {
-                r.total += 1;
-                r.failed.push(CheckFail {
-                    rule_name: entry.rule_name.clone(),
-                    error: format!("{label}: {err}"),
-                });
-                sample_failed = true;
-                break;
-            }
-
             let raw = match std::fs::read(data_path) {
                 Ok(raw) => raw,
                 Err(e) => {
@@ -220,29 +218,41 @@ pub(crate) fn check_entry(
             };
 
             let produced = match logtype {
-                LogType::Evtx => match sigmacatch_core::evtx_reader::parse_evtx_bytes(&raw) {
-                    Ok(parsed) => extend_counted(&mut events, parsed),
-                    Err(e) => {
+                LogType::Evtx => {
+                    match sigmacatch_core::evtx_reader::parse_evtx_bytes_replay(&raw) {
+                        Ok(parsed) => extend_counted(&mut events, parsed),
+                        Err(e) => {
+                            r.total += 1;
+                            r.failed.push(CheckFail {
+                                rule_name: entry.rule_name.clone(),
+                                error: format!("{label}: EVTX parse error: {e}"),
+                            });
+                            sample_failed = true;
+                            break;
+                        }
+                    }
+                }
+                LogType::Log => extend_counted(
+                    &mut events,
+                    parse_log_sample(&raw, data_path, &case.provider),
+                ),
+                // A JSON sample is held to the same layout as the auxiliary
+                // export and parsed in the same pass: one read, one parse.
+                LogType::Json => match parse_json_sample(&raw, data_path) {
+                    Ok(values) if !transforms.is_empty() => extend_counted(&mut documents, values),
+                    Ok(values) => {
+                        extend_counted(&mut events, json_values_to_events(values, &case.provider))
+                    }
+                    Err(err) => {
                         r.total += 1;
                         r.failed.push(CheckFail {
                             rule_name: entry.rule_name.clone(),
-                            error: format!("{label}: EVTX parse error: {e}"),
+                            error: format!("{label}: {err}"),
                         });
                         sample_failed = true;
                         break;
                     }
                 },
-                LogType::Log => extend_counted(
-                    &mut events,
-                    parse_log_sample(&raw, data_path, &case.provider),
-                ),
-                LogType::Json if !transforms.is_empty() => {
-                    extend_counted(&mut documents, parse_json_values(&raw))
-                }
-                LogType::Json => extend_counted(
-                    &mut events,
-                    json_values_to_events(parse_json_values(&raw), &case.provider),
-                ),
                 LogType::Raw => {
                     r.skipped += 1;
                     r.total += 1;
@@ -355,22 +365,30 @@ pub(crate) fn check_entry(
             None => 0,
         };
 
-        // Merge every file's records into one chronological stream, ordered by
-        // the same time the correlation engine sees. Stable sort: equal
-        // timestamps keep file and line order.
-        events.sort_by_cached_key(|event| event.replay_event_time(reference_secs));
-
-        let alerts = if is_correlation {
+        // A correlation sees the events in time order: merge every file's
+        // records into one chronological stream, ordered by the same time the
+        // correlation engine sees (stable sort: equal timestamps keep file and
+        // line order). A plain detection is per-event and order-independent, so
+        // it skips the sort and the per-event alert payloads: the engine counts
+        // hits per rule id, one bounded chunk of events at a time.
+        let counts = if is_correlation {
+            events.sort_by_cached_key(|event| event.replay_event_time(reference_secs));
             let tested: HashSet<Uuid> = info
                 .rules
                 .iter()
                 .map(|r| r.id)
                 .filter(|id| correlation_ids.contains(id))
                 .collect();
-            engine.evaluate_with_correlations(&events, reference_secs, &tested)
+            let mut counts: HashMap<Uuid, usize> = HashMap::new();
+            for alert in engine.evaluate_with_correlations(&events, reference_secs, &tested) {
+                *counts.entry(alert.rule_id).or_default() += 1;
+            }
+            counts
         } else {
-            engine.evaluate(&events)
+            engine.count_matches(&events)
         };
+        let produced: usize = counts.values().sum();
+        let matched = matched_count_ids(&counts);
         for rule in &info.rules {
             if !loaded.contains(&rule.id) {
                 // `validate_references` already failed this id; replaying it
@@ -378,15 +396,8 @@ pub(crate) fn check_entry(
                 continue;
             }
             r.total += 1;
-            let hits = alerts.iter().filter(|a| a.rule_id == rule.id).count();
-            let failure = verdict(
-                &label,
-                rule.id,
-                hits,
-                case.match_count,
-                alerts.len(),
-                &matched_ids(&alerts),
-            );
+            let hits = counts.get(&rule.id).copied().unwrap_or(0);
+            let failure = verdict(&label, rule.id, hits, case.match_count, produced, &matched);
             r.cases.push(CaseCount {
                 test: label.clone(),
                 rule_id: rule.id,
@@ -536,11 +547,14 @@ pub(crate) fn resolve_case_logtype(declared: &str, path: &Path, fallback: LogTyp
     }
 }
 
-/// Comma-separated ids of the rules the batch matched, for failure reports.
-pub(crate) fn matched_ids(alerts: &[Alert]) -> String {
-    let ids: HashSet<Uuid> = alerts.iter().map(|a| a.rule_id).collect();
-    let mut ids: Vec<String> = ids.iter().map(|id| id.to_string()).collect();
-    ids.sort();
+/// Comma-separated ids of the rules that matched, for failure reports.
+pub(crate) fn matched_count_ids(counts: &HashMap<Uuid, usize>) -> String {
+    let mut ids: Vec<String> = counts
+        .iter()
+        .filter(|(_, n)| **n > 0)
+        .map(|(id, _)| id.to_string())
+        .collect();
+    ids.sort_unstable();
     ids.join(", ")
 }
 
@@ -679,29 +693,30 @@ pub(crate) fn named_yaml<'a>(labels: &'a [String], texts: &'a [String]) -> Vec<N
 pub(crate) fn validate_yaml_indentation(
     idx: usize,
     regression: &SigmahqRegression,
+    raw_info: &HashMap<PathBuf, String>,
 ) -> Option<String> {
-    let info_path = regression.get_info_path(idx)?.to_path_buf();
-    let mut raw = match std::fs::read_to_string(&info_path) {
-        Ok(s) => s,
-        Err(e) => return Some(format!("cannot read {}: {e}", info_path.display())),
+    let info_path = regression.get_info_path(idx)?;
+    // The loader already read this file once: reuse that text. Callers that
+    // build the regression index another way still get a correct check.
+    let reread;
+    let raw: &str = match raw_info.get(info_path) {
+        Some(raw) => raw,
+        None => match std::fs::read_to_string(info_path) {
+            Ok(s) => {
+                reread = s;
+                reread.as_str()
+            }
+            Err(e) => return Some(format!("cannot read {}: {e}", info_path.display())),
+        },
     };
-    raw = raw
-        .strip_prefix('\u{feff}')
-        .map(|s| s.to_string())
-        .unwrap_or(raw);
-
-    // Re-parse from disk so the comparison is against the current file, not a
-    // possibly stale in-memory copy.
-    let info = match sigmacatch_core::regression::info::InfoYml::load(&info_path) {
-        Ok(i) => i,
-        Err(e) => return Some(format!("cannot parse {}: {e}", info_path.display())),
-    };
+    let raw = raw.strip_prefix('\u{feff}').unwrap_or(raw);
+    let info = regression.get_info(idx)?;
     let canonical = match info.canonical_yaml() {
         Ok(c) => c,
         Err(e) => return Some(format!("cannot canonicalize {}: {e}", info_path.display())),
     };
 
-    for (template, indent) in yaml_lines(&raw) {
+    for (template, indent) in yaml_lines(raw) {
         // A pre-6471 file names the same two blocks differently; its lines
         // are still held to the canonical layout of the 6471 key they load
         // into, so the compatibility path validates indentation too.
