@@ -10,6 +10,11 @@ driver was verified on the Windows 11 test VM. Read [ETW](etw.md) and
 Measured with `logman`/`tracerpt` in file mode and with a Rust ETW probe
 (feature `etw`) in realtime mode.
 
+Every figure on this page was recorded on the Windows 11 test VM (QEMU/KVM) in
+November 2026, during 0.12.0 development. They are point-in-time observations,
+not per-release benchmarks: re-run the probe described with each section when
+the sensor changes.
+
 **Surface.** `windows` 0.101.0 exposes everything the design needs
 (`Win32_System_Diagnostics_Etw` + `Win32_System_Time`): `StartTraceW`,
 `EnableTraceEx2`, `OpenTraceW`, `ProcessTrace`, `ControlTraceW`, `CloseTrace`,

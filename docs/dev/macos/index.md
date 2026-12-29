@@ -18,10 +18,11 @@ Apple's security-telemetry options narrow to one:
   **cannot** be disabled: the installer's `csrutil` cannot write the `SIP`
   NVRAM variable (SIP blocks the write), and with SIP on, DTrace's kernel
   probes (`execve-success`, …) are unavailable.
-- **os_log / system.log** — measured on the dev VM: `log show --last 5m`
-  returns ~144k events, and they produce **0 matches** against the 69
-  `product: macos` rules. The stream is flooded with generic daemon events
-  that carry no argv, so `process_creation` rules cannot be fed from it.
+- **os_log / system.log** — measured on the dev VM in November 2026 (0.12.0
+  development): `log show --last 5m` returns ~144k events, and they produce
+  **0 matches** against the 69 `product: macos` rules of that checkout (75 in
+  `e1471b4cc`). The stream is flooded with generic daemon events that carry no
+  argv, so `process_creation` rules cannot be fed from it.
 
 Endpoint Security (`ESClient`) is what real macOS EDRs (Fleet, Santa,
 Crescendo, mac-monitor, NuwaStone) all use: it delivers kernel-level process,

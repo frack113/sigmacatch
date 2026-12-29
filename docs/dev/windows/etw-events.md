@@ -2,6 +2,8 @@
 
 What the user-mode sessions map to, and how. The sessions themselves are in
 [ETW](etw.md); the ids the driver owns are in [Driver events](driver-events.md).
+Figures quoted here were measured on the Windows 11 test VM in November 2026
+(0.12.0 development); [Measurements](evidence.md) holds the full traces.
 
 ## Routing the main session (EID 3, 22, 500)
 
@@ -68,8 +70,9 @@ spelling rules use (`\REGISTRY\MACHINE\…` → `HKLM\…`, `\REGISTRY\USER\…`
 `Details` on EID 13 is the value **data**, not the value name: the provider
 declares `CapturedData` but delivers it empty unless the enablement carries an
 `EVENT_FILTER_DESCRIPTOR` whose four-byte payload has bit `0x2` set (undocumented
-— it is how Sysmon-compatible collectors get the payload, and the ~180 SigmaHQ
-rules that match `Details` are written against it). `TraceSession::enable_provider`
+— it is how Sysmon-compatible collectors get the payload, and the SigmaHQ rules
+that match `Details` are written against it: 193 rule files mention the field in
+the `e1471b4cc` tree). `TraceSession::enable_provider`
 re-enables the registry provider with that descriptor; the failure is non-fatal
 and only costs `Details`.
 

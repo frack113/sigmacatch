@@ -3,7 +3,9 @@
 The per-event implementation notes for the ids the kernel sensor owns beyond
 process telemetry. Start with [Kernel driver](driver.md) for the
 mechanism (callbacks, minifilter, ring protocol) and [Sysmon coverage](coverage.md)
-for the full id-by-id state.
+for the full id-by-id state. Figures quoted here were measured on the Windows
+11 test VM in November 2026 (0.12.0 development); [Measurements](evidence.md)
+holds the full traces.
 
 ## Pipes, alternate data streams and remote threads
 

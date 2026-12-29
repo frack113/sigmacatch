@@ -71,8 +71,9 @@ It has its own toolchain since 2026-11-29 — Command Line Tools (Apple clang
 21.0.0, installed with `softwareupdate -i "Command Line Tools for Xcode 27.2"`)
 and Rust 1.100.1 installed natively with rustup — so it builds, lints and tests
 the way the `macos-latest` runner does, and TCG only makes it slow. Measured on
-this host, 8 vCPU, `-p sigmacatch --no-default-features --features macos`,
-`--locked`, after the dependency download:
+this host in November 2026 (0.12.0 development), 8 vCPU,
+`-p sigmacatch --no-default-features --features macos`, `--locked`, after the
+dependency download:
 
 | Step | arm64 guest (TCG) | x86_64 guest (KVM) |
 |---|---|---|

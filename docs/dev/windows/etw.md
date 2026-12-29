@@ -86,7 +86,7 @@ checked by the measurements in [Measurements](evidence.md):
 
 ## Provider behaviour
 
-Measured on the test VM (full measurements in
+Measured on the test VM in November 2026 (full measurements in
 [Measurements](evidence.md#etw-provider-measurements)). Four findings
 shape the code:
 

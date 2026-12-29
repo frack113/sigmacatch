@@ -2,7 +2,9 @@
 
 A QEMU VM dedicated to building and testing the KMDF kernel driver
 (`sensor/windows/`) without pushing to GitHub. The CI (`Driver` workflow)
-stays the green gate; this VM gives a ~2 min local build loop.
+stays the green gate; this VM gives a ~2 min local build loop. The timing,
+service counts and image sizes below are observations of the provisioned
+overlay in November 2026, not per-release measurements.
 
 ## What it is
 

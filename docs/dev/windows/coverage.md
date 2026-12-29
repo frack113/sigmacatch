@@ -13,10 +13,13 @@ stock SigmaHQ Sysmon rules match unchanged; only the provenance differs:
 | User-mode sources | — | ETW (`Kernel-Network`, `Kernel-Registry`, `Kernel-Process`, `DNS-Client`, `WMI-Activity`) |
 | Event Log channels | — | all Windows channels (PowerShell, Security, System, …) |
 
-Every "✅" below was produced and read back on the Windows 11 test VM; the
-method is the same for all of them — a Rust ETW probe for the user-mode path
-and a kernel-sensor probe for the kernel path, plus one end-to-end run through
-the detector for the field predicates (`match_count: 1`).
+Every "✅" below was produced and read back on the Windows 11 test VM during
+0.12.0 development; the method is the same for all of them — a Rust ETW probe
+for the user-mode path and a kernel-sensor probe for the kernel path, plus one
+end-to-end run through the detector for the field predicates (`match_count:
+1`). The corpus counts are from the SigmaHQ checkout
+`e1471b4cc` (2026-12-13): 3806 rule YAML files, 3803 of them parsed
+(`rules-compliance` is excluded).
 
 ## Sysmon Event IDs
 

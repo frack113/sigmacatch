@@ -95,9 +95,10 @@ Concretely:
   **not** committed. A partial `TargetFilename` is worse than no event.
 - Registry `TargetObject` is emitted in Sysmon's abbreviated form
   (`HKLM\…` / `HKU\…`), converted from the provider's NT path by
-  `registry_format::abbreviate`. Measured: the provider's `RelativeName` is only
-  a full NT path when the base key is a root, so an event is committed only when
-  the `BaseObject`/`KeyObject` chain resolves to a root.
+  `registry_format::abbreviate`. Measured on the Windows 11 test VM in
+  November 2026: the provider's `RelativeName` is only a full NT path when the
+  base key is a root, so an event is committed only when the
+  `BaseObject`/`KeyObject` chain resolves to a root.
 
 ## What each feature adds
 
