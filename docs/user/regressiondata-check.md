@@ -59,22 +59,28 @@ regressiondata-check [--json | --full-report] [--path <DIR>] [--rules <DIR>]... 
   `--rules-paths rules rules-emerging-threats rules-threat-hunting`; a
   directory that does not exist (or holds no rule file) exits 1.
 - `--hir-cache <FILE>` — persist the compiled rule subset in `FILE`: a matching
-  cache warm-starts the engine instead of recompiling, a cold compile writes it.
-  The cache is only written when every rule compiled (placeholder rejections
-  aside), so a warm run cannot hide a compile failure; its key covers the
-  subset's content and the embedded pipelines, so any edit invalidates it.
+  cache warm-starts the engine instead of recompiling, a cold compile writes it
+  (peak RSS rises to ~67 MB, because the loaded engine keeps its HIR; a cold
+  run with the cache compiles serially). The cache is only written when every
+  rule compiled (placeholder rejections aside), so a warm run cannot hide a
+  compile failure. Its key covers the compiled subset's rule file bytes, the
+  embedded pipelines, the placeholder variables and the version, so an edit to
+  either the rules or the pipelines invalidates it; an edit to a rule the
+  entries do not name does not, and two different subsets sharing one cache file
+  overwrite each other.
 - `--version`, `-V` — print `regressiondata-check <version>` and exit.
 - `--help`, `-h` — print usage and exit.
 - An unknown or removed flag (`--fix`, `--lint`, `--ci`, `--ci-jsonl`,
   `--ignore-validation`, `--ignore`, `--github`) exits 2 with the usage text:
-  the tool is read-only, and a step that normalizes nothing must not report
+  the tool is read-only with respect to the sigma tree (`--hir-cache` writes
+  only the named file), and a step that normalizes nothing must not report
   success.
 
 ## What it validates
 
 Deep validation of all regression data in the sigma root's `regression_data/`
 (`./sigma/regression_data` by default). Entries are parsed according to their
-`LogType`: `.evtx` via `evtx_reader::parse_evtx_bytes`, `.log` as RFC3164 syslog
+`LogType`: `.evtx` via the replay EVTX reader, `.log` as RFC3164 syslog
 lines when the sample is syslog (plain or Sysmon-for-Linux XML) and as auditd
 records otherwise, JSON/NDJSON via a stream deserializer. JSON events re-inject the Linux
 logsource (`auditd` or `sysmon`) instead of the Windows default. The `Raw`
@@ -82,14 +88,15 @@ logtype is skipped.
 
 ### Pipeline
 
-1. Loads the Sigma rules from the sigma root (`./sigma` by default, `--path <DIR>` to override; `--rules <DIR>` loads only the named directories), parsing them in parallel and merging in directory-walk order so the first file declaring a rule id still wins
+1. Loads the Sigma rules from the sigma root (`./sigma` by default, `--path <DIR>` to override; `--rules <DIR>` loads only the named directories), parsing them in parallel and merging in directory-walk order so the first file declaring a rule id wins
 2. Builds the `DetectionEngine` once in **lenient** mode (`new_lenient_with_options`,
    with the `placeholders:` of `<DIR>/config.yaml` when it exists and `--hir-cache`
    when given) over only the rules the entries name — the union of every
    `rules[].id` plus the base rules a referenced correlation needs — so the rest of
-   a large tree is never compiled: rules that fail to compile are skipped with a
-   warning, an unresolved `|expand` placeholder is reported as a skip, and an entry
-   naming one fails as `RULE NOT MATCHED`
+   a large tree is never compiled:
+   - a rule that fails to compile is skipped with a warning;
+   - a rule rejected for an unresolved `|expand` placeholder is reported as a skip;
+   - an entry naming a skipped rule fails as `RULE NOT MATCHED`
 3. Enumerates every `info.yml` on disk under `<DIR>/regression_data` (the `Y/X`
    denominator), then loads regression entries from it. An `info.yml` that
    fails to parse or declares no `rules` is reported as an invalid file instead
@@ -100,9 +107,11 @@ logtype is skipped.
    direction — which `test`/`stable` rules no entry names — is a coverage
    audit of the corpus, out of scope: this tool validates the entries that
    exist, it does not hunt for the ones missing
-5. Non-blocking warnings: rule ids that are not UUID v4 (upstream SigmaHQ ships some;
-   warned, never failed), rules that failed to compile and rules skipped for an
-   unresolved `|expand` placeholder (lenient mode)
+5. Non-blocking warnings, counted on the `Y/X Pass` line and never failing the
+   run: rule ids that are not UUID v4 (upstream SigmaHQ ships some), rules that
+   failed to compile and rules skipped for an unresolved `|expand` placeholder
+   (lenient mode), out-of-spec test types (`log`/`raw`), pre-6471 key names, and
+   entries with no `test_cases`
 6. For each `info.yml` entry, for every test case in it, against every rule it names:
    - Validates the `info.yml`: non-empty `rules` (always a failure), SigmaHQ
      4-space indentation, at least one `test_cases` entry — an entry with none
@@ -146,10 +155,8 @@ regressiondata-check 0.11.0
 
 A `VALID` row has an empty error cell; `SKIP` marks an entry the run could not
 replay: a sample whose type is `raw`, or an `info.yml` with no `test_cases` —
-skipped by the upstream runner too. Warnings (non-v4 rule ids, rules that
-failed to compile or were skipped for an unresolved `|expand` placeholder in
-lenient mode, out-of-spec test types, pre-6471 key names, entries with no
-`test_cases`) are counted on the `Y/X Pass` line but never fail the run. GitHub shows at most 10
+skipped by the upstream runner too. Warnings (see [Pipeline](#pipeline) step 5)
+never fail the run. GitHub shows at most 10
 `::error` annotations per step; the table and `$GITHUB_STEP_SUMMARY` (first 200
 failures) keep the rest.
 
@@ -210,11 +217,10 @@ regressiondata-check --path .
 `test_cases` lists every replayed (test case, rule) check with its hit count,
 the declared `match_count` (`expected`, `null` when omitted) and the verdict,
 passing and failing alike, so a count mismatch can be diagnosed from the
-numbers without rewriting the entry. `warnings` collects non-v4 rule ids, rules
-that failed to compile or were skipped for an unresolved `|expand` placeholder
-(lenient mode), out-of-spec test types, pre-6471 key names and entries with no
-`test_cases`; they never trigger exit 1. `file` is
-the `info.yml` behind the failure or the check, as reached from `--path`.
+numbers without rewriting the entry. `warnings` collects the same warnings as
+the console run (see [Pipeline](#pipeline) step 5); they never trigger exit 1.
+`file` is the `info.yml` behind the failure or the check, as reached from
+`--path`.
 
 A corpus with no `info.yml` at all (a wrong `--path`, or a `regression_data/`
 the tool cannot read) exits 1 in every mode; `--json` then prints
@@ -301,25 +307,16 @@ chmod +x regressiondata-check
 Release tags carry the `v` prefix (`v0.11.0`). Take the digest from the
 release's `regressiondata-check.sha256` once, when you pin the version.
 
-## Scale
+## Performance
 
 Measured on 2026-12-29 against the SigmaHQ tree (3806 rule files, 475
-`info.yml`, 477 test cases), 4 vCPU, warm cache, median of 3 runs, release
-build: **0.10–0.13 s** and **~58 MB** peak RSS, against 0.38–0.41 s and 263 MB
-before the work. What made the difference:
-
-- only the referenced rules (the union of `rules[].id`, 475 of 3806, plus the
-  base rules of referenced correlations) are compiled; the whole tree is still
-  parsed once, in parallel, for reference validation;
-- `info.yml` files are walked once, read once and parsed once — the loader hands
-  the raw text to the layout check — and JSON samples are validated and parsed
-  in the same pass;
-- a non-correlation sample is counted through the engine's chunked evaluation
-  without building `Alert`s, on detection-only events (no `event_raw`,
-  `event_json_raw` or `event_json_raw_all`), and is not time-sorted;
-- `--hir-cache` avoids the compile entirely on a later run with the same rule
-  subset (it costs a little more RSS, ~67 MB, because the loaded engine keeps
-  its HIR).
+`info.yml`, 477 test cases), 4 vCPU, warm OS page cache (no `--hir-cache`),
+median of 3 runs, release build: **0.10–0.13 s** and **~58 MB** peak RSS, against
+0.38–0.41 s and 263 MB before this optimization. Only the rules the entries
+name are compiled, while the whole tree is still parsed for reference
+validation — see [Pipeline](#pipeline). The replay mechanics are in the
+[design notes](../dev/design-notes.md#replay-events); `--hir-cache` numbers are
+under `--hir-cache` in [Usage](#usage).
 
 ## Parity with the SigmaHQ runner
 

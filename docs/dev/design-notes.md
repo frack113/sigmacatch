@@ -72,3 +72,29 @@ clone of the transformed tree. Measured on a constant-volume live stream:
 <!-- markdownlint-enable MD033 -->
 
 *One parse, two views, and a payload shared by reference between the rules.*
+
+## Replay events
+
+`regressiondata-check` and `overlapdata-check` replay samples instead of writing
+them back, so their events carry only the detection view:
+`Event::from_xml_replay`, `parse_evtx_bytes_replay`, `parse_syslog_lines_replay`
+and `parse_auditd_lines_replay` drop `event_json_raw`, `event_raw` and
+`event_json_raw_all`. Two pieces are kept where event-time extraction still
+reads them: a dateless RFC 3164 syslog line keeps its line, and an auditd record
+keeps a minimal `{stamp}` raw view. JSON events are built with
+`Event::new_injected(Value::Null, …)`.
+
+A non-correlation sample is replayed through `DetectionEngine::count_matches`,
+which evaluates in bounded chunks and counts hits per rule id without building
+`Alert`s (no event-payload clone) and without sorting the events by time.
+
+`regressiondata-check` walks `regression_data` once, reads and parses each
+`info.yml` once — `load_candidates` keeps the raw text the layout check reads —
+and validates and parses a JSON sample in one pass (`parse_json_sample`). Only
+the rules the entries name (`SigmahqRules::subset`, plus the base rules of
+referenced correlations) are compiled; the full tree is parsed once in parallel
+batches merged in walk order, for reference validation. When a HIR cache is
+configured, rule files are hashed at load time (`SourceDigests::Load`) from the
+same bytes that were parsed and `fingerprint()` hashes those digests, so the
+cache key always describes the compiled content; without a cache the hashing is
+skipped (`SourceDigests::Skip`).
