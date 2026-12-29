@@ -16,8 +16,8 @@ SigmaHQ clone `7e5653f` (3804 candidate rules on every VM).
 | macOS 26.7.3 x86_64 | build 25G342, Darwin 25.6.0 | release, `macos` only | `macos-es` (eslogger fallback) | 7/7 passed | 474/3804 with data |
 | macOS 27.2.1 arm64 | build 26B131, Darwin 27.2.0 | debug, `macos` only | `macos-es` (eslogger fallback) | 7/7 passed | 474/3804 with data |
 
-Both `check-filter` runs load 3804 rules and exit 0 with the same seven test
-groups passing on every platform. The coverage counts differ by clone state,
+Every `check-filter` run loads 3804 rules and exits 0, with the same seven
+test groups passing on each platform. The coverage counts differ by clone state,
 not by platform: the Windows and Linux clones carry pending `sigmacatch/*`
 branches, so their skip set also counts remotely captured data; the fresh
 macOS clones count committed entries only (474). `list-rules --coverage` reads
@@ -81,8 +81,8 @@ definitions and the per-source shapes are in
   the runtime gate for that source.
 - **The arm64 numbers come from a debug binary.** The TCG guest was still
   compiling the release build (grit-lib at `opt-level = 3`), so the snapshot
-  used the existing debug build of the same commit: compare its RSS and CPU
-  with the release VMs with care.
+  used the existing debug build of the same commit; its RSS and CPU are debug
+  figures, not comparable with the release VMs.
 - **`list-rules` on Windows needed a config fix.** The VM's `config.yaml`
   carried `filter.author: ""`; the subcommand does not normalize the filter
   (the runner does), so `list-rules` loaded 0 rules and exited 1. The run was

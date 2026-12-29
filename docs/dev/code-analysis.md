@@ -46,7 +46,7 @@ crate is often the design (the shared core).
   agent can work from.
 - Keep the report local: it carries captured source excerpts and absolute paths
   from the machine that ran it.
-- Re-run it when the tree moves. It costs less than trusting an old report.
+- Re-run it when the tree moves; it costs less than trusting an old report.
 
 ## Track known debt in CI
 
