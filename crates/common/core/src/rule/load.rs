@@ -272,7 +272,7 @@ impl Loader {
         let kept = self.keep_correlations(&parsed.correlations, &path);
         self.mark_internal_base_rules(&kept, &parsed.rules);
         self.add_correlations(kept, &parsed.rules, &path);
-        self.drop_filters(&parsed.filters, &path);
+        self.keep_filters(parsed.filters, &path, digest.as_deref());
         for rule in parsed.rules {
             self.add_rule(rule, &path, digest.as_deref());
         }
@@ -423,18 +423,14 @@ impl Loader {
         }
     }
 
-    /// Filter documents are parsed but not applied by sigmacatch yet: count
-    /// and warn so the loss is never silent.
-    fn drop_filters(&mut self, filters: &[FilterRule], path: &Path) {
+    /// Keep a global filter document: the engine applies it to the rules it
+    /// targets, narrowed by the same pipelines as the rules.
+    fn keep_filters(&mut self, filters: Vec<FilterRule>, path: &Path, digest: Option<&str>) {
         for filter in filters {
-            self.set.stats.filter_rules_dropped += 1;
-            tracing::warn!(
-                "Filter rule {:?} at {path:?} dropped — \
-                 sigmacatch does not apply global filter \
-                 documents yet; the rules it targets evaluate \
-                 without it",
-                filter.title
-            );
+            self.set.stats.filter_rules_loaded += 1;
+            tracing::debug!("Loaded filter rule {:?} at {path:?}", filter.title);
+            self.set.filters.push(filter);
+            self.set.filter_digests.push(digest.map(str::to_string));
         }
     }
 
@@ -523,11 +519,10 @@ impl Loader {
                  event_count_max, {skipped_unsupported} unsupported (absence shape or no id)"
             );
         }
-        let dropped_filters = stats.filter_rules_dropped;
-        if dropped_filters > 0 {
-            tracing::warn!(
-                "{dropped_filters} filter rule(s) dropped — sigmacatch does not apply global \
-                 filter documents yet"
+        let loaded_filters = stats.filter_rules_loaded;
+        if loaded_filters > 0 {
+            tracing::info!(
+                "{loaded_filters} global filter document(s) loaded; each narrows the rules it targets"
             );
         }
         let skipped_parse_errors = stats.rules_parse_failed;

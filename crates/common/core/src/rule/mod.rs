@@ -24,7 +24,8 @@
 //! ```
 
 pub use rsigma_parser::{
-    DiagnosticSeverity, Level, LogSource, SigmaCollection, SigmaRule, Status, parse_sigma_yaml,
+    DiagnosticSeverity, FilterRule, FilterRuleTarget, Level, LogSource, SigmaCollection, SigmaRule,
+    Status, parse_sigma_yaml,
 };
 
 pub use crate::rule::attack::SigmaRuleExt;
@@ -107,6 +108,12 @@ pub struct SigmahqRules {
     /// [`Self::fingerprint`] key a HIR cache without re-serializing every rule
     /// or re-reading the disk.
     source_digests: HashMap<String, String>,
+    /// Global filter documents, in load order.
+    filters: Vec<FilterRule>,
+    /// Source digest of each filter's file, index-aligned with `filters`
+    /// (`None` when the file was not hashed), so [`Self::fingerprint`] covers
+    /// a filter-only file no rule id keys.
+    filter_digests: Vec<Option<String>>,
 }
 
 /// Read-only rule-set contract consumed by the detection engine.
@@ -128,6 +135,11 @@ pub trait RuleProvider {
 
     /// Parsed rules, in the order they must be compiled.
     fn rules(&self) -> &[SigmaRule];
+
+    /// Global filter documents, applied to the rules they target.
+    fn filters(&self) -> &[FilterRule] {
+        &[]
+    }
 
     /// Rule UUID → source file path, for alert metadata and retirement.
     fn rule_paths(&self) -> &HashMap<Uuid, PathBuf>;
@@ -174,6 +186,10 @@ impl RuleProvider for SigmahqRules {
 
     fn rules(&self) -> &[SigmaRule] {
         SigmahqRules::rules(self)
+    }
+
+    fn filters(&self) -> &[FilterRule] {
+        &self.filters
     }
 
     fn rule_paths(&self) -> &HashMap<Uuid, PathBuf> {
@@ -241,6 +257,11 @@ impl SigmahqRules {
     /// Borrowed view of the loaded rules.
     pub fn rules(&self) -> &[SigmaRule] {
         &self.rules
+    }
+
+    /// Global filter documents kept, in load order.
+    pub fn filters(&self) -> &[FilterRule] {
+        &self.filters
     }
 
     /// Correlation rules kept for evaluation.
@@ -405,10 +426,12 @@ impl SigmahqRules {
         self.stats.correlations_loaded = self.correlations.len() as u64;
     }
 
-    /// Convert into an evaluation-ready Sigma collection.
+    /// Convert into an evaluation-ready Sigma collection: the rules and the
+    /// global filters that narrow them.
     pub fn to_collection(&self) -> SigmaCollection {
         let mut collection = SigmaCollection::new();
         collection.rules = self.rules.clone();
+        collection.filters = self.filters.clone();
         collection
     }
 
@@ -506,6 +529,17 @@ impl SigmahqRules {
                 to_hex(&hasher.finalize())
             })
             .collect();
+        // A filter-only file keys no rule id: hash each filter on its own,
+        // from its file's digest when one was taken.
+        for (filter, digest) in self.filters.iter().zip(&self.filter_digests) {
+            let mut hasher = Sha1::new();
+            hasher.update(b"filter\0");
+            match digest {
+                Some(digest) => hasher.update(digest.as_bytes()),
+                None => hasher.update(Self::canonical_json_bytes(filter)),
+            }
+            digests.push(to_hex(&hasher.finalize()));
+        }
         digests.sort();
         let mut hasher = Sha1::new();
         hasher.update(b"sigmacatch-ruleset-v1");
@@ -566,11 +600,15 @@ impl SigmahqRules {
             .collect();
         // The subset's own counts, never the full tree's: a filter or skip
         // count copied from the full load could exceed `rules_total_candidate`.
+        let (mut filters, mut filter_digests) = (self.filters.clone(), self.filter_digests.clone());
+        let dropped_filters = retain_targeted_filters(&mut filters, &mut filter_digests, &rules);
         let stats = LoadStats {
             rules_loaded: rules.len() as u64,
             rules_total_candidate: rules.len() as u64,
             correlations_loaded: correlations.len() as u64,
             internal_base_rules: internal_rule_ids.len() as u64,
+            filter_rules_loaded: filters.len() as u64,
+            filter_rules_dropped: dropped_filters,
             ..LoadStats::default()
         };
         let source_digests: HashMap<String, String> = self
@@ -602,8 +640,48 @@ impl SigmahqRules {
                 .collect(),
             stats,
             source_digests,
+            filters,
+            filter_digests,
         }
     }
+}
+
+/// Whether one of `rules` is a rule `filter` targets: by id or name or, as
+/// the engine still accepts, by title. An `any` filter targets every rule.
+fn filter_targets_any(filter: &FilterRule, rules: &[SigmaRule]) -> bool {
+    match &filter.rules {
+        FilterRuleTarget::Any => true,
+        FilterRuleTarget::Specific(references) => references.iter().any(|reference| {
+            rules.iter().any(|rule| {
+                rule.id.as_deref() == Some(reference.as_str())
+                    || rule.name.as_deref() == Some(reference.as_str())
+                    || rule.title == *reference
+            })
+        }),
+    }
+}
+
+/// Drop from `filters` (and the index-aligned `digests`) every filter none
+/// of `rules` is a target of, and return how many were dropped.
+fn retain_targeted_filters(
+    filters: &mut Vec<FilterRule>,
+    digests: &mut Vec<Option<String>>,
+    rules: &[SigmaRule],
+) -> u64 {
+    let mut kept = Vec::new();
+    let mut kept_digests = Vec::new();
+    let mut dropped = 0;
+    for (filter, digest) in filters.drain(..).zip(digests.drain(..)) {
+        if filter_targets_any(&filter, rules) {
+            kept.push(filter);
+            kept_digests.push(digest);
+        } else {
+            dropped += 1;
+        }
+    }
+    *filters = kept;
+    *digests = kept_digests;
+    dropped
 }
 
 /// Whether one of a kept correlation's references names `rule`: by its id, its

@@ -8,7 +8,7 @@ use crate::DetectionError;
 use rayon::prelude::*;
 use rsigma_eval::pipeline::{Pipeline, PipelineState, parse_pipeline};
 use rsigma_eval::{CompiledRule, Engine, EvalError, apply_pipelines, compile_rule};
-use rsigma_parser::SigmaRule;
+use rsigma_parser::{FilterRule, SigmaCollection, SigmaRule};
 use sigmacatch_core::rule::{generic_network_services, is_generic_network_rule};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
@@ -172,6 +172,38 @@ pub(crate) fn add_rules(
     }
 }
 
+/// Load `rules` and the global `filters` into `engine` as one collection.
+///
+/// With global filters the engine must compile the rules itself
+/// (`Engine::add_collection`): it rewrites each filter by the pipelines in the
+/// context of every rule it targets, as it does for the rules. That path is
+/// serial and stops at the first rule or filter that fails, so it is reserved
+/// for rule sets that carry a filter.
+pub(crate) fn add_collection_with_filters(
+    engine: &mut Engine,
+    rules: &[SigmaRule],
+    filters: &[FilterRule],
+) -> std::result::Result<(), EvalError> {
+    let mut collection = SigmaCollection::new();
+    collection.rules = rules.to_vec();
+    collection.filters = filters.to_vec();
+    engine.add_collection(&collection)
+}
+
+/// The rules the placeholder policy accepts: a rejected rule must not reach
+/// [`add_collection_with_filters`], which stops at the first failure instead of
+/// skipping it.
+pub(crate) fn placeholder_accepted_rules(
+    rules: &[SigmaRule],
+    pipelines: &Pipelines,
+) -> Vec<SigmaRule> {
+    rules
+        .iter()
+        .filter(|rule| pipelines.rejection(rule).is_none())
+        .cloned()
+        .collect()
+}
+
 /// Add `rules` to `engine` like `Engine::add_rules`, but lower and compile the
 /// rules (and their routed variants) in parallel.
 ///
@@ -184,7 +216,7 @@ pub(crate) fn add_rules(
 /// The compiled rules are added through `extend_compiled_rules`, which does not
 /// retain their HIR, so a caller that needs `save_hir` must use [`add_rules`]
 /// with `retain_hir`.
-fn add_rules_parallel(
+pub(crate) fn add_rules_parallel(
     engine: &mut Engine,
     pipelines: &Pipelines,
     rules: &[SigmaRule],

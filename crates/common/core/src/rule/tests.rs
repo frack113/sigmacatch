@@ -609,10 +609,12 @@ fn test_ruleset_counts_dropped_filters() {
 
     let set = SigmahqRules::new_from_path(&tmp.path().join("sigma")).unwrap();
 
-    // The filter is not applied, so the targeted rule keeps evaluating
-    // without it; the loss must be visible in the counters.
+    // The filter is kept for the engine, which applies it to the rule it
+    // targets.
     assert_eq!(set.len(), 1);
-    assert_eq!(set.stats().filter_rules_dropped, 1);
+    assert_eq!(set.filters().len(), 1);
+    assert_eq!(set.stats().filter_rules_loaded, 1);
+    assert_eq!(set.stats().filter_rules_dropped, 0);
     assert_eq!(set.stats().rules_parse_failed, 0);
 }
 
@@ -625,10 +627,11 @@ fn test_ruleset_reports_no_dropped_filters_by_default() {
 
     let set = SigmahqRules::new_from_path(&tmp.path().join("sigma")).unwrap();
     assert_eq!(set.stats().filter_rules_dropped, 0);
+    assert_eq!(set.stats().filter_rules_loaded, 0);
 }
 
 #[test]
-fn test_ruleset_filter_preserves_dropped_filter_count() {
+fn test_ruleset_filter_keeps_a_filter_whose_target_survives() {
     let tmp = tempfile::tempdir().unwrap();
     let rules_dir = tmp.path().join("sigma").join("rules");
     fs::create_dir_all(&rules_dir).unwrap();
@@ -640,7 +643,64 @@ fn test_ruleset_filter_preserves_dropped_filter_count() {
     let set = SigmahqRules::new_from_path(&tmp.path().join("sigma")).unwrap();
     let filtered = set.filter(SigmaFilterConfig::default());
 
+    assert_eq!(filtered.stats().filter_rules_loaded, 1);
+    assert_eq!(filtered.stats().filter_rules_dropped, 0);
+}
+
+/// A filter whose target the rule filter removes narrows nothing any more:
+/// it is dropped and counted.
+#[test]
+fn test_ruleset_filter_drops_a_filter_whose_target_is_filtered_out() {
+    let tmp = tempfile::tempdir().unwrap();
+    let rules_dir = tmp.path().join("sigma").join("rules");
+    fs::create_dir_all(&rules_dir).unwrap();
+    write_rules(
+        &rules_dir,
+        &[
+            ("good.yml", MINIMAL_RULE),
+            ("linux.yml", PRODUCT_NETWORK_RULE),
+            ("filter.yml", FILTER_RULE),
+        ],
+    );
+    let linux_only = SigmaFilterConfig {
+        product: "linux".to_string(),
+        ..Default::default()
+    };
+
+    let filtered = SigmahqRules::new_from_path(&tmp.path().join("sigma"))
+        .unwrap()
+        .filter(linux_only);
+
+    assert_eq!(filtered.len(), 1);
+    assert!(filtered.filters().is_empty());
+    assert_eq!(filtered.stats().filter_rules_loaded, 0);
     assert_eq!(filtered.stats().filter_rules_dropped, 1);
+}
+
+/// The fingerprint follows a filter-only file: editing the filter without
+/// touching a rule invalidates a HIR cache keyed on the set.
+#[test]
+fn test_ruleset_fingerprint_follows_the_filter_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let rules_dir = tmp.path().join("sigma").join("rules");
+    fs::create_dir_all(&rules_dir).unwrap();
+    write_rules(&rules_dir, &[("good.yml", MINIMAL_RULE)]);
+    let sigma = tmp.path().join("sigma");
+    let before = SigmahqRules::new_from_path(&sigma).unwrap().fingerprint();
+
+    write_rules(&rules_dir, &[("filter.yml", FILTER_RULE)]);
+    let with_filter = SigmahqRules::new_from_path(&sigma).unwrap().fingerprint();
+    assert_ne!(before, with_filter);
+
+    write_rules(
+        &rules_dir,
+        &[(
+            "filter.yml",
+            &FILTER_RULE.replace("condition: not selection", "condition: selection"),
+        )],
+    );
+    let edited = SigmahqRules::new_from_path(&sigma).unwrap().fingerprint();
+    assert_ne!(with_filter, edited);
 }
 
 /// Sigma v2.1.0 generic network logsource (product-less `category: network`)

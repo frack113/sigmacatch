@@ -90,7 +90,10 @@ pub use pipelines::{
     GENERIC_NETWORK_PIPELINE, LNX_FIELD_PIPELINE, LNX_LOGSOURCE_PIPELINE, PLACEHOLDER_PIPELINE,
     WIN_FIELD_PIPELINE, WIN_LOGSOURCE_PIPELINE,
 };
-use pipelines::{Pipelines, add_rules};
+use pipelines::{
+    Pipelines, add_collection_with_filters, add_rules, add_rules_parallel,
+    placeholder_accepted_rules,
+};
 
 /// A rule dropped at build time because it cannot be evaluated: it matches on
 /// an `|expand` placeholder that no pipeline variable resolves.
@@ -161,6 +164,10 @@ pub enum DetectionError {
     /// HIR blob deserialization failed.
     #[error("load_hir failed: {0}")]
     LoadHir(#[source] rsigma_eval::EvalError),
+    /// The rule set carries global filters, so it loads as one collection;
+    /// that load stops at the first rule or filter that fails to compile.
+    #[error("Engine add_collection: {0}")]
+    AddCollection(#[source] rsigma_eval::EvalError),
 }
 
 /// Split the load errors into genuine failures and rules the placeholder
@@ -315,7 +322,18 @@ impl DetectionEngine {
         let cache_key = hir_cache_path
             .as_ref()
             .map(|_| hir_cache_key(rules, &pipelines.placeholders.vars));
+        // A cached HIR blob carries no filter: global filters are attached
+        // when the rules compile, so a set that carries one compiles every
+        // time instead of loading a blob that would evaluate without them.
+        let has_filters = !rules.filters().is_empty();
+        if has_filters && hir_cache_path.is_some() {
+            tracing::info!(
+                "HIR cache bypassed: the rule set carries global filters, which a cached blob \
+                 does not retain"
+            );
+        }
         if let Some(ref cache_path) = hir_cache_path
+            && !has_filters
             && let Some(ref key) = cache_key
             && let Some(blob) = read_hir_cache(cache_path, key)
         {
@@ -344,32 +362,44 @@ impl DetectionEngine {
                 engine.set_retain_hir(true);
             }
 
-            // add_rules (&[SigmaRule]) instead of add_collection avoids cloning
-            // the whole Vec; indexes are rebuilt once at the end. A service-less
-            // generic network rule compiles as its two routed variants.
-            let errors = add_rules(
-                &mut engine,
-                &pipelines,
-                rules.rules(),
-                hir_cache_path.is_some(),
-            );
-            let (errors, skipped) = split_placeholder_rejections(errors, rules, &pipelines);
-            skipped_rules = skipped;
-            if !errors.is_empty() {
-                for (idx, err) in &errors {
-                    tracing::error!("Rule at index {idx} failed to compile: {err}");
+            if has_filters {
+                // One collection load, so the pipelines rewrite each filter in
+                // the context of the rules it targets; a placeholder rejection
+                // is a skip here too, and must not reach the collection.
+                skipped_rules = scan_placeholder_rejections(rules, &pipelines);
+                let accepted = placeholder_accepted_rules(rules.rules(), &pipelines);
+                add_collection_with_filters(&mut engine, &accepted, rules.filters())
+                    .map_err(DetectionError::AddCollection)?;
+            } else {
+                // add_rules (&[SigmaRule]) instead of add_collection avoids cloning
+                // the whole Vec; indexes are rebuilt once at the end. A service-less
+                // generic network rule compiles as its two routed variants.
+                let errors = add_rules(
+                    &mut engine,
+                    &pipelines,
+                    rules.rules(),
+                    hir_cache_path.is_some(),
+                );
+                let (errors, skipped) = split_placeholder_rejections(errors, rules, &pipelines);
+                skipped_rules = skipped;
+                if !errors.is_empty() {
+                    for (idx, err) in &errors {
+                        tracing::error!("Rule at index {idx} failed to compile: {err}");
+                    }
+                    return Err(DetectionError::AddRules {
+                        count: errors.len(),
+                        total: rules.len(),
+                    });
                 }
-                return Err(DetectionError::AddRules {
-                    count: errors.len(),
-                    total: rules.len(),
-                });
-            }
 
-            // Persist HIR cache after first compilation.
-            if let (Some(cache_path), Some(key)) = (&hir_cache_path, &cache_key) {
-                match engine.save_hir() {
-                    Ok(hir) => write_hir_cache(cache_path, key, &hir),
-                    Err(e) => tracing::warn!("HIR cache {} not written: {e}", cache_path.display()),
+                // Persist HIR cache after first compilation.
+                if let (Some(cache_path), Some(key)) = (&hir_cache_path, &cache_key) {
+                    match engine.save_hir() {
+                        Ok(hir) => write_hir_cache(cache_path, key, &hir),
+                        Err(e) => {
+                            tracing::warn!("HIR cache {} not written: {e}", cache_path.display())
+                        }
+                    }
                 }
             }
         }
@@ -468,7 +498,10 @@ impl DetectionEngine {
             .as_ref()
             .map(|_| hir_cache_key(rules, &pipelines.placeholders.vars));
         let mut loaded = false;
+        // Same rule as the strict constructor: a cached blob carries no filter.
+        let has_filters = !rules.filters().is_empty();
         if let Some(ref cache_path) = hir_cache_path
+            && !has_filters
             && let Some(ref key) = cache_key
             && let Some(blob) = read_hir_cache(cache_path, key)
         {
@@ -495,40 +528,99 @@ impl DetectionEngine {
             if hir_cache_path.is_some() {
                 engine.set_retain_hir(true);
             }
-            // With a cache path, `add_rules` keeps each rule's HIR so
-            // `save_hir` can persist it; the parallel path hands already-compiled
-            // rules to the engine and does not retain HIR.
-            let errors = add_rules(
-                &mut engine,
-                &pipelines,
-                rules.rules(),
-                hir_cache_path.is_some(),
-            );
-            let (errors, skipped) = split_placeholder_rejections(errors, rules, &pipelines);
-            failed = errors
-                .into_iter()
-                .map(|(idx, err)| {
-                    tracing::warn!("Rule at index {idx} failed to compile (lenient): {err}");
-                    (
-                        idx,
-                        DetectionError::AddRules {
-                            count: 1,
-                            total: rules.len(),
-                        },
-                    )
-                })
-                .collect();
-            if failed.is_empty()
-                && let (Some(cache_path), Some(key)) = (&hir_cache_path, &cache_key)
-            {
-                match engine.save_hir() {
-                    Ok(hir) => write_hir_cache(cache_path, key, &hir),
-                    Err(e) => {
-                        tracing::warn!("HIR cache {} not written: {e}", cache_path.display())
+            if has_filters {
+                // A collection load stops at the first failure: locate the
+                // failing rules with the per-rule compiler (filters aside),
+                // report them, and load the rest with their filters.
+                let skipped = scan_placeholder_rejections(rules, &pipelines);
+                let candidates: Vec<(usize, SigmaRule)> = rules
+                    .rules()
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, rule)| pipelines.rejection(rule).is_none())
+                    .map(|(idx, rule)| (idx, rule.clone()))
+                    .collect();
+                if let Err(error) = add_collection_with_filters(
+                    &mut engine,
+                    &placeholder_accepted_rules(rules.rules(), &pipelines),
+                    rules.filters(),
+                ) {
+                    let mut probe = Self::create_engine(&pipelines, &engine_config);
+                    let probed: Vec<SigmaRule> =
+                        candidates.iter().map(|(_, rule)| rule.clone()).collect();
+                    let errors = add_rules_parallel(&mut probe, &pipelines, &probed);
+                    drop(probe);
+                    if errors.is_empty() {
+                        // No rule fails on its own: the filter itself does.
+                        return Err(DetectionError::AddCollection(error));
+                    }
+                    let failing: HashSet<usize> = errors.iter().map(|(idx, _)| *idx).collect();
+                    failed = errors
+                        .into_iter()
+                        .map(|(idx, err)| {
+                            let input = candidates[idx].0;
+                            tracing::warn!(
+                                "Rule at index {input} failed to compile (lenient): {err}"
+                            );
+                            (
+                                input,
+                                DetectionError::AddRules {
+                                    count: 1,
+                                    total: rules.len(),
+                                },
+                            )
+                        })
+                        .collect();
+                    let remaining: Vec<SigmaRule> = candidates
+                        .iter()
+                        .enumerate()
+                        .filter(|(idx, _)| !failing.contains(idx))
+                        .map(|(_, (_, rule))| rule.clone())
+                        .collect();
+                    let mut fresh = Self::create_engine(&pipelines, &engine_config);
+                    add_collection_with_filters(&mut fresh, &remaining, rules.filters())
+                        .map_err(DetectionError::AddCollection)?;
+                    // The failed collection load leaves the rules it stored
+                    // before the failing one in place.
+                    engine = fresh;
+                }
+                skipped
+            } else {
+                // With a cache path, `add_rules` keeps each rule's HIR so
+                // `save_hir` can persist it; the parallel path hands already-compiled
+                // rules to the engine and does not retain HIR.
+                let errors = add_rules(
+                    &mut engine,
+                    &pipelines,
+                    rules.rules(),
+                    hir_cache_path.is_some(),
+                );
+                let (errors, skipped) = split_placeholder_rejections(errors, rules, &pipelines);
+                failed = errors
+                    .into_iter()
+                    .map(|(idx, err)| {
+                        tracing::warn!("Rule at index {idx} failed to compile (lenient): {err}");
+                        (
+                            idx,
+                            DetectionError::AddRules {
+                                count: 1,
+                                total: rules.len(),
+                            },
+                        )
+                    })
+                    .collect();
+                if failed.is_empty()
+                    && let (Some(cache_path), Some(key)) = (&hir_cache_path, &cache_key)
+                {
+                    match engine.save_hir() {
+                        Ok(hir) => write_hir_cache(cache_path, key, &hir),
+                        Err(e) => {
+                            tracing::warn!("HIR cache {} not written: {e}", cache_path.display())
+                        }
                     }
                 }
+                skipped
             }
-            skipped
         };
         for rule in &skipped_rules {
             warn_skipped_rule(rule);
@@ -575,13 +667,28 @@ impl DetectionEngine {
             engine.set_retain_hir(true);
         }
 
-        let errors = add_rules(
-            &mut engine,
-            &self.pipelines,
-            rules.rules(),
-            self.hir_cache_path.is_some(),
-        );
-        let (errors, skipped_rules) = split_placeholder_rejections(errors, rules, &self.pipelines);
+        let has_filters = !rules.filters().is_empty();
+        let (errors, skipped_rules) = if has_filters {
+            // One collection load so the pipelines reach the filters (see
+            // `new_with_correlation_options`); a failure keeps the current engine.
+            let skipped = scan_placeholder_rejections(rules, &self.pipelines);
+            match add_collection_with_filters(
+                &mut engine,
+                &placeholder_accepted_rules(rules.rules(), &self.pipelines),
+                rules.filters(),
+            ) {
+                Ok(()) => (Vec::new(), skipped),
+                Err(e) => return Err(DetectionError::AddCollection(e)),
+            }
+        } else {
+            let errors = add_rules(
+                &mut engine,
+                &self.pipelines,
+                rules.rules(),
+                self.hir_cache_path.is_some(),
+            );
+            split_placeholder_rejections(errors, rules, &self.pipelines)
+        };
         for rule in &skipped_rules {
             warn_skipped_rule(rule);
         }
@@ -605,9 +712,10 @@ impl DetectionEngine {
 
         // Persist HIR cache after re-compilation, keyed by the fresh rule set.
         // A set with a compile failure is never cached: the blob would exclude
-        // the failing rules and a later warm start could not report them.
+        // the failing rules and a later warm start could not report them. A
+        // set with global filters is neither: the blob would not retain them.
         if let Some(ref cache_path) = self.hir_cache_path {
-            if errors.is_empty() {
+            if errors.is_empty() && !has_filters {
                 if let Ok(hir) = self.engine.save_hir() {
                     write_hir_cache(
                         cache_path,
