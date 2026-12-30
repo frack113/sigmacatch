@@ -1,0 +1,59 @@
+name: Code analysis
+
+# Headless Archify code analysis of the Rust workspace against the committed
+# baseline: an open finding at or above `error` fails, the debt already
+# accepted in analysis-baseline.json (with its reasons) does not.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'analysis-baseline.json'
+      - '.github/workflows/code-analysis.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'analysis-baseline.json'
+      - '.github/workflows/code-analysis.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  code-analysis:
+    name: Archify code analysis
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      # The rust adapter reads the root Cargo.toml through cargo and rustc.
+      - uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: stable
+      - name: Install Archify
+        # Archify is not on npm: its release archive is self-contained. The
+        # release tag and the digest are pinned; bump both together.
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/archify.zip" \
+            "https://github.com/tt-a1i/archify/releases/download/v3.5.0/archify.zip"
+          echo "beaf5f36a6d929fcc8bde223c71ead1480236e4d7345e633d905bf366fa7d1cc  $RUNNER_TEMP/archify.zip" \
+            | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/archify.zip" -d "$RUNNER_TEMP"
+      - name: Check the baseline
+        run: >
+          node "$RUNNER_TEMP/archify/bin/archify.mjs" code-analysis check .
+          --language rust --baseline analysis-baseline.json --fail-on error
