@@ -4,7 +4,7 @@
 //! Loading a Sigma root: rule and correlation files, and why a correlation
 //! cannot be captured live.
 
-use super::filter::{is_generic_network_rule, is_routable_generic_network_rule};
+use super::filter::{generic_network_services, is_generic_network_rule};
 use super::{
     CorrelationLoadConfig, DiagnosticSeverity, RulesError, SigmaRule, SigmahqRules, SourceDigests,
     parse_sigma_yaml, source_digest,
@@ -451,16 +451,17 @@ impl Loader {
                 rule.title
             );
         }
-        if is_generic_network_rule(&rule) && !is_routable_generic_network_rule(&rule) {
+        if is_generic_network_rule(&rule) && generic_network_services(&rule).is_empty() {
             self.set.stats.network_rules_out_of_scope += 1;
             tracing::warn!(
                 "Rule {:?} at {path:?} uses the generic \
-                 `category: network` logsource without the \
-                 `connection` or `dns` service — sigmacatch \
-                 only routes those two services to collected \
+                 `category: network` logsource with service {:?} — \
+                 sigmacatch routes only `connection` and `dns` \
+                 (a rule with no service covers both) to collected \
                  network telemetry, so the rule will never \
                  match",
-                rule.title
+                rule.title,
+                rule.logsource.service
             );
         }
         let id = rule
@@ -498,8 +499,8 @@ impl Loader {
         if out_of_scope_network > 0 {
             tracing::warn!(
                 "{out_of_scope_network} rule(s) use the generic `category: network` logsource \
-                 without the `connection` or `dns` service — sigmacatch only routes those two \
-                 services to collected network telemetry"
+                 with a service outside the taxonomy — sigmacatch routes only `connection` and \
+                 `dns` (a rule with no service covers both) to collected network telemetry"
             );
         }
         let dropped_correlations = stats.correlation_rules_dropped;

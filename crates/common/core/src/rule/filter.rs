@@ -60,9 +60,14 @@ impl SigmaFilterConfig {
     }
 }
 
+/// Services the product-less generic `category: network` logsource
+/// (Sigma v2.1.0) routes to: `connection` (Sysmon EID 3 `network_connection`)
+/// and `dns` (Sysmon EID 22 `dns_query`), in variant order.
+pub const GENERIC_NETWORK_SERVICES: [&str; 2] = ["connection", "dns"];
+
 /// True when the rule uses the product-less generic `category: network`
 /// logsource (Sigma v2.1.0, services `connection` and `dns`).
-pub(super) fn is_generic_network_rule(rule: &SigmaRule) -> bool {
+pub fn is_generic_network_rule(rule: &SigmaRule) -> bool {
     rule.logsource.product.is_none()
         && rule
             .logsource
@@ -71,15 +76,31 @@ pub(super) fn is_generic_network_rule(rule: &SigmaRule) -> bool {
             .is_some_and(|category| category.eq_ignore_ascii_case("network"))
 }
 
+/// Services of the generic network logsource `rule` must be compiled for:
+/// its declared `connection` or `dns` service, both when it names none (the
+/// rule covers both taxonomy services and is split across the concrete
+/// categories `network_connection` and `dns_query`), and none when the
+/// service is outside the taxonomy.
+pub fn generic_network_services(rule: &SigmaRule) -> &'static [&'static str] {
+    if !is_generic_network_rule(rule) {
+        return &[];
+    }
+    match rule.logsource.service.as_deref() {
+        None => &GENERIC_NETWORK_SERVICES,
+        Some(service) if service.eq_ignore_ascii_case("connection") => {
+            &GENERIC_NETWORK_SERVICES[..1]
+        }
+        Some(service) if service.eq_ignore_ascii_case("dns") => &GENERIC_NETWORK_SERVICES[1..],
+        Some(_) => &[],
+    }
+}
+
 /// True when the rule is a generic network rule whose service sigmacatch
-/// routes onto collected network telemetry: `connection` (Sysmon EID 3) or
-/// `dns` (Sysmon EID 22). A rule without one of those services stays out of
-/// scope because a compiled rule can only carry one concrete category.
+/// routes onto collected network telemetry: `connection` (Sysmon EID 3),
+/// `dns` (Sysmon EID 22), or no service at all (both, split at compile time).
+/// A rule with another service stays out of scope.
 pub(super) fn is_routable_generic_network_rule(rule: &SigmaRule) -> bool {
-    is_generic_network_rule(rule)
-        && rule.logsource.service.as_deref().is_some_and(|service| {
-            service.eq_ignore_ascii_case("connection") || service.eq_ignore_ascii_case("dns")
-        })
+    !generic_network_services(rule).is_empty()
 }
 
 impl SigmahqRules {

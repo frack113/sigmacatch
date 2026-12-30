@@ -676,6 +676,21 @@ detection:
   condition: selection
 "#;
 
+/// A generic network rule that omits the service covers both taxonomy
+/// services (`connection` and `dns`) and is routed across them.
+const SERVICELESS_NETWORK_RULE: &str = r#"title: Service-less Generic Network Rule
+id: 66666666-6666-4666-8666-666666666666
+status: test
+description: Generic network rule without a service.
+author: Test Author
+logsource:
+  category: network
+detection:
+  selection:
+    destination.port: 80
+  condition: selection
+"#;
+
 /// A `category: network` rule scoped to a product is not the generic
 /// logsource and keeps its normal path.
 const PRODUCT_NETWORK_RULE: &str = r#"title: Product Network Rule
@@ -709,6 +724,27 @@ fn test_ruleset_keeps_routable_generic_network_rules() {
 
     // `service: dns` is routed by the detection pipeline, so it is not an
     // out-of-scope rule.
+    assert_eq!(set.len(), 2);
+    assert_eq!(set.stats().network_rules_out_of_scope, 0);
+    assert_eq!(set.stats().rules_parse_failed, 0);
+}
+
+#[test]
+fn test_ruleset_keeps_serviceless_generic_network_rules() {
+    let tmp = tempfile::tempdir().unwrap();
+    let rules_dir = tmp.path().join("sigma").join("rules");
+    fs::create_dir_all(&rules_dir).unwrap();
+    write_rules(
+        &rules_dir,
+        &[
+            ("good.yml", MINIMAL_RULE),
+            ("net.yml", SERVICELESS_NETWORK_RULE),
+        ],
+    );
+
+    let set = SigmahqRules::new_from_path(&tmp.path().join("sigma")).unwrap();
+
+    // No service covers both taxonomy services, so the rule is routed.
     assert_eq!(set.len(), 2);
     assert_eq!(set.stats().network_rules_out_of_scope, 0);
     assert_eq!(set.stats().rules_parse_failed, 0);

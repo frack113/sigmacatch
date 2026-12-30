@@ -339,13 +339,17 @@ impl CorrelationState {
                 if !base_rule_ids.contains(&uuid) || !added_rule_ids.insert(uuid) {
                     continue;
                 }
-                if let Err(e) = engine.add_rule(rule) {
-                    tracing::warn!(
-                        "Base rule {:?} of correlation {:?} could not be added to the correlation \
-                         engine: {e}",
-                        rule.title,
-                        correlation.title
-                    );
+                // A service-less generic network base rule compiles as both
+                // routed variants, like in the main engine.
+                for variant in crate::pipelines::routed_variants(rule) {
+                    if let Err(e) = engine.add_rule(variant.as_ref()) {
+                        tracing::warn!(
+                            "Base rule {:?} of correlation {:?} could not be added to the \
+                             correlation engine: {e}",
+                            rule.title,
+                            correlation.title
+                        );
+                    }
                 }
             }
 

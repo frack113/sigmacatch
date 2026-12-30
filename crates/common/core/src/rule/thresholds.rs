@@ -55,8 +55,8 @@ pub struct LoadStats {
     /// their filter conditions.
     pub filter_rules_dropped: u64,
     /// Rules using the product-less generic `category: network` logsource
-    /// without a service sigmacatch can route (`connection` or `dns`). Those
-    /// rules never match collected telemetry.
+    /// with a service outside the taxonomy (`connection`, `dns`; no service
+    /// covers both). Those rules never match collected telemetry.
     pub network_rules_out_of_scope: u64,
 }
 

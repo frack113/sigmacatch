@@ -35,10 +35,6 @@ list is the current intent, not a commitment.
   about (zero in the corpus today), not applied. The regression-data side
   already honours a JSON test case's `filters`
   ([#193](https://github.com/frack113/sigmacatch/issues/193)).
-- [issue #257](https://github.com/frack113/sigmacatch/issues/257) — Route
-  service-less generic `category: network` rules across both taxonomy services
-  (`connection` → Sysmon EID 3, `dns` → EID 22); they stay out of scope
-  (counted and warned) until then.
 - [issue #258](https://github.com/frack113/sigmacatch/issues/258) — Capture
   flow-level network fields (`event.duration`, byte/packet counters,
   `network.state`/`history`, DNS ids/flags/answers TTL) and macOS network

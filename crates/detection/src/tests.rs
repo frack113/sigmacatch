@@ -258,6 +258,103 @@ fn test_resolve_channels_generic_network_rule() {
     // so the Windows collector resolves the Sysmon channel from it.
     let channels = channels_for("  category: network\n  service: dns\n");
     assert_eq!(channels, vec!["Microsoft-Windows-Sysmon/Operational"]);
+    // A service-less rule splits into both routed variants, same channel.
+    let channels = channels_for("  category: network\n");
+    assert_eq!(channels, vec!["Microsoft-Windows-Sysmon/Operational"]);
+}
+
+/// A generic `category: network` rule that names no service covers both
+/// taxonomy services.
+const SERVICELESS_NETWORK_RULE_YAML: &str = r#"title: Generic Service-less Network
+id: 66666666-6666-4666-8666-666666666666
+status: test
+author: Test Author
+logsource:
+  category: network
+detection:
+  selection_source:
+    source.ip: 128.232.110.120
+  selection_dns:
+    dns.question.name|endswith: '.evil.example'
+  condition: selection_source or selection_dns
+"#;
+
+/// A Sysmon EID 3 or EID 22 event with one EventData field set.
+fn sysmon_network_event(event_id: u32, field: &str, value: &str, sec: u32) -> Event {
+    let json = serde_json::json!({
+        "Event": {
+            "System": {
+                "Channel": "Microsoft-Windows-Sysmon/Operational",
+                "EventID": event_id,
+                "TimeCreated": {
+                    "#attributes": {
+                        "SystemTime": format!("2026-01-01T00:00:{sec:02}Z")
+                    }
+                }
+            },
+            "EventData": { field: value }
+        }
+    });
+    let mut event = Event::new(json.clone(), json, Vec::new());
+    event.inject_logsource_fields_for("windows", None);
+    event
+}
+
+/// A service-less generic network rule compiles to two variants, one per
+/// concrete category, and matches both EID 3 and EID 22 events.
+#[test]
+fn test_serviceless_generic_network_rule_matches_both_services() {
+    let rules = rules_from(&[("generic_network.yml", SERVICELESS_NETWORK_RULE_YAML)]);
+    let rule_id = Uuid::parse_str("66666666-6666-4666-8666-666666666666").unwrap();
+
+    let mut engine = DetectionEngine::new(&rules).unwrap();
+    assert_eq!(engine.rule_count(), 2, "one variant per taxonomy service");
+
+    let dns = sysmon_network_event(22, "QueryName", "host.evil.example", 2);
+    let explained = engine.explain_rule(&rule_id, &dns).unwrap();
+    assert_eq!(
+        explained["matched"], true,
+        "the DNS variant explains a DNS event: {explained}"
+    );
+
+    engine.put_events(vec![
+        sysmon_network_event(3, "SourceIp", "128.232.110.120", 1),
+        dns,
+    ]);
+    engine.process_events();
+    let alerts = engine.get_alerts();
+    assert_eq!(alerts.len(), 2);
+    assert!(alerts.iter().all(|a| a.rule_id == rule_id));
+
+    // Wrong source IP and a non-matching DNS query do not match.
+    engine.put_events(vec![
+        sysmon_network_event(3, "SourceIp", "10.0.0.9", 3),
+        sysmon_network_event(22, "QueryName", "host.good.example", 4),
+    ]);
+    engine.process_events();
+    assert_eq!(engine.get_alerts().len(), 0);
+}
+
+/// The HIR cache stores both routed variants: a warm start matches both
+/// service types like a cold compile.
+#[test]
+fn test_serviceless_generic_network_rule_hir_cache_keeps_both_variants() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("network.hir");
+    let rules = rules_from(&[("generic_network.yml", SERVICELESS_NETWORK_RULE_YAML)]);
+
+    let cold = DetectionEngine::new_with_hir_cache(&rules, Some(cache.clone())).unwrap();
+    assert_eq!(cold.rule_count(), 2);
+
+    let mut warm = DetectionEngine::new_with_hir_cache(&rules, Some(cache)).unwrap();
+    assert_eq!(warm.rule_count(), 2);
+
+    warm.put_events(vec![
+        sysmon_network_event(3, "SourceIp", "128.232.110.120", 1),
+        sysmon_network_event(22, "QueryName", "host.evil.example", 2),
+    ]);
+    warm.process_events();
+    assert_eq!(warm.get_alerts().len(), 2);
 }
 
 #[test]
@@ -1432,6 +1529,44 @@ fn correlation_event_count_emits_contributing_alerts_and_locks_base_rule() {
         alerts.iter().all(|a| !a.is_correlation()),
         "a captured correlation must not fire again"
     );
+}
+
+/// A service-less generic network rule used as a correlation base rule
+/// compiles both routed variants in the correlation engine too, so a
+/// connection event and a DNS event both count toward the correlation.
+#[test]
+fn correlation_base_serviceless_generic_network_rule_counts_both_variants() {
+    let corr = r#"title: Network Burst
+id: 77777777-7777-4777-8777-777777777777
+status: experimental
+level: medium
+correlation:
+  type: event_count
+  rules:
+    - 66666666-6666-4666-8666-666666666666
+  timespan: 5m
+  condition:
+    gte: 2
+"#;
+    let rules = rules_with_correlations(
+        &[
+            ("base.yml", SERVICELESS_NETWORK_RULE_YAML),
+            ("corr.yml", corr),
+        ],
+        900,
+        100,
+    );
+    let mut engine = correlation_engine(&rules, 900, 100);
+
+    engine.put_events(vec![
+        sysmon_network_event(3, "SourceIp", "128.232.110.120", 1),
+        sysmon_network_event(22, "QueryName", "host.evil.example", 2),
+    ]);
+    engine.process_events();
+    let alerts = engine.get_alerts();
+    let corr: Vec<_> = alerts.iter().filter(|a| a.is_correlation()).collect();
+    assert_eq!(corr.len(), 1, "both routed variants feed the correlation");
+    assert_eq!(corr[0].contributing.as_ref().unwrap().len(), 2);
 }
 
 #[test]

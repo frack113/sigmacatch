@@ -567,9 +567,10 @@ fn run_dry(config: &Config) -> Result<()> {
     }
     if stats.network_rules_out_of_scope > 0 {
         eprintln!(
-            "WARNING — {} rule(s) use the generic `category: network` logsource without \
-             the `connection` or `dns` service; sigmacatch only routes those two services \
-             to collected network telemetry — those rules will never match",
+            "WARNING — {} rule(s) use the generic `category: network` logsource with a \
+             service outside the taxonomy; sigmacatch routes only `connection` and `dns` \
+             (a rule with no service covers both) to collected network telemetry — those \
+             rules will never match",
             stats.network_rules_out_of_scope
         );
     }
