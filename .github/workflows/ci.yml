@@ -271,7 +271,7 @@ jobs:
           # PR runs restore the cache only; main saves it after merge, so a PR
           # does not spend the post-step uploading an unreachable cache.
           save-if: ${{ github.ref == 'refs/heads/main' }}
-          key: msrv-1.97.1-${{ hashFiles('**/Cargo.lock') }}
+          shared-key: msrv
       - name: Test (Linux input set)
         run: >
           cargo test --locked --no-default-features
@@ -322,7 +322,7 @@ jobs:
           # PR runs restore the cache only; main saves it after merge, so a PR
           # does not spend the post-step uploading an unreachable cache.
           save-if: ${{ github.ref == 'refs/heads/main' }}
-          key: windows-${{ hashFiles('**/Cargo.lock') }}
+          shared-key: windows
       - run: cargo clippy --locked --all-targets -- -W warnings
       - run: >
           cargo clippy --locked --all-targets
@@ -377,8 +377,12 @@ jobs:
           # PR runs restore the cache only; main saves it after merge, so a PR
           # does not spend the post-step uploading an unreachable cache.
           save-if: ${{ github.ref == 'refs/heads/main' }}
-          key: macos-${{ matrix.arch }}-${{ hashFiles('**/Cargo.lock') }}
-      - run: cargo clippy --locked --all-targets --no-default-features --features macos -- -W warnings
+          shared-key: macos-${{ matrix.arch }}
+      # Clippy runs once, on the arm64 runner: lints are target-independent
+      # bar `cfg(target_arch)`, and the slow Intel runner is the CI tail.
+      - name: Lint (Endpoint Security)
+        if: matrix.arch == 'arm64'
+        run: cargo clippy --locked --all-targets --no-default-features --features macos -- -W warnings
       - name: Test (macOS Endpoint Security)
         run: cargo test --locked -p sigmacatch --no-default-features --features macos
       - name: Test regressiondata-check
@@ -415,7 +419,7 @@ jobs:
           # PR runs restore the cache only; main saves it after merge, so a PR
           # does not spend the post-step uploading an unreachable cache.
           save-if: ${{ github.ref == 'refs/heads/main' }}
-          key: coverage-stable-${{ hashFiles('**/Cargo.lock') }}
+          shared-key: coverage-stable
       - uses: taiki-e/install-action@v2.91.5
         with:
           tool: cargo-llvm-cov@0.9.4
