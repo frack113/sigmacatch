@@ -1463,6 +1463,31 @@ fn json_classification_keys_on_provider_not_on_the_event_wrapper() {
     );
 }
 
+/// A macOS Endpoint Security sample is replayed as `product: macos`, with the
+/// category of its `EventType` rebuilt the way the live collector injects it.
+#[test]
+fn json_macos_samples_inject_product_and_event_type_category() {
+    let raw = br#"{"Provider":"sigmacatch-endpoint-security","EventType":"exec","UtcTime":"2026-12-20 06:20:01.000","Image":"/bin/echo","CommandLine":"/bin/echo mr_macos_avg_probe","User":"frack113","ProcessId":4201}"#;
+
+    let events = parse_json_events(raw, "sigmacatch-endpoint-security");
+    let json = &events[0].event_json;
+    assert_eq!(json["product"], "macos");
+    assert_eq!(json["category"], "process_creation");
+
+    // Without the declared provider, the sample's own Provider classifies it.
+    let events = parse_json_events(raw, "");
+    assert_eq!(events[0].event_json["product"], "macos");
+    assert_eq!(events[0].event_json["category"], "process_creation");
+
+    // A kind with no taxonomy category fails open: product, no category.
+    let events = parse_json_events(
+        br#"{"Provider":"sigmacatch-endpoint-security","EventType":"setuid","User":"frack113"}"#,
+        "sigmacatch-endpoint-security",
+    );
+    assert_eq!(events[0].event_json["product"], "macos");
+    assert!(events[0].event_json.get("category").is_none());
+}
+
 /// The production path hands the layout check the loader's raw text: the check
 /// uses it instead of reading the file again.
 #[test]

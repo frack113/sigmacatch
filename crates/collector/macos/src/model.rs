@@ -76,13 +76,7 @@ impl Kind {
 
     /// Sigma `category` for this notification, when the taxonomy has one.
     pub fn category(self) -> Option<&'static str> {
-        match self {
-            Self::Exec => Some("process_creation"),
-            Self::Create | Self::Open | Self::Write | Self::Unlink => Some("file_event"),
-            Self::Rename => Some("file_rename"),
-            Self::KextLoad => Some("driver_load"),
-            Self::Setuid | Self::Sudo | Self::Login => None,
-        }
+        sigmacatch_core::exchange::macos_category(self.as_str())
     }
 }
 

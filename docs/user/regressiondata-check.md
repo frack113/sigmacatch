@@ -84,8 +84,9 @@ Deep validation of all regression data in the sigma root's `regression_data/`
 (`./sigma/regression_data` by default). Entries are parsed according to their
 `LogType`: `.evtx` via the replay EVTX reader, `.log` as RFC3164 syslog
 lines when the sample is syslog (plain or Sysmon-for-Linux XML) and as auditd
-records otherwise, JSON/NDJSON via a stream deserializer. JSON events re-inject the Linux
-logsource (`auditd` or `sysmon`) instead of the Windows default. The `Raw`
+records otherwise, JSON/NDJSON via a stream deserializer. JSON events re-inject the logsource of their collector instead of the Windows default: the
+Linux one (`auditd` or `sysmon`), or `product: macos` with the `category` of
+the sample's `EventType` for an Endpoint Security event (`sigmacatch-endpoint-security`). The `Raw`
 logtype is skipped.
 
 ### Pipeline

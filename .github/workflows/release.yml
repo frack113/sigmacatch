@@ -175,7 +175,7 @@ jobs:
           file "$bin" | grep -q 'statically linked\|static-pie linked'
           "$bin" --version
           out=$("$bin" --corpus tests/sigma-rules --all-entries --format json)
-          jq -e '.mode == "all_entries" and (.entries | length == 25)' <<<"$out"
+          jq -e '.mode == "all_entries" and (.entries | length == 27)' <<<"$out"
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: sigmacatch-overlapdata-check

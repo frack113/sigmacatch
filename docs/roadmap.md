@@ -19,9 +19,6 @@ list is the current intent, not a commitment.
   double count of evtx-sigma-checker, an upstream decision. Measured parity
   is in
   [regressiondata-check](user/regressiondata-check.md#parity-with-the-sigmahq-runner).
-- [issue #260](https://github.com/frack113/sigmacatch/issues/260) — Replay
-  macOS JSON samples in `regressiondata-check`: they currently fall back to the
-  Windows logsource, and no macOS entry is replayed in CI.
 - [issue #262](https://github.com/frack113/sigmacatch/issues/262) — Upstream
   the correlation regression-data format (`path` as a list) and include
   correlation entries in automatic PRs.

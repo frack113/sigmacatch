@@ -1,0 +1,12 @@
+{
+  "Provider": "sigmacatch-endpoint-security",
+  "EventType": "exec",
+  "UtcTime": "2026-12-20 06:20:01.000",
+  "Image": "/bin/echo",
+  "CommandLine": "/bin/echo mr_macos_avg_probe",
+  "ParentImage": "/bin/zsh",
+  "User": "frack113",
+  "ProcessId": 4201,
+  "ParentProcessId": 4100,
+  "UserId": 501
+}

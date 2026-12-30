@@ -228,15 +228,28 @@ fn parse_json_values(raw: &[u8]) -> Vec<JsonValue> {
         .unwrap_or_default()
 }
 
+/// Provider recorded for macOS Endpoint Security events.
+const MACOS_PROVIDER: &str = "sigmacatch-endpoint-security";
+
+/// True when a JSON sample is a macOS Endpoint Security event: its declared
+/// provider, the sample's own top-level `Provider`, or an already-injected
+/// `product: macos`.
+fn is_macos_sample(declared: &str, value: &JsonValue) -> bool {
+    declared == MACOS_PROVIDER
+        || value.get("Provider").and_then(JsonValue::as_str) == Some(MACOS_PROVIDER)
+        || value.get("product").and_then(JsonValue::as_str) == Some("macos")
+}
+
 /// Turn JSON documents into replay events, injecting the logsource fields the
 /// way the collectors do. Detection view only: no raw copy is retained.
 fn json_values_to_events(values: Vec<JsonValue>, provider: &str) -> Vec<Event> {
     values
         .into_iter()
-        .map(|value| {
+        .map(|mut value| {
             let doc_provider = value
                 .pointer("/Event/System/Provider/#attributes/Name")
                 .or_else(|| value.pointer("/Event/System/Provider/Name"))
+                .or_else(|| value.get("Provider"))
                 .and_then(JsonValue::as_str)
                 .unwrap_or("")
                 .to_string();
@@ -245,6 +258,20 @@ fn json_values_to_events(values: Vec<JsonValue>, provider: &str) -> Vec<Event> {
             } else {
                 provider
             };
+            if is_macos_sample(declared, &value) {
+                // The collector's detection view carries the category of its
+                // EventType; the raw sample written as regression data omits
+                // it, so rebuild it the way the live collector does.
+                if let Some(category) = value
+                    .get("EventType")
+                    .and_then(JsonValue::as_str)
+                    .and_then(sigmacatch_core::exchange::macos_category)
+                    && let Some(map) = value.as_object_mut()
+                {
+                    map.insert("category".into(), JsonValue::String(category.to_string()));
+                }
+                return Event::new_injected(JsonValue::Null, value, Vec::new(), "macos", None);
+            }
             let is_auditd = value.get("stamp").is_some() && value.get("fields").is_some();
             if matches!(declared, "Linux-Sysmon" | "sigmacatch-ebpf") {
                 Event::new_injected(JsonValue::Null, value, Vec::new(), "linux", None)

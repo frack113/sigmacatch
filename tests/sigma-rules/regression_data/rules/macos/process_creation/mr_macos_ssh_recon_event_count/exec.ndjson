@@ -1,0 +1,3 @@
+{"Provider":"sigmacatch-endpoint-security","EventType":"exec","UtcTime":"2026-12-20 06:22:01.000","Image":"/usr/bin/id","CommandLine":"id","ParentImage":"/bin/zsh","User":"frack113","ProcessId":4301,"ParentProcessId":4100,"UserId":501}
+{"Provider":"sigmacatch-endpoint-security","EventType":"exec","UtcTime":"2026-12-20 06:22:02.000","Image":"/usr/bin/whoami","CommandLine":"whoami","ParentImage":"/bin/zsh","User":"frack113","ProcessId":4302,"ParentProcessId":4100,"UserId":501}
+{"Provider":"sigmacatch-endpoint-security","EventType":"exec","UtcTime":"2026-12-20 06:22:03.000","Image":"/usr/bin/uname","CommandLine":"uname -a","ParentImage":"/bin/zsh","User":"frack113","ProcessId":4303,"ParentProcessId":4100,"UserId":501}

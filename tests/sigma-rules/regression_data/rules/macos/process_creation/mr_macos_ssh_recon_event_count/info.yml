@@ -1,0 +1,12 @@
+id: 7b2e3f40-5c6d-4a71-9b82-ac3d4e5f6071
+description: N/A
+date: 2026-12-20
+author: sigmacatch
+rules:
+    - id: 8aba285a-9047-4dda-8b81-cb334bfc3d67
+test_cases:
+    - name: Positive Detection Test
+      type: ndjson
+      provider: sigmacatch-endpoint-security
+      match_count: 1
+      path: regression_data/rules/macos/process_creation/mr_macos_ssh_recon_event_count/exec.ndjson
