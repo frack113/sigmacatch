@@ -1,0 +1,83 @@
+name: Fuzz
+
+on:
+  schedule:
+    # Weekly, Monday 03:17 UTC: untrusted-input parsers against fresh coverage.
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: Seconds each fuzz target runs.
+        required: false
+        default: '300'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  fuzz:
+    name: Fuzz ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - evtx_reader
+          - winevt_xml
+          - syslog_reader
+          - audit_reader
+          - config_yaml
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: nightly
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          # The fuzz crate is its own workspace, with its own lockfile and
+          # target directory: hash and cache those, not the root workspace's.
+          workspaces: fuzz
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install cargo-fuzz
+        run: cargo install --locked cargo-fuzz --version 0.13.2
+      # Keep the corpus across runs: the cache entry of the previous run is
+      # restored, the new corpus is saved under this run's key.
+      - uses: actions/cache@v6.1.0
+        with:
+          path: fuzz/corpus/${{ matrix.target }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: |
+            fuzz-corpus-${{ matrix.target }}-
+      - name: Seed corpus
+        run: |
+          corpus="fuzz/corpus/${{ matrix.target }}"
+          mkdir -p "$corpus"
+          case "${{ matrix.target }}" in
+            evtx_reader) cp crates/common/core/tests/fixtures/sample.evtx "$corpus/" ;;
+            winevt_xml) cp crates/common/core/tests/fixtures/sample.xml "$corpus/" ;;
+            syslog_reader) cp tests/sigma-rules/regression_data/rules/linux/builtin/sshd/mr_ssh_failed_login_event_count/sshd.log "$corpus/" ;;
+            audit_reader) cp tests/sigma-rules/regression_data/rules/linux/correlation/mr_ssh_failed_login_multisource_event_count/audit.log "$corpus/" ;;
+            config_yaml) cp tests/sigma-rules/config.yaml "$corpus/" ;;
+          esac
+      - name: Fuzz ${{ matrix.target }}
+        env:
+          FUZZ_SECONDS: ${{ inputs.seconds || '300' }}
+        run: cargo +nightly fuzz run ${{ matrix.target }} -- -max_total_time="$FUZZ_SECONDS"
+      - name: Upload crash artifacts
+        if: failure()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: fuzz-artifacts-${{ matrix.target }}
+          path: fuzz/artifacts
+          if-no-files-found: ignore
+          retention-days: 14
