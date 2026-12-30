@@ -482,13 +482,15 @@ fn run_dry(config: &Config) -> Result<()> {
         correlation_options(config),
     )?;
     eprintln!(
-        "Dry-run OK — {} rules loaded ({} candidates), {} filtered by product, {} by status, {} by level, {} by author",
+        "Dry-run OK — {} rules loaded ({} candidates), {} filtered by product, {} by status, {} by level, {} by author, {} filter rules dropped, {} global filters loaded",
         stats.rules_loaded,
         stats.rules_total_candidate,
         stats.rules_filtered_product,
         stats.rules_filtered_status,
         stats.rules_filtered_level,
         stats.rules_filtered_author,
+        stats.filter_rules_dropped,
+        stats.filter_rules_loaded,
     );
     if let Some(path) = hir_cache_path {
         eprintln!("HIR cache: {}", path.display());
