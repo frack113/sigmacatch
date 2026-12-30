@@ -123,10 +123,13 @@ The macOS collector writes `.json` as its **primary data file**: one
 pretty-printed document for a single event (`type: json`), NDJSON for several
 records (`type: ndjson`), with provider `sigmacatch-endpoint-security`. The
 events keep the Sigma `product: macos` field names (`Image`, `CommandLine`,
-`ParentImage`, `TargetFilename`). `regressiondata-check` does not replay a
-macOS JSON sample yet — it reads a non-Linux JSON sample as Windows and
-applies the Windows logsource — so a macOS entry is written but not validated
-by the tool.
+`ParentImage`, `TargetFilename`). Both replay tools recognise that provider
+and rebuild the collector's detection view: `product: macos`, plus the Sigma
+`category` of the sample's `EventType` (`exec` → `process_creation`, `create`
+/ `open` / `write` / `unlink` → `file_event`, `rename` → `file_rename`,
+`kextload` → `driver_load`; the other kinds carry none). SigmaHQ itself has no
+`regression_data/rules/macos/` yet; the replayed batch lives in
+`tests/sigma-rules/regression_data/rules/macos/`.
 
 ### Emerging Threats
 
