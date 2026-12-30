@@ -1673,7 +1673,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "overlapdata-check"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "anyhow",
  "rayon",
@@ -2371,7 +2371,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "sigma-regression"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "serde",
  "tempfile",
@@ -2384,7 +2384,7 @@ dependencies = [
 
 [[package]]
 name = "sigmacatch"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "anyhow",
  "embed-resource",
@@ -2409,7 +2409,7 @@ dependencies = [
 
 [[package]]
 name = "sigmacatch-core"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2440,7 +2440,7 @@ dependencies = [
 
 [[package]]
 name = "sigmacatch-detection"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "rayon",
  "rsigma-eval",
@@ -2462,7 +2462,7 @@ version = "0.9.0"
 
 [[package]]
 name = "sigmacatch-input-auditd"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2474,7 +2474,7 @@ dependencies = [
 
 [[package]]
 name = "sigmacatch-input-ebpf"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2493,7 +2493,7 @@ dependencies = [
 
 [[package]]
 name = "sigmacatch-input-etw"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2508,7 +2508,7 @@ dependencies = [
 
 [[package]]
 name = "sigmacatch-input-etw-common"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "md-5",
  "sha1",
@@ -2520,7 +2520,7 @@ dependencies = [
 
 [[package]]
 name = "sigmacatch-input-etw-driver"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2537,7 +2537,7 @@ dependencies = [
 
 [[package]]
 name = "sigmacatch-input-evtx"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "anyhow",
  "sigmacatch-core",
@@ -2548,7 +2548,7 @@ dependencies = [
 
 [[package]]
 name = "sigmacatch-input-macos"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2564,7 +2564,7 @@ dependencies = [
 
 [[package]]
 name = "sigmacatch-input-syslog"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2576,7 +2576,7 @@ dependencies = [
 
 [[package]]
 name = "sigmacatch-input-sysmon"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2590,7 +2590,7 @@ dependencies = [
 
 [[package]]
 name = "sigmacatch-input-tail"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "anyhow",
  "sigmacatch-core",
@@ -2600,7 +2600,7 @@ dependencies = [
 
 [[package]]
 name = "sigmacatch-input-winevt"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "async-trait",
  "sigmacatch-core",
@@ -2611,7 +2611,7 @@ dependencies = [
 
 [[package]]
 name = "sigmacatch-output-evtx"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "crc32fast",
  "evtx",
@@ -2626,7 +2626,7 @@ dependencies = [
 
 [[package]]
 name = "sigmacatch-output-regression"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "anyhow",
  "serde_json",
@@ -2642,7 +2642,7 @@ dependencies = [
 
 [[package]]
 name = "sigmacatch-regressiondata-check"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "anyhow",
  "rayon",
@@ -2659,7 +2659,7 @@ dependencies = [
 
 [[package]]
 name = "sigmacatch-repo"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "anyhow",
  "crc32fast",
@@ -2679,7 +2679,7 @@ dependencies = [
 
 [[package]]
 name = "sigmacatch-runner"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2698,7 +2698,7 @@ dependencies = [
 
 [[package]]
 name = "sigmacatch-sysmon-format"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "base64",
  "sha1",
