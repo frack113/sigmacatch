@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: MIT
+# SPDX-FileCopyrightText: 2026 sigmacatch contributors
+
+[package]
+name = "sigmacatch-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+license = "MIT"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4.13"
+
+[dependencies.sigmacatch-core]
+path = "../crates/common/core"
+
+[[bin]]
+name = "evtx_reader"
+path = "fuzz_targets/evtx_reader.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "winevt_xml"
+path = "fuzz_targets/winevt_xml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "syslog_reader"
+path = "fuzz_targets/syslog_reader.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "audit_reader"
+path = "fuzz_targets/audit_reader.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "config_yaml"
+path = "fuzz_targets/config_yaml.rs"
+test = false
+doc = false
+bench = false
+
+# The fuzz crate is its own workspace: the root workspace does not build it.
+[workspace]
+members = []

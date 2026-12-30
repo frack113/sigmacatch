@@ -633,9 +633,12 @@ impl Config {
         Ok(config)
     }
 
-    /// Parse `config.yaml`, adding an actionable hint when a removed key is
-    /// still present (the HTTP + token transport no longer exists).
-    fn parse_yaml(yaml: &str) -> Result<Self> {
+    /// Parse `config.yaml` from text, adding an actionable hint when a removed
+    /// key is still present (the HTTP + token transport no longer exists).
+    ///
+    /// Does not look up placeholder files or validate the git settings; the
+    /// file and CLI loaders build on it.
+    pub fn parse_yaml(yaml: &str) -> Result<Self> {
         let document: serde_yaml::Value =
             serde_yaml::from_str(yaml).map_err(format_config_error)?;
         let filter_product_explicit = document
