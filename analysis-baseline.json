@@ -1,0 +1,221 @@
+{
+  "schema_version": 1,
+  "accepted": [
+    {
+      "id": "COMP-004f4b2e88ad",
+      "code": "complexity/function",
+      "reason": "Below the warning bar; the complexity follows the shape of the format, protocol or CLI it decodes. Revisit on the next touch.",
+      "sha256": "d34542e1c02b035622e918a68cdd758d270f906786fee71692437dad01f5cf4f"
+    },
+    {
+      "id": "COMP-087808e7cfaf",
+      "code": "complexity/function",
+      "reason": "Below the warning bar; the complexity follows the shape of the format, protocol or CLI it decodes. Revisit on the next touch.",
+      "sha256": "43ad44962db8e40693e5ddc08826900b50fa437fde4440db45b2514c16675b97"
+    },
+    {
+      "id": "COMP-2b9b2f6645cb",
+      "code": "complexity/function",
+      "reason": "Below the warning bar; the complexity follows the shape of the format, protocol or CLI it decodes. Revisit on the next touch.",
+      "sha256": "d6f5767ce43b2586723844b121b44b1c1e90ab64a0a8e1e3102161e49002c012"
+    },
+    {
+      "id": "COMP-2e2d46fa6d59",
+      "code": "complexity/function",
+      "reason": "Below the warning bar; the complexity follows the shape of the format, protocol or CLI it decodes. Revisit on the next touch.",
+      "sha256": "eb1fd0a27541fb6b3820796870ea5787c7649f23828778cff58f2e62e0b7e604"
+    },
+    {
+      "id": "COMP-39ba7f8545c6",
+      "code": "complexity/function",
+      "reason": "Below the warning bar; the complexity follows the shape of the format, protocol or CLI it decodes. Revisit on the next touch.",
+      "sha256": "633c568cc4626e6ba38ed951399c3f19c87c0b2256732a7376360d4be1029107"
+    },
+    {
+      "id": "COMP-5d60e9a0e97f",
+      "code": "complexity/function",
+      "reason": "Below the warning bar; the complexity follows the shape of the format, protocol or CLI it decodes. Revisit on the next touch.",
+      "sha256": "e56a96438eb5e7bb4fd01b798fa08f2ebdd66e079eef9aaf577507a7de6aef71"
+    },
+    {
+      "id": "COMP-5d759ba422d1",
+      "code": "complexity/function",
+      "reason": "Recursive git tree walk of the pending regression branches: the depth bound and the three broken-EVTX paths (read, size bound, validation) are the whole function.",
+      "sha256": "fef03039591cf6782f4a03a577e2f15025c95a22a2e3ce6c76f1d09e6d416f95"
+    },
+    {
+      "id": "COMP-6099d98ad0c8",
+      "code": "complexity/function",
+      "reason": "Below the warning bar; the complexity follows the shape of the format, protocol or CLI it decodes. Revisit on the next touch.",
+      "sha256": "31d8da98902f4777cb629597e00488217f3089d7ff288f37323ee94a4e8665d9"
+    },
+    {
+      "id": "COMP-6bcba87dfbd0",
+      "code": "complexity/function",
+      "reason": "Below the warning bar; the complexity follows the shape of the format, protocol or CLI it decodes. Revisit on the next touch.",
+      "sha256": "f151e64cfa1005bf22ad14786d9c581e4b7386eb807f03f98e56d699f251090d"
+    },
+    {
+      "id": "COMP-81c7292b40a5",
+      "code": "complexity/function",
+      "reason": "One replay loop over the documented validation pipeline (sample loading, structural check, raw or detection replay, verdict); splitting it would spread one check's failure accounting across functions. Revisit when a step is added.",
+      "sha256": "4342dfabe51a8417a0346ff7dc37f117debeb7f4f1327eaa4fa47a608b98d414"
+    },
+    {
+      "id": "COMP-82c00b887344",
+      "code": "complexity/function",
+      "reason": "Below the warning bar; the complexity follows the shape of the format, protocol or CLI it decodes. Revisit on the next touch.",
+      "sha256": "dfb4094c25b476a5c27eb00d2fb942eaada0a70212329eaf73718ac73840e5dc"
+    },
+    {
+      "id": "COMP-82db0849e2f9",
+      "code": "complexity/function",
+      "reason": "Below the warning bar; the complexity follows the shape of the format, protocol or CLI it decodes. Revisit on the next touch.",
+      "sha256": "76161332c4aeb40662642594c6d495ddc9c51ec2ddce17300eb11d1f49be4c6b"
+    },
+    {
+      "id": "COMP-8994c42ce16d",
+      "code": "complexity/function",
+      "reason": "Below the warning bar; the complexity follows the shape of the format, protocol or CLI it decodes. Revisit on the next touch.",
+      "sha256": "e9a0b4027abae16b80bed2b5399b4de177506927095551c9b97abf6cf5295efb"
+    },
+    {
+      "id": "COMP-8abbecf6097e",
+      "code": "complexity/function",
+      "reason": "Below the warning bar; the complexity follows the shape of the format, protocol or CLI it decodes. Revisit on the next touch.",
+      "sha256": "b0d108331705ae791c0d4e5a00a9c289c5d50fb4ac2208ad428495917c3a82e3"
+    },
+    {
+      "id": "COMP-8ece5586ff4c",
+      "code": "complexity/function",
+      "reason": "Rule directory discovery with the legacy layout fallbacks: one branch per supported layout.",
+      "sha256": "1926d9ff3c02e5401f25d947241d7fd314193ddb70284f85a6e568cae1402738"
+    },
+    {
+      "id": "COMP-900ecabee203",
+      "code": "complexity/function",
+      "reason": "The tool's run sequence mirrors the 'Pipeline' section of docs/user/regressiondata-check.md step by step; kept linear so the report and the page stay in step.",
+      "sha256": "b82d29059a9afa90104e0ec859f655417c55a4ed1ae45f97d3c7c4fa30f9f418"
+    },
+    {
+      "id": "COMP-9bd776cefad9",
+      "code": "complexity/function",
+      "reason": "Below the warning bar; the complexity follows the shape of the format, protocol or CLI it decodes. Revisit on the next touch.",
+      "sha256": "ac173a3c458d3fe8c89925f7bec8d4fc4cb0d2d617e29150797c90342835aa38"
+    },
+    {
+      "id": "COMP-ad36f3c153df",
+      "code": "complexity/function",
+      "reason": "Below the warning bar; the complexity follows the shape of the format, protocol or CLI it decodes. Revisit on the next touch.",
+      "sha256": "cc90ad230943db422cb82be2657932d488d1580eb4d544b457ea4f47262796b3"
+    },
+    {
+      "id": "COMP-cecfee2bde5f",
+      "code": "complexity/function",
+      "reason": "Below the warning bar; the complexity follows the shape of the format, protocol or CLI it decodes. Revisit on the next touch.",
+      "sha256": "3ce4f77588eb3ee18f54c3163dc47b9f7acd117b910c8967529ce1526315874b"
+    },
+    {
+      "id": "COMP-d2bc9746d106",
+      "code": "complexity/function",
+      "reason": "Below the warning bar; the complexity follows the shape of the format, protocol or CLI it decodes. Revisit on the next touch.",
+      "sha256": "756c0ee354df0b718e971368ea9928939830918fa2c1d9823f55a08bca54e388"
+    },
+    {
+      "id": "COMP-d7c2e544b6bb",
+      "code": "complexity/function",
+      "reason": "Below the warning bar; the complexity follows the shape of the format, protocol or CLI it decodes. Revisit on the next touch.",
+      "sha256": "b02ec5dd3c456031fc2b57b32bd2ee30984a42a29b1838df3cc0bf72f40fae6f"
+    },
+    {
+      "id": "COMP-f922478c8405",
+      "code": "complexity/function",
+      "reason": "Hand-written argv parser of the sigmacatch CLI (no clap dependency): one match arm per flag keeps flags, aliases and errors in a single table.",
+      "sha256": "51366e946083134372d7c201e36be3c7cdbc84435c15cd053bc4cfab426dae48"
+    },
+    {
+      "id": "COMP-ff0b3b46b5f5",
+      "code": "complexity/function",
+      "reason": "Below the warning bar; the complexity follows the shape of the format, protocol or CLI it decodes. Revisit on the next touch.",
+      "sha256": "92454e93f1794ba5e5543182cbcae64ebce6a63f4c5716e8527585c37f6a1f1a"
+    },
+    {
+      "id": "COUP-45d366388ce5",
+      "code": "coupling/import-cycle",
+      "reason": "Module-level cycle between sibling modules of one crate, not a crate cycle: the workspace crate graph stays acyclic (docs/dev/layout.md).",
+      "sha256": "b9357cb4b14d7edde0753133b8a553b5bfcf7e55099b5ad35d36477270072c7e"
+    },
+    {
+      "id": "COUP-592988161536",
+      "code": "coupling/concentration",
+      "reason": "Small shared vocabulary crate (the info.yml schema); concentrating the schema in one crate is its purpose.",
+      "sha256": "7afbae8d2a1b34a076f93742d3f090936ce92be5f78b84f0160090fbd5474203"
+    },
+    {
+      "id": "COUP-5e5bdc15facb",
+      "code": "coupling/import-cycle",
+      "reason": "Module-level cycle between sibling modules of one crate, not a crate cycle: the workspace crate graph stays acyclic (docs/dev/layout.md).",
+      "sha256": "8e93342fcae75a3ea7fa62d27abe4b9e60929b2e84240d26b1cdbd68b2b01295"
+    },
+    {
+      "id": "COUP-6fe4c282b1e8",
+      "code": "coupling/concentration",
+      "reason": "Small shared crate (Sysmon field renderings); concentrating the renderings in one crate is its purpose.",
+      "sha256": "f19e9c62cda8f5b0c1ccbe34c3ab8e4fc4ba28fcd907b363e9a31be1a8b72d31"
+    },
+    {
+      "id": "COUP-83426b9a3993",
+      "code": "coupling/internal-leak",
+      "reason": "The crate exposes its modules from the root on purpose; deep module paths are the public API, not a leak.",
+      "sha256": "8744fa93856472ef7b71ac46acd6b652074fce2dc68bc141963a2ac1042e4139"
+    },
+    {
+      "id": "COUP-9279f1c5d656",
+      "code": "coupling/internal-leak",
+      "reason": "The crate exposes its modules from the root on purpose; deep module paths are the public API, not a leak.",
+      "sha256": "25b86eb49f22f83627a097e6df4c663c9a3f25275747cbe87085d5389419600f"
+    },
+    {
+      "id": "COUP-9868b6ffa3db",
+      "code": "coupling/internal-leak",
+      "reason": "The crate exposes its modules from the root on purpose (one path per item, AGENTS.md); deep module paths are the public API, not a leak.",
+      "sha256": "0911f8e88d413cafda20b7f2732c1bc0ebd7482ce5938c447631e81a034f0a74"
+    },
+    {
+      "id": "COUP-b71486b84dc2",
+      "code": "coupling/import-cycle",
+      "reason": "Module-level cycle between sibling modules of one crate, not a crate cycle: the workspace crate graph stays acyclic (docs/dev/layout.md).",
+      "sha256": "0df77a3eb170c9493d1203f72066f162c25b7861bef91fcc01c1e725809dcccb"
+    },
+    {
+      "id": "COUP-e53f548f2f15",
+      "code": "coupling/concentration",
+      "reason": "Single-purpose shared crate (the git transport); its consumers are few and the concentration is the design.",
+      "sha256": "25016ac00939f5ee6d7682480ea4e32c16506e9508f3991312bc8667934555fa"
+    },
+    {
+      "id": "COUP-ec32efd50d95",
+      "code": "coupling/import-cycle",
+      "reason": "Module-level cycle between sibling modules of one crate, not a crate cycle: the workspace crate graph stays acyclic (docs/dev/layout.md).",
+      "sha256": "ec811a4ceb6f4b30352ebdff93e75e3a4a3afaf6628944b208b0a2e3c269a310"
+    },
+    {
+      "id": "COUP-ee6a6b707c1a",
+      "code": "coupling/import-cycle",
+      "reason": "Module-level cycle between sibling modules of one crate, not a crate cycle: the workspace crate graph stays acyclic (docs/dev/layout.md).",
+      "sha256": "d5156aeca19874a752083135a738d0391e76a8ce1dca95e1f5643c33acbbaf3f"
+    },
+    {
+      "id": "COUP-ef4ae9b22241",
+      "code": "coupling/import-cycle",
+      "reason": "Module-level cycle between sibling modules of one crate, not a crate cycle: the workspace crate graph stays acyclic (docs/dev/layout.md).",
+      "sha256": "3325204009bdd67b5f7892e8634a2fd751f92cae19cdb1594437457085e7ec42"
+    },
+    {
+      "id": "COUP-fb4d32286810",
+      "code": "coupling/concentration",
+      "reason": "Shared core by design: every collector and every consumer depend on it (docs/dev/architecture.md); the concentration is the intended hub.",
+      "sha256": "57bebeb0fca926d300e60a1c358488da06f897734f22b0cf119169677868c271"
+    }
+  ]
+}
