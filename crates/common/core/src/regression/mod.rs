@@ -69,13 +69,14 @@ pub fn data_file_present(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|m| m.len() > 0)
 }
 
-/// Rule ids with committed, non-empty regression data under `dir`.
+/// Rule ids with committed, non-empty regression data under `dir`, whatever
+/// the sample format (`.evtx`, `.log`, `.raw`, `.json`/NDJSON).
 ///
 /// The sample is resolved through `test_cases[].path`, exactly as the runner's
 /// skip set does: a committed entry may name it anything, so the `<rule_id>.<ext>`
 /// convention cannot decide coverage. Every rule an entry names counts — the
 /// document may list several.
-pub fn committed_rule_ids(dir: &Path, format: DataFormat) -> Vec<Uuid> {
+pub fn committed_rule_ids(dir: &Path) -> Vec<Uuid> {
     list_all(dir)
         .into_iter()
         .flat_map(|path| {
@@ -86,18 +87,24 @@ pub fn committed_rule_ids(dir: &Path, format: DataFormat) -> Vec<Uuid> {
                 return Vec::new();
             };
             let usable = !samples.is_empty()
-                && samples.iter().all(|sample| {
-                    sample
-                        .extension()
-                        .is_some_and(|ext| ext.eq_ignore_ascii_case(format.ext()))
-                        && data_file_present(sample)
-                });
+                && samples
+                    .iter()
+                    .all(|sample| is_data_file(sample) && data_file_present(sample));
             if !usable {
                 return Vec::new();
             }
             info.rules.iter().map(|rule| rule.id).collect()
         })
         .collect()
+}
+
+/// True when `path` carries one of the recognised data-file extensions.
+fn is_data_file(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| {
+        DATA_EXTENSIONS
+            .iter()
+            .any(|known| ext.eq_ignore_ascii_case(known))
+    })
 }
 
 /// Drop `.` and `..` components from a path before it is joined or written.
@@ -373,7 +380,7 @@ mod tests {
         std::fs::write(dir.join("Security.evtx"), b"ElfFile\0rest").unwrap();
 
         assert!(
-            committed_rule_ids(&base, DataFormat::Evtx).is_empty(),
+            committed_rule_ids(&base).is_empty(),
             "a half-written correlation entry is not covered"
         );
         let info_path = dir.join("info.yml");
@@ -381,7 +388,7 @@ mod tests {
         assert!(resolve_entry_data_files(&info_path, &loaded).is_none());
 
         std::fs::write(dir.join("System.evtx"), b"ElfFile\0rest").unwrap();
-        assert_eq!(committed_rule_ids(&base, DataFormat::Evtx), vec![id]);
+        assert_eq!(committed_rule_ids(&base), vec![id]);
         assert_eq!(
             resolve_entry_data_files(&info_path, &loaded).map(|f| f.len()),
             Some(2)
@@ -415,13 +422,57 @@ mod tests {
         std::fs::write(dir.join("capture.evtx"), b"ElfFile\0rest").unwrap();
 
         assert_eq!(
-            committed_rule_ids(&base, DataFormat::Evtx),
+            committed_rule_ids(&base),
             vec![first, second],
             "both rules of the entry count, from the declared sample"
         );
-        assert!(
-            committed_rule_ids(&base, DataFormat::Log).is_empty(),
-            "a .evtx sample does not satisfy a .log coverage query"
+    }
+
+    /// Coverage counts every data-file format sigmacatch recognises, and only
+    /// those: a sample with an unknown extension is not regression data.
+    #[test]
+    fn committed_ids_count_every_data_format() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().join("regression_data");
+        for (ext, test_type) in [("log", "log"), ("json", "json"), ("raw", "raw")] {
+            let dir = base.join("rules").join(ext);
+            std::fs::create_dir_all(&dir).unwrap();
+            let id = Uuid::new_v4();
+            let data_path = format!("regression_data/rules/{ext}/capture.{ext}");
+            let info = InfoYml::new(
+                &id,
+                1,
+                &data_path,
+                "tester",
+                "N/A",
+                &sigma_regression::info::TestConfig {
+                    test_type: test_type.to_string(),
+                    provider: "linux-auditd".to_string(),
+                },
+            );
+            info.save(&dir.join("info.yml")).unwrap();
+            std::fs::write(dir.join(format!("capture.{ext}")), b"{}").unwrap();
+        }
+        let unknown = base.join("rules").join("txt");
+        std::fs::create_dir_all(&unknown).unwrap();
+        let ignored = Uuid::new_v4();
+        let info = InfoYml::new(
+            &ignored,
+            1,
+            "regression_data/rules/txt/capture.txt",
+            "tester",
+            "N/A",
+            &sigma_regression::info::TestConfig {
+                test_type: "log".to_string(),
+                provider: "linux-auditd".to_string(),
+            },
         );
+        info.save(&unknown.join("info.yml")).unwrap();
+        std::fs::write(unknown.join("capture.txt"), b"not regression data").unwrap();
+
+        let mut ids = committed_rule_ids(&base);
+        ids.sort();
+        assert_eq!(ids.len(), 3, "one id per recognised format: {ids:?}");
+        assert!(!ids.contains(&ignored), "a .txt sample is not data");
     }
 }

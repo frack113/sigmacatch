@@ -109,7 +109,8 @@ logtype is skipped.
    `info.yml` must resolve to a loaded rule (`missing_rule`). The reverse
    direction — which `test`/`stable` rules no entry names — is a coverage
    audit of the corpus, out of scope: this tool validates the entries that
-   exist, it does not hunt for the ones missing
+   exist, it does not hunt for the ones missing — the reverse audit is
+   `sigmacatch list-rules --coverage`, whose JSON lists the rules without data
 5. Non-blocking warnings, counted on the `Y/X Pass` line and never failing the
    run: rule ids that are not UUID v4 (upstream SigmaHQ ships some), rules that
    failed to compile and rules skipped for an unresolved `|expand` placeholder

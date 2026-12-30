@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use crate::config::Config;
-use crate::regression::{DataFormat, committed_rule_ids};
+use crate::regression::committed_rule_ids;
 use crate::repo::SigmaRepo;
 use crate::rule::{
     Level, MinLevel, MinStatus, SigmaFilterConfig, SigmaRuleExt, SigmahqRules, Status,
@@ -653,7 +653,7 @@ fn compute_coverage_info(rules: &SigmahqRules, sigma_repo_path: &Path) -> Option
     let mut skip_set: BTreeSet<String> = BTreeSet::new();
     let regression_dir = sigma_repo_path.join("regression_data");
     if regression_dir.exists() {
-        for id in committed_rule_ids(&regression_dir, DataFormat::Evtx) {
+        for id in committed_rule_ids(&regression_dir) {
             skip_set.insert(id.to_string());
         }
     }

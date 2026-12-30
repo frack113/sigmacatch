@@ -48,13 +48,14 @@ but wrong number still fails.
 
 **Purpose:** lists the loaded rules with their path. With `--coverage`, also
 shows the ratio of rules that have local regression data (`with_data /
-total`, not a percentage); the ids on pending remote `sigmacatch/*` branches
-are counted in the skip set without being listed separately. The local half of
-that count only looks for `<rule_id>.evtx`: on a Linux or eBPF machine, whose
-data is `.log`/`.json`, committed local data is not counted.
+total`, not a percentage). Committed local entries count in every format
+(`.evtx`, `.log`, `.raw`, `.json`/NDJSON), resolved through their
+`test_cases[].path`, as do the ids on pending remote `sigmacatch/*` branches
+(they join the skip set without being listed separately).
 `list-rules --json --coverage` exposes the rules without data as
-`coverage.rules_without_data` (rule titles) — the working view of what still
-needs captured data.
+`coverage.rules_without_data` (rule titles) — the missing-entry audit of the
+corpus, which `regressiondata-check` does not do, and the working view of what
+still needs captured data.
 
 **Pipeline:**
 

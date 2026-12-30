@@ -293,6 +293,37 @@ fn list_rules_coverage_human() {
     );
 }
 
+/// Coverage counts committed data in every format, not only `.evtx`: a `.log`
+/// entry covers its rule and leaves only the uncovered rule in the audit.
+#[test]
+fn list_rules_coverage_counts_log_entries() {
+    let tmp = fixture();
+    let entry_dir = tmp
+        .path()
+        .join("sigma/regression_data/rules/windows/builtin/logon");
+    std::fs::create_dir_all(&entry_dir).expect("mkdir regression entry");
+    std::fs::write(
+        entry_dir.join("info.yml"),
+        "id: 55555555-5555-4555-8555-555555555555\ndescription: N/A\ndate: 2026-12-20\nauthor: sigmacatch\nrules:\n    - id: 11111111-1111-4111-8111-111111111111\ntest_cases:\n    - name: Positive Detection Test\n      type: log\n      provider: linux-auditd\n      match_count: 1\n      path: regression_data/rules/windows/builtin/logon/sample.log\n",
+    )
+    .expect("write info.yml");
+    std::fs::write(entry_dir.join("sample.log"), "type=SYSCALL msg=audit(1):\n")
+        .expect("write sample.log");
+
+    let (code, out) = run_in(tmp.path(), &["--list-rules", "--json", "--coverage"]);
+    assert_eq!(code, 0, "coverage must exit 0: {out}");
+    assert!(out.contains("\"with_data\": 1"), "log entry counts: {out}");
+    assert!(out.contains("\"without_data\": 1"), "{out}");
+    let without = out
+        .split("\"rules_without_data\"")
+        .nth(1)
+        .unwrap_or_default();
+    assert!(
+        without.contains("Windows Deprecated") && !without.contains("Windows Stable Critical"),
+        "only the uncovered rule is reported: {out}"
+    );
+}
+
 #[test]
 fn list_rules_bare_runs_human_listing() {
     let tmp = fixture();
