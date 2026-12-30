@@ -20,8 +20,9 @@ Every `check-filter` run loads 3804 rules and exits 0, with the same seven
 test groups passing on each platform. The coverage counts differ by clone state,
 not by platform: the Windows and Linux clones carry pending `sigmacatch/*`
 branches, so their skip set also counts remotely captured data; the fresh
-macOS clones count committed entries only (474). `list-rules --coverage` reads
-the local `.evtx` entries only ([issue #261](https://github.com/frack113/sigmacatch/issues/261)).
+macOS clones count committed entries only (474). At 0.12.0 the local count read
+`.evtx` entries only ([issue #261](https://github.com/frack113/sigmacatch/issues/261),
+fixed in 0.13.0), so a committed `.log`/`.json` entry was not counted here.
 
 ## Session records
 

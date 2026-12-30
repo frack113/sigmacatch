@@ -25,9 +25,6 @@ list is the current intent, not a commitment.
 - [issue #262](https://github.com/frack113/sigmacatch/issues/262) — Upstream
   the correlation regression-data format (`path` as a list) and include
   correlation entries in automatic PRs.
-- [issue #261](https://github.com/frack113/sigmacatch/issues/261) — Report
-  regression-data coverage across every sample format: `list-rules --coverage`
-  counts `.evtx` only, and the "rule with no entry" audit has no tool.
 
 ## Sigma specification
 
