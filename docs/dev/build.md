@@ -172,9 +172,10 @@ release file. The kernel driver is unsigned too and lab-only (see
   event tools. It needs a resource compiler: `rc.exe` from the Windows SDK on
   a native build, `llvm-rc` under `cargo xwin`; a build without one fails
   rather than ship an executable without its version.
-- **Release workflow.** `build-windows` uploads the executables as
-  `sigmacatch-x86_64-pc-windows-msvc`, which the release job hashes,
-  Sigstore-signs and attests.
+- **Release workflow.** `build-windows-sysmon` and `build-windows-etw` build
+  one executable each in parallel and upload them as
+  `sigmacatch-windows-sysmon` and `sigmacatch-windows-etw`; the release job
+  hashes, Sigstore-signs and attests both.
 
 ## macOS
 
