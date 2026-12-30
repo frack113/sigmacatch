@@ -41,8 +41,39 @@ jobs:
       - name: Validate the changelog has a section for the tag
         run: .github/scripts/release-notes.sh "${GITHUB_REF_NAME#v}" > /dev/null
 
-  build-linux:
-    name: Build Linux executable (all inputs)
+  # Release builds are uncached (`cache-mode: none`), so the two Linux flavours
+  # build in parallel jobs instead of sharing one cold target directory.
+  build-linux-sysmon:
+    name: Build Linux executable (standard inputs)
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: nightly
+      # One standard Linux binary (auditd + syslog + sysmon + evtx,
+      # `sigmacatch-linux-sysmon`); `--inputs` selects the sources at runtime.
+      # The standard build is the superset of the former base and sysmon builds.
+      - name: Build sigmacatch (standard Linux inputs)
+        run: >
+          cargo build --release --locked -p sigmacatch --no-default-features
+          --features auditd,builtin,sysmon,evtx --bin sigmacatch
+      - name: Rename sysmon flavour
+        run: cp target/release/sigmacatch target/release/sigmacatch-linux-sysmon
+      # Bare binaries: the release job adds a `.sha256` and a Sigstore
+      # `.bundle` next to each one.
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: sigmacatch-linux-sysmon
+          path: target/release/sigmacatch-linux-sysmon
+          if-no-files-found: error
+
+  build-linux-ebpf:
+    name: Build Linux executable (eBPF)
     needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -66,31 +97,18 @@ jobs:
           mkdir -p "${{ runner.tool_cache }}/bpf-linker"
           tar --zstd -xf /tmp/bpf-linker.tar.zst -C "${{ runner.tool_cache }}/bpf-linker"
           echo "${{ runner.tool_cache }}/bpf-linker" >> "$GITHUB_PATH"
-      # One standard Linux binary (auditd + syslog + sysmon + evtx,
-      # `sigmacatch-linux-sysmon`) plus the eBPF flavour. eBPF needs nightly +
-      # bpf-linker and a privileged runtime, so it stays a separate artefact;
-      # `--inputs` selects the sources at runtime. The standard build is the
-      # superset of the former base and sysmon builds.
-      - name: Build sigmacatch (standard Linux inputs)
-        run: >
-          cargo build --release --locked -p sigmacatch --no-default-features
-          --features auditd,builtin,sysmon,evtx --bin sigmacatch
-      - name: Rename sysmon flavour
-        run: cp target/release/sigmacatch target/release/sigmacatch-linux-sysmon
+      # eBPF needs nightly + bpf-linker and a privileged runtime, so it stays
+      # a separate artefact from the standard build.
       - name: Build sigmacatch (auditd + builtin + ebpf)
         run: >
           cargo build --release --locked -p sigmacatch --no-default-features
           --features auditd,builtin,ebpf
       - name: Rename ebpf flavour
         run: cp target/release/sigmacatch target/release/sigmacatch-linux-ebpf
-      # Bare binaries: the release job adds a `.sha256` and a Sigstore
-      # `.bundle` next to each one.
       - uses: actions/upload-artifact@v7.0.2
         with:
-          name: sigmacatch-linux-x86_64
-          path: |
-            target/release/sigmacatch-linux-sysmon
-            target/release/sigmacatch-linux-ebpf
+          name: sigmacatch-linux-ebpf
+          path: target/release/sigmacatch-linux-ebpf
           if-no-files-found: error
 
   # The validator runs in other projects' CI, on whatever runner image they
@@ -164,8 +182,14 @@ jobs:
           path: target/x86_64-unknown-linux-musl/release/overlapdata-check
           if-no-files-found: error
 
-  build-windows:
-    name: Build Windows executables
+  # Two Windows binaries, one job each so the uncached release builds in
+  # parallel: the Event Log (Sysmon channel) build and the native ETW/driver
+  # build. Both include the one-shot evtx writer; explicit features keep the
+  # macOS/Linux event models out of the artefacts. regressiondata-check and
+  # overlapdata-check ship for Linux only. The executables ship unsigned: see
+  # docs/dev/build.md#code-signing.
+  build-windows-sysmon:
+    name: Build Windows executable (winevt + evtx)
     needs: preflight
     runs-on: windows-latest
     timeout-minutes: 45
@@ -177,10 +201,6 @@ jobs:
         with:
           toolchain: stable
           targets: x86_64-pc-windows-msvc
-      # Two Windows binaries: the Event Log (Sysmon channel) build and the
-      # native ETW/driver build. Both include the one-shot evtx writer; explicit
-      # features keep the macOS/Linux event models out of the artefacts.
-      # regressiondata-check and overlapdata-check ship for Linux only.
       - name: Build sigmacatch (winevt + evtx)
         run: >
           cargo build --release --locked --target x86_64-pc-windows-msvc
@@ -190,6 +210,26 @@ jobs:
         run: |
           Copy-Item target/x86_64-pc-windows-msvc/release/sigmacatch.exe `
             target/x86_64-pc-windows-msvc/release/sigmacatch-windows-sysmon.exe -Force
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: sigmacatch-windows-sysmon
+          path: target/x86_64-pc-windows-msvc/release/sigmacatch-windows-sysmon.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  build-windows-etw:
+    name: Build Windows executable (winevt + evtx + etw + driver)
+    needs: preflight
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: stable
+          targets: x86_64-pc-windows-msvc
       - name: Build sigmacatch (winevt + evtx + etw + driver)
         run: >
           cargo build --release --locked --target x86_64-pc-windows-msvc
@@ -199,13 +239,10 @@ jobs:
         run: |
           Copy-Item target/x86_64-pc-windows-msvc/release/sigmacatch.exe `
             target/x86_64-pc-windows-msvc/release/sigmacatch-windows-etw.exe -Force
-      # The executables ship unsigned: see docs/dev/build.md#code-signing.
       - uses: actions/upload-artifact@v7.0.2
         with:
-          name: sigmacatch-x86_64-pc-windows-msvc
-          path: |
-            target/x86_64-pc-windows-msvc/release/sigmacatch-windows-sysmon.exe
-            target/x86_64-pc-windows-msvc/release/sigmacatch-windows-etw.exe
+          name: sigmacatch-windows-etw
+          path: target/x86_64-pc-windows-msvc/release/sigmacatch-windows-etw.exe
           if-no-files-found: error
           retention-days: 7
 
@@ -259,7 +296,7 @@ jobs:
     name: Create GitHub release
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    needs: [preflight, build-linux, build-regressiondata-check, build-overlapdata-check, build-windows, build-macos, build-driver]
+    needs: [preflight, build-linux-sysmon, build-linux-ebpf, build-regressiondata-check, build-overlapdata-check, build-windows-sysmon, build-windows-etw, build-macos, build-driver]
     permissions:
       contents: write
       id-token: write  # Sigstore keyless signing (cosign sign-blob, attestations)
