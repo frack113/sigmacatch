@@ -9,7 +9,9 @@ use rayon::prelude::*;
 use rsigma_eval::pipeline::{Pipeline, PipelineState, parse_pipeline};
 use rsigma_eval::{CompiledRule, Engine, EvalError, apply_pipelines, compile_rule};
 use rsigma_parser::SigmaRule;
-use std::collections::BTreeMap;
+use sigmacatch_core::rule::{generic_network_services, is_generic_network_rule};
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashSet};
 
 /// Rejection policy for rules carrying an `|expand` placeholder that no
 /// configured variable resolves (see the pipeline's own comment).
@@ -97,43 +99,117 @@ fn parse_embedded_pipeline(name: &'static str, yaml: &str) -> Result<Pipeline, D
     parse_pipeline(yaml).map_err(|source| DetectionError::Pipeline { name, source })
 }
 
-/// Add `rules` to `engine` like `Engine::add_rules`, but lower and compile the
-/// rules in parallel.
+/// The rule variants to compile: a product-less generic `category: network`
+/// rule that names no service is split into one variant per taxonomy service
+/// (`connection`, `dns`), with the service set so the generic-network pipeline
+/// routes each variant onto its concrete category — a compiled rule carries
+/// one concrete category and logsource pruning matches it exactly. Every other
+/// rule compiles once.
+pub(crate) fn routed_variants(rule: &SigmaRule) -> Vec<Cow<'_, SigmaRule>> {
+    if is_generic_network_rule(rule) && rule.logsource.service.is_none() {
+        return generic_network_services(rule)
+            .iter()
+            .map(|service| {
+                let mut variant = rule.clone();
+                variant.logsource.service = Some((*service).to_string());
+                Cow::Owned(variant)
+            })
+            .collect();
+    }
+    vec![Cow::Borrowed(rule)]
+}
+
+/// Every rule with its compile variants, in input order: `(index in the
+/// input slice, variant)`.
+fn compile_inputs(rules: &[SigmaRule]) -> Vec<(usize, Cow<'_, SigmaRule>)> {
+    rules
+        .iter()
+        .enumerate()
+        .flat_map(|(idx, rule)| {
+            routed_variants(rule)
+                .into_iter()
+                .map(move |variant| (idx, variant))
+        })
+        .collect()
+}
+
+/// Map errors reported against variant indices back to the input rule index,
+/// keeping one error per input rule: the two variants of a service-less generic
+/// network rule report a single failure.
+fn remap_variant_errors(
+    errors: Vec<(usize, EvalError)>,
+    inputs: &[(usize, Cow<'_, SigmaRule>)],
+) -> Vec<(usize, EvalError)> {
+    let mut seen = HashSet::new();
+    errors
+        .into_iter()
+        .filter_map(|(variant_idx, error)| {
+            let input_idx = inputs[variant_idx].0;
+            seen.insert(input_idx).then_some((input_idx, error))
+        })
+        .collect()
+}
+
+/// Compile `rules` into `engine`, expanding each rule to its routed variants.
 ///
-/// Each rule is cloned, run through `pipelines` (in the order the engine uses:
-/// stable by priority), lowered and compiled on a rayon worker; the compiled
-/// rules are then handed to the engine in input order with a single index
-/// rebuild. Errors are returned as `(index in input, error)`, like
+/// With `retain_hir`, `engine` must already carry the embedded pipelines and
+/// is fed through `Engine::add_rules` so its HIR is kept for `save_hir`;
+/// otherwise lowering and compilation run here in parallel and the compiled
+/// rules are handed over without HIR. Errors are returned as `(index in
+/// `rules`, error)`.
+pub(crate) fn add_rules(
+    engine: &mut Engine,
+    pipelines: &Pipelines,
+    rules: &[SigmaRule],
+    retain_hir: bool,
+) -> Vec<(usize, EvalError)> {
+    if retain_hir {
+        let inputs = compile_inputs(rules);
+        let errors = engine.add_rules(inputs.iter().map(|(_, variant)| variant.as_ref()));
+        remap_variant_errors(errors, &inputs)
+    } else {
+        add_rules_parallel(engine, pipelines, rules)
+    }
+}
+
+/// Add `rules` to `engine` like `Engine::add_rules`, but lower and compile the
+/// rules (and their routed variants) in parallel.
+///
+/// Each variant is cloned, run through `pipelines` (in the order the engine
+/// uses: stable by priority), lowered and compiled on a rayon worker; the
+/// compiled rules are then handed to the engine in input order with a single
+/// index rebuild. Errors are returned as `(index in input, error)`, like
 /// `Engine::add_rules`.
 ///
 /// The compiled rules are added through `extend_compiled_rules`, which does not
-/// retain their HIR, so a caller that needs `save_hir` must use
-/// `Engine::add_rules` instead.
-pub(crate) fn add_rules_parallel(
+/// retain their HIR, so a caller that needs `save_hir` must use [`add_rules`]
+/// with `retain_hir`.
+fn add_rules_parallel(
     engine: &mut Engine,
     pipelines: &Pipelines,
     rules: &[SigmaRule],
 ) -> Vec<(usize, EvalError)> {
+    let inputs = compile_inputs(rules);
     let mut ordered: Vec<Pipeline> = pipelines.ordered().into_iter().cloned().collect();
     ordered.sort_by_key(|p| p.priority);
 
-    let results: Vec<Result<CompiledRule, EvalError>> = rules
+    let results: Vec<Result<CompiledRule, EvalError>> = inputs
         .par_iter()
-        .map(|rule| {
-            let mut transformed = rule.clone();
+        .map(|(_, variant)| {
+            let mut transformed = variant.as_ref().clone();
             apply_pipelines(&ordered, &mut transformed)?;
             compile_rule(&transformed)
         })
         .collect();
 
     let mut compiled = Vec::with_capacity(results.len());
-    let mut errors = Vec::new();
+    let mut variant_errors = Vec::new();
     for (idx, result) in results.into_iter().enumerate() {
         match result {
             Ok(rule) => compiled.push(rule),
-            Err(e) => errors.push((idx, e)),
+            Err(e) => variant_errors.push((idx, e)),
         }
     }
     engine.extend_compiled_rules(compiled);
-    errors
+    remap_variant_errors(variant_errors, &inputs)
 }

@@ -15,7 +15,7 @@ use std::path::Path;
 
 /// Version tag of the HIR cache file format. Bump whenever the cache key
 /// derivation or the on-disk layout changes.
-const HIR_CACHE_VERSION: &str = "sigmacatch-hir-cache-v4";
+const HIR_CACHE_VERSION: &str = "sigmacatch-hir-cache-v5";
 
 /// Derive the cache key for a rule set.
 ///

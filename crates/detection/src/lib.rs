@@ -90,7 +90,7 @@ pub use pipelines::{
     GENERIC_NETWORK_PIPELINE, LNX_FIELD_PIPELINE, LNX_LOGSOURCE_PIPELINE, PLACEHOLDER_PIPELINE,
     WIN_FIELD_PIPELINE, WIN_LOGSOURCE_PIPELINE,
 };
-use pipelines::{Pipelines, add_rules_parallel};
+use pipelines::{Pipelines, add_rules};
 
 /// A rule dropped at build time because it cannot be evaluated: it matches on
 /// an `|expand` placeholder that no pipeline variable resolves.
@@ -345,12 +345,14 @@ impl DetectionEngine {
             }
 
             // add_rules (&[SigmaRule]) instead of add_collection avoids cloning
-            // the whole Vec; indexes are rebuilt once at the end.
-            let errors = if hir_cache_path.is_some() {
-                engine.add_rules(rules.rules())
-            } else {
-                add_rules_parallel(&mut engine, &pipelines, rules.rules())
-            };
+            // the whole Vec; indexes are rebuilt once at the end. A service-less
+            // generic network rule compiles as its two routed variants.
+            let errors = add_rules(
+                &mut engine,
+                &pipelines,
+                rules.rules(),
+                hir_cache_path.is_some(),
+            );
             let (errors, skipped) = split_placeholder_rejections(errors, rules, &pipelines);
             skipped_rules = skipped;
             if !errors.is_empty() {
@@ -493,14 +495,15 @@ impl DetectionEngine {
             if hir_cache_path.is_some() {
                 engine.set_retain_hir(true);
             }
-            // `add_rules` keeps each rule's HIR so `save_hir` can persist it;
-            // the parallel path hands already-compiled rules to the engine and
-            // does not retain HIR.
-            let errors = if hir_cache_path.is_some() {
-                engine.add_rules(rules.rules())
-            } else {
-                add_rules_parallel(&mut engine, &pipelines, rules.rules())
-            };
+            // With a cache path, `add_rules` keeps each rule's HIR so
+            // `save_hir` can persist it; the parallel path hands already-compiled
+            // rules to the engine and does not retain HIR.
+            let errors = add_rules(
+                &mut engine,
+                &pipelines,
+                rules.rules(),
+                hir_cache_path.is_some(),
+            );
             let (errors, skipped) = split_placeholder_rejections(errors, rules, &pipelines);
             failed = errors
                 .into_iter()
@@ -572,11 +575,12 @@ impl DetectionEngine {
             engine.set_retain_hir(true);
         }
 
-        let errors = if self.hir_cache_path.is_some() {
-            engine.add_rules(rules.rules())
-        } else {
-            add_rules_parallel(&mut engine, &self.pipelines, rules.rules())
-        };
+        let errors = add_rules(
+            &mut engine,
+            &self.pipelines,
+            rules.rules(),
+            self.hir_cache_path.is_some(),
+        );
         let (errors, skipped_rules) = split_placeholder_rejections(errors, rules, &self.pipelines);
         for rule in &skipped_rules {
             warn_skipped_rule(rule);
@@ -784,13 +788,24 @@ impl DetectionEngine {
 
     /// Per-field match explanation for diagnostics (`regressiondata-check` deep mode).
     pub fn explain_rule(&self, rule_id: &Uuid, event: &Event) -> Option<serde_json::Value> {
-        let compiled =
-            self.engine.rules().iter().find(|r| {
-                r.id.as_deref().and_then(|id| Uuid::parse_str(id).ok()) == Some(*rule_id)
-            })?;
         let json_event = JsonEvent::borrow(&event.event_json);
-        let explanation = rsigma_eval::explain_rule(compiled, &json_event);
-        serde_json::to_value(explanation).ok()
+        let mut first = None;
+        // A service-less generic network rule compiles as two variants: prefer
+        // the one that matches the event, else report the first.
+        for compiled in
+            self.engine.rules().iter().filter(|r| {
+                r.id.as_deref().and_then(|id| Uuid::parse_str(id).ok()) == Some(*rule_id)
+            })
+        {
+            let explanation = rsigma_eval::explain_rule(compiled, &json_event);
+            if explanation.matched {
+                return serde_json::to_value(explanation).ok();
+            }
+            if first.is_none() {
+                first = serde_json::to_value(explanation).ok();
+            }
+        }
+        first
     }
 
     // ─── FIFO API ─────────────────────────────────────────────────────────

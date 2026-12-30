@@ -49,7 +49,9 @@ use uuid::Uuid;
 mod load;
 
 mod filter;
-pub use filter::SigmaFilterConfig;
+pub use filter::{
+    GENERIC_NETWORK_SERVICES, SigmaFilterConfig, generic_network_services, is_generic_network_rule,
+};
 
 /// Correlation-loading limits applied while reading a rule tree.
 #[derive(Debug, Clone, Copy)]
