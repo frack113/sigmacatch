@@ -18,7 +18,7 @@ inputs:
       default `::error` annotations and step summary (they only gate on the
       exit code).
     required: false
-    default: v0.11.0
+    default: v0.12.0
   sha256:
     description: >
       Expected SHA-256 of the regressiondata-check binary of that release

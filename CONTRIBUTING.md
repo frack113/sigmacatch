@@ -82,11 +82,10 @@ equivalent.)
   (pinned by `ar_archive_writer` via `psm`) is falsely reported as unnecessary.
 - `regression-check/` and `overlap-check/` — the actions other projects pin are not under
   `.github/`, so their remote `uses:` carry a commit SHA (no lockfile reaches a caller).
-  `regression-check`'s `version` default is the latest published release tag: it must stay on an
+  each action's `version` default is the latest published release tag: it must stay on an
   existing tag while the workspace version is already ahead, and moves to the new tag when the
-  release is cut; `overlap-check`'s default is the first release carrying `overlapdata-check`.
-  The Linux CI job runs `regression-check/test.sh` and `overlap-check/test.sh`, which serve the
-  local binary under its own version and check the default is a release tag.
+  release is cut. The Linux CI job runs `regression-check/test.sh` and `overlap-check/test.sh`,
+  which serve the local binary under its own version and check the default is a release tag.
 
 ## Commit conventions
 
