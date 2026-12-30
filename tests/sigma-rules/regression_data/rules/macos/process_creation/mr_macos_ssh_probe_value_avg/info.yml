@@ -1,0 +1,12 @@
+id: 6a1f2c3d-4b5e-4f60-8a71-9b2c3d4e5f60
+description: N/A
+date: 2026-12-20
+author: sigmacatch
+rules:
+    - id: 745ab17a-6fd9-467c-851a-313dbc2c7485
+test_cases:
+    - name: Positive Detection Test
+      type: json
+      provider: sigmacatch-endpoint-security
+      match_count: 1
+      path: regression_data/rules/macos/process_creation/mr_macos_ssh_probe_value_avg/exec.json

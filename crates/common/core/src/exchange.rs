@@ -320,6 +320,22 @@ fn resolve_logsource_fields(json: &Value, service: Option<&str>) -> LogsourceFie
     }
 }
 
+/// Sigma `category` for a macOS Endpoint Security `EventType`, when the
+/// taxonomy has one.
+///
+/// The macOS collector injects it into the detection view from its own
+/// `EventType`; the replay tools rebuild the same view from a stored sample,
+/// so the mapping lives here once.
+pub fn macos_category(event_type: &str) -> Option<&'static str> {
+    match event_type {
+        "exec" => Some("process_creation"),
+        "create" | "open" | "write" | "unlink" => Some("file_event"),
+        "rename" => Some("file_rename"),
+        "kextload" => Some("driver_load"),
+        _ => None,
+    }
+}
+
 /// Return `json` with the resolved logsource fields inserted into its root
 /// object (no-op when the root is not an object).
 fn with_injected_logsource(mut json: Value, product: &str, service: Option<&str>) -> Value {
