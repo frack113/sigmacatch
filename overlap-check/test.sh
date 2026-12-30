@@ -7,8 +7,8 @@
 #
 # Usage: overlap-check/test.sh <overlapdata-check binary> <sigma root>
 # The local release server serves the binary under its own reported version.
-# The action default must be a release tag: it names the first release
-# carrying overlapdata-check and moves with the release cut. With GH_TOKEN
+# The action default must be a release tag: it stays on the latest published
+# release and trails the workspace version until the release is cut. With GH_TOKEN
 # set, the provenance path is also checked to fail closed.
 set -euo pipefail
 

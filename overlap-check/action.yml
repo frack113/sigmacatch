@@ -29,8 +29,9 @@ inputs:
     default: '1000'
   version:
     description: >
-      sigmacatch release tag to download. The default is the first release
-      carrying overlapdata-check; keep it unless you know why.
+      sigmacatch release tag to download. The default is the latest published
+      release; keep it unless you know why. Releases before v0.12.0 do not
+      carry overlapdata-check.
     required: false
     default: v0.12.0
   sha256:
