@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Release cycle: the workspace version is 0.13.0; the `regression-check` and `overlap-check` action defaults stay on the latest published release, `v0.12.0`, until 0.13.0 is tagged.
+- CI: the macOS, Windows, MSRV and stable coverage jobs use a `rust-cache` `shared-key` like the Linux job instead of hashing `Cargo.lock` into the key, so a manifest or lockfile edit restores the previous cache and Cargo rebuilds only the changed crates instead of running cold; the macOS clippy step runs once on arm64; the release workflow builds each Linux and Windows flavour in its own job so the uncached builds run in parallel. (#269)
 
 ## [0.12.0] - 2026-12-29
 
