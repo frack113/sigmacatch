@@ -108,22 +108,24 @@ check the rule's `|expand` value for the exact spelling and case.
 ## A generic `category: network` rule never matches
 
 **Symptom:** startup logs ``Rule "<title>" at "<path>" uses the generic
-`category: network` logsource without the `connection` or `dns` service — …``
-(Rust `Debug` quoting), the `Loaded ...` line ends with `N generic network
-rules out of scope`, and `--dry-run` prints the matching `WARNING`.
+`category: network` logsource with service Some("http") — …`` (Rust `Debug`
+quoting), the `Loaded ...` line ends with `N generic network rules out of
+scope`, and `--dry-run` prints the matching `WARNING`.
 
-**Cause:** a compiled rule carries one concrete category, so sigmacatch routes
-only the two services defined by the Sigma taxonomy for the generic network
-logsource: `connection` (Sysmon EID 3 `network_connection`) and `dns` (Sysmon
-EID 22 `dns_query`). A rule with no service, or with another service, cannot be
-mapped onto that telemetry and never matches.
+**Cause:** sigmacatch routes the product-less generic `category: network`
+logsource onto the two services the Sigma taxonomy defines for it: `connection`
+(Sysmon EID 3 `network_connection`) and `dns` (Sysmon EID 22 `dns_query`). A
+rule that omits the service is compiled for both — one variant per concrete
+category, under the same rule id, because logsource pruning matches one
+category exactly. A rule that names any other service cannot be mapped onto
+the collected telemetry and never matches.
 
-**Fix:** give the rule `service: connection` or `service: dns`. The routed rule
-then matches the Sysmon-schema telemetry collected on Windows (ETW/driver) and
-Linux (eBPF). Fields with no collected equivalent (`event.duration`,
-`source.bytes`, `source.packets`, `network.state`, `network.history`, DNS
-ids/flags/answers TTL, …) stay unmapped and do not match; macOS has no IP
-network telemetry input.
+**Fix:** drop the `service:` key (the rule covers both services) or set it to
+`connection` or `dns`. The routed rule then matches the Sysmon-schema
+telemetry collected on Windows (ETW/driver) and Linux (eBPF). Fields with no
+collected equivalent (`event.duration`, `source.bytes`, `source.packets`,
+`network.state`, `network.history`, DNS ids/flags/answers TTL, …) stay
+unmapped and do not match; macOS has no IP network telemetry input.
 
 ## A rule stops being re-captured after failures
 
