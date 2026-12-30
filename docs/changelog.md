@@ -7,8 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.13.0] - 202X-XX-XX
 
+### Added
+
+- `regressiondata-check` and `overlapdata-check`: replay macOS Endpoint Security JSON samples. A sample whose declared provider (or top-level `Provider`) is `sigmacatch-endpoint-security`, or that already carries `product: macos`, is replayed as `product: macos` with the Sigma `category` of its `EventType` (`exec` → `process_creation`, `create`/`open`/`write`/`unlink` → `file_event`, `rename` → `file_rename`, `kextload` → `driver_load`), rebuilt the way the live collector injects it; the mapping is shared with the macOS collector as `sigmacatch_core::exchange::macos_category`. The `tests/sigma-rules` corpus gains two macOS entries (a single-event `json` sample and a three-event `ndjson` event_count correlation), so CI and the release smoke count 27 entries. (#260)
+
 ### Changed
 
+- `list-rules --coverage` counts committed local regression data in every sample format (`.evtx`, `.log`, `.raw`, `.json`/NDJSON), resolved through `test_cases[].path`, instead of `.evtx` only, so a Linux, eBPF or macOS machine no longer reports covered rules as uncovered; the missing-entry audit stays `list-rules --coverage` (`coverage.rules_without_data`). (#261)
 - Release cycle: the workspace version is 0.13.0; the `regression-check` and `overlap-check` action defaults stay on the latest published release, `v0.12.0`, until 0.13.0 is tagged.
 
 ## [0.12.0] - 2026-12-29
