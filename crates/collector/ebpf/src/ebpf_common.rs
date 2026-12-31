@@ -94,7 +94,7 @@ mod inner {
     /// Map proving that a prebuilt probe object matches this wire format.
     /// Bump the suffix for every incompatible record-layout change so an
     /// older `SIGMACATCH_EBPF_OBJECT` is rejected at load time.
-    pub const EVENTS_ABI_MAP: &str = "EVENTS_ABI_V2";
+    pub const EVENTS_ABI_MAP: &str = "EVENTS_ABI_V3";
 
     /// Directory-fd sentinel meaning "path is relative to cwd".
     pub const AT_FDCWD: i32 = -100;
@@ -1103,6 +1103,11 @@ mod inner {
         pub result: i64,
         /// Target path (NUL-padded; may be empty for fd-based variants).
         pub path: [u8; PATH_LEN],
+        /// Descriptor the path is relative to (`AT_FDCWD` for the working
+        /// directory); for an ftruncate, the directory of the open of the descriptor.
+        pub dirfd: i32,
+        /// Zero, keeps the record size a multiple of 8.
+        pub _pad0: u32,
         /// Task comm at event time (NUL-padded).
         pub comm: [u8; COMM_LEN],
     }

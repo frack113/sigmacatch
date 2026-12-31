@@ -112,6 +112,9 @@ const ATTACHMENTS: &[(&str, &str, &str, bool)] = &[
     ("sys_exit_open", "syscalls", "sys_exit_open", false),
     ("sys_enter_openat2", "syscalls", "sys_enter_openat2", false),
     ("sys_exit_openat2", "syscalls", "sys_exit_openat2", false),
+    // The close forgets the path a write or a truncation reads back (#288, #289).
+    ("sys_enter_close", "syscalls", "sys_enter_close", false),
+    ("sys_exit_close", "syscalls", "sys_exit_close", false),
     ("sys_enter_unlink", "syscalls", "sys_enter_unlink", false),
     ("sys_exit_unlink", "syscalls", "sys_exit_unlink", false),
     (

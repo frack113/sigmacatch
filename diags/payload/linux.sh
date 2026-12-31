@@ -54,6 +54,10 @@ else
     echo "python3 not found: the loopback connection step is skipped" >&2
 fi
 
+# dg_linux_sysmon_file_truncated (the path is resolved in the kernel)
+printf 'data\n' > "$WORK/payload.truncate"
+/usr/bin/truncate -s 0 "$WORK/payload.truncate"
+
 # dg_linux_sysmon_file_chmod
 printf 'mode\n' > "$WORK/payload.chmod"
 /bin/chmod 600 "$WORK/payload.chmod"
