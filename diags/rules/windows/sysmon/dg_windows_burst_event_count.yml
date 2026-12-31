@@ -11,7 +11,7 @@ correlation:
     # Correlation fields read the raw event paths: the Windows field-name
     # pipeline maps the names of detection rules only.
     group-by:
-        - Event.EventData.User
+        - Event.EventData.ParentProcessId
     timespan: 1m
     condition:
         gte: 3

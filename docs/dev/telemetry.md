@@ -82,29 +82,29 @@ In the "with Sysmon" modes, sigmacatch reads the events that Sysmon writes.
 | windows | `terminalservices-localsessionmanager` (TerminalServices-LocalSessionManager/Operational) | 1 | channel | channel | channel | no | no | no | no |
 | windows | `windefend` (Microsoft-Windows-Windows Defender/Operational) | 17 | channel | channel | channel | no | no | no | no |
 | windows | `wmi` (Microsoft-Windows-WMI-Activity/Operational) | 2 | channel | channel | channel | no | no | no | no |
-| windows | `create_remote_thread` | 12 | no | channel | driver | no | no | no | no |
+| windows | **`create_remote_thread`** | 12 | no | channel | driver | no | no | no | no |
 | windows | `create_stream_hash` | 9 | no | channel | driver | no | no | no | no |
 | windows | **`dns_query`** | 29 | ETW | channel | ETW | no | no | no | no |
 | windows | `driver_load` | 10 | no | channel | driver | no | no | no | no |
 | windows | `file_access` | 7 | no | channel | no | no | no | no | no |
-| windows | `file_change` | 1 | no | channel | driver | no | no | no | no |
-| windows | `file_delete` | 13 | no | channel | driver | no | no | no | no |
+| windows | **`file_change`** | 1 | no | channel | driver | no | no | no | no |
+| windows | **`file_delete`** | 13 | no | channel | driver | no | no | no | no |
 | windows | **`file_event`** | 212 | no | channel | driver | no | no | no | no |
-| windows | `file_executable_detected` | 1 | no | channel | user mode | no | no | no | no |
+| windows | **`file_executable_detected`** | 1 | no | channel | user mode | no | no | no | no |
 | windows | `file_rename` | 1 | no | channel | extension 503 | no | no | no | no |
-| windows | `image_load` | 116 | no | channel | driver | no | no | no | no |
+| windows | **`image_load`** | 116 | no | channel | driver | no | no | no | no |
 | windows | **`network_connection`** | 53 | ETW | channel | ETW | no | no | no | no |
-| windows | `pipe_created` | 19 | no | channel | driver | no | no | no | no |
-| windows | `process_access` | 25 | no | channel | driver | no | no | no | no |
+| windows | **`pipe_created`** | 19 | no | channel | driver | no | no | no | no |
+| windows | **`process_access`** | 25 | no | channel | driver | no | no | no | no |
 | windows | **`process_creation`** | 1368 | ETW | channel | driver | no | no | no | no |
 | windows | `process_tampering` | 1 | ETW | channel | driver | no | no | no | no |
 | windows | `ps_classic_provider_start` (Windows PowerShell) | 1 | channel | channel | channel | no | no | no | no |
 | windows | **`ps_classic_start`** (Windows PowerShell) | 9 | channel | channel | channel | no | no | no | no |
 | windows | `ps_module` (PowerShell/Operational) | 33 | channel | channel | channel | no | no | no | no |
 | windows | `ps_script` (PowerShell/Operational) | 169 | channel | channel | channel | no | no | no | no |
-| windows | `raw_access_thread` | 1 | no | channel | driver | no | no | no | no |
-| windows | `registry_add` | 3 | ETW | channel | driver | no | no | no | no |
-| windows | `registry_delete` | 10 | ETW | channel | driver | no | no | no | no |
+| windows | **`raw_access_thread`** | 1 | no | channel | driver | no | no | no | no |
+| windows | **`registry_add`** | 3 | ETW | channel | driver | no | no | no | no |
+| windows | **`registry_delete`** | 10 | ETW | channel | driver | no | no | no | no |
 | windows | `registry_event` | 39 | ETW (add, set, delete) | channel | driver | no | no | no | no |
 | windows | **`registry_set`** | 222 | ETW | channel | driver | no | no | no | no |
 | windows | `sysmon_error` | 1 | none | channel | none | no | no | no | no |
@@ -235,11 +235,11 @@ of rules whose regression data a live round wrote.
 
 | Platform | Mode | Written | Stays active | Defect that explains a missing entry |
 |---|---|---|---|---|
-| macOS 26 x86_64, macOS 27 arm64 | `eslogger` backend, root | 8 of 8 | the control rule | none |
-| AlmaLinux 10 | eBPF sensor, root | 6 of 6 | the control rule | none |
-| AlmaLinux 10 | Sysmon tail, regular user | 5 of 5 | the control rule and the file create | none: the Sysmon configuration of the VM does not report the file create |
-| Windows 11 | driver and ETW main session, elevated | 4 of 7 | the control rule and the three rules whose entries are missing | process create ([#277](https://github.com/frack113/sigmacatch/issues/277)), correlation ([#278](https://github.com/frack113/sigmacatch/issues/278)), PowerShell channel event ([#276](https://github.com/frack113/sigmacatch/issues/276)) |
-| Windows 11 | ETW process and main sessions, elevated | 4 of 6 at least, live | the control rule, the file create and the PowerShell start | the PowerShell channel event is never received live (#276); the file create is reported by the driver only |
+| macOS 26 x86_64, macOS 27 arm64 | `eslogger` backend, root | 11 of 11 | the control rule | none |
+| AlmaLinux 10 | eBPF sensor, root (the payload as root too) | 14 of 14 | the control rule | none |
+| AlmaLinux 10 | Sysmon tail, regular user | 7 of 14 | the control rule and the 7 rules the Sysmon configuration of the VM does not report | none: the configuration of the VM reports neither the file create nor the seven newer events |
+| Windows 11 | driver and ETW main session, elevated | 18 of 19 (driver built since the process time fix, #282) | the control rule and the registry key rename | the driver reports no event for the key rename; the PowerShell channel entry comes from the replay of an earlier run only ([#276](https://github.com/frack113/sigmacatch/issues/276)) |
+| Windows 11 | ETW process and main sessions, elevated | 7 of 7 | the control rule and the 13 rules that need the driver | none: the other rules need the kernel driver |
 
 A Windows round is clean only on a VM started since the previous payload: at
 its next start sigmacatch reads the Event Log channels again and evaluates the
@@ -254,11 +254,22 @@ tail, so the mode of a Linux run is not read from `sources`.
 
 ## Log sources exercised by the round
 
-The round wrote a sample for twelve log sources, marked in bold in the tables:
-Windows `process_creation`, `network_connection`, `dns_query`, `file_event`,
-`registry_set` and `ps_classic_start`; Linux `process_creation`,
-`network_connection`, `file_event` and `service: auditd`; macOS
-`process_creation` and `file_event`. It also fired an `event_count` and a
-`temporal_ordered` correlation.
+The round wrote a sample for these log sources, marked in bold in the tables:
+
+- Windows: `process_creation`, `network_connection`, `dns_query`,
+  `file_event`, `file_change`, `file_delete`, `file_executable_detected`,
+  `image_load`, `pipe_created`, `process_termination`, `process_access`,
+  `create_remote_thread`, `raw_access_thread`, `registry_add`,
+  `registry_set` and `registry_delete`. The PowerShell channel start is
+  written through the replay of an earlier run only.
+- Linux: `process_creation`, `process_termination`, `network_connection`,
+  `dns_query`, `file_event`, `file_delete`, `file_rename` (the sigmacatch
+  extension) and `service: auditd`.
+- macOS: `process_creation`, `file_event` and `file_rename`.
+
+The round also fired the sigmacatch extensions that have a category
+(`file_chmod`, `network_listen` on Linux), an `event_count` correlation on the
+three platforms, a `temporal` and a `temporal_ordered` correlation on macOS,
+and a `sudo` event on macOS, which carries no category.
 
 Every other log source marked as captured was not exercised by a round.
