@@ -293,11 +293,12 @@ static TRUNCATE_SCRATCH: PerCpuArray<PendingTruncate> =
     PerCpuArray::with_max_entries(MAX_ENTRIES, 0);
 
 const FD_PATH_MAX: u32 = 8192;
-const O_WRONLY: u64 = 0o1;
 const O_RDWR: u64 = 0o2;
 const O_TRUNC: u64 = 0o1000;
 const O_APPEND: u64 = 0o2000;
-const O_WRONLY_BITS: u64 = O_WRONLY | O_RDWR | O_CREAT | O_TRUNC | O_APPEND;
+// The flags of an open that can write: write-only (0o1), read-write, create,
+// truncate, append.
+const OPEN_FOR_WRITE: u64 = 0o1 | O_RDWR | O_CREAT | O_TRUNC | O_APPEND;
 
 /// Path given to an open, as the caller wrote it, and the descriptor it is
 /// relative to.
@@ -806,7 +807,7 @@ fn stage_open_path(pathname: *const u8, dirfd: i32, flags: u64, check_create: bo
         let _ = RAW_STAGE.insert(&tid, &*pending, 0);
     }
     // Every open that can write feeds the descriptor table, created or not.
-    if flags & O_WRONLY_BITS != 0 {
+    if flags & OPEN_FOR_WRITE != 0 {
         let _ = OPEN_STAGE.insert(&tid, &*pending, 0);
     }
 }
