@@ -229,8 +229,11 @@ impl RawNotification {
                             .join(" ")
                     })
                     .filter(|s| !s.is_empty());
+                // On an exec the process block is the process that ran
+                // execve, which keeps its pid across the exec: its pid is the
+                // new process, its parent is the one to report.
                 notification.parent_image = process_image.clone();
-                notification.parent_process_id = process_id;
+                notification.parent_process_id = process_ppid;
             }
             Kind::Create => {
                 notification.image = process_image.clone();
