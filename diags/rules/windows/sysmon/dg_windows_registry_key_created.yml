@@ -1,0 +1,16 @@
+title: Windows Diag Registry Key Created
+id: c2747925-ce0c-4fa2-8461-642e6fda3894
+status: experimental
+description: Matches the creation of the diagnostics payload registry key on Windows.
+author: sigmacatch
+date: 2026-12-31
+logsource:
+    product: windows
+    category: registry_add
+detection:
+    selection:
+        TargetObject|endswith: '\\sigmacatch-probe'
+    condition: selection
+falsepositives:
+    - None known; the marker belongs to the diagnostics measurement round
+level: low

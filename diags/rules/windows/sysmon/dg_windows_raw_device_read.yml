@@ -1,0 +1,18 @@
+title: Windows Diag Raw Device Read
+id: 0548ac75-b8df-4d66-8373-ae2a1347d0db
+status: experimental
+description: Matches the raw read of the first disk the diagnostics payload does on Windows.
+author: sigmacatch
+date: 2026-12-31
+logsource:
+    product: windows
+    category: raw_access_thread
+detection:
+    selection_physical:
+        Device|contains: 'PhysicalDrive0'
+    selection_disk:
+        Device|contains: 'DR0'
+    condition: 1 of selection_*
+falsepositives:
+    - None known; the marker belongs to the diagnostics measurement round
+level: low

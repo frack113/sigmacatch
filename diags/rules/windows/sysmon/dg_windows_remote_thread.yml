@@ -1,0 +1,17 @@
+title: Windows Diag Remote Thread
+id: 8e60388d-e2c0-457d-bc59-a8a152296213
+status: experimental
+description: Matches the thread the diagnostics payload creates in timeout.exe on Windows.
+author: sigmacatch
+date: 2026-12-31
+logsource:
+    product: windows
+    category: create_remote_thread
+detection:
+    selection:
+        SourceImage|endswith: '\\powershell.exe'
+        TargetImage|endswith: '\\timeout.exe'
+    condition: selection
+falsepositives:
+    - None known; the marker belongs to the diagnostics measurement round
+level: low

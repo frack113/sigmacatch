@@ -1,0 +1,16 @@
+title: Windows Diag File Deleted
+id: 9d50d711-ad39-4731-9ffc-081f43661d13
+status: experimental
+description: Matches the deletion of the diagnostics payload file on Windows.
+author: sigmacatch
+date: 2026-12-31
+logsource:
+    product: windows
+    category: file_delete
+detection:
+    selection:
+        TargetFilename|endswith: 'payload.deleted'
+    condition: selection
+falsepositives:
+    - None known; the marker belongs to the diagnostics measurement round
+level: low

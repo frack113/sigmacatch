@@ -1,0 +1,16 @@
+title: Windows Diag Process Accessed
+id: 3b6f33f6-826a-45b5-8fac-50df75b8d1a5
+status: experimental
+description: Matches the access of timeout.exe by the diagnostics payload on Windows.
+author: sigmacatch
+date: 2026-12-31
+logsource:
+    product: windows
+    category: process_access
+detection:
+    selection:
+        TargetImage|endswith: '\\timeout.exe'
+    condition: selection
+falsepositives:
+    - None known; the marker belongs to the diagnostics measurement round
+level: low

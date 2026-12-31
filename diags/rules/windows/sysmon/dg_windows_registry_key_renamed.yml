@@ -1,0 +1,16 @@
+title: Windows Diag Registry Key Renamed
+id: f2db85c1-265f-4a7e-9bd8-ca56a9111f16
+status: experimental
+description: Matches the rename of the diagnostics payload registry key on Windows.
+author: sigmacatch
+date: 2026-12-31
+logsource:
+    product: windows
+    category: registry_rename
+detection:
+    selection:
+        TargetObject|endswith: '\\sigmacatch-probe-renamed'
+    condition: selection
+falsepositives:
+    - None known; the marker belongs to the diagnostics measurement round
+level: low

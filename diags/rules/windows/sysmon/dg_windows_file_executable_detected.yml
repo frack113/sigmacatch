@@ -1,0 +1,16 @@
+title: Windows Diag Executable File Detected
+id: 82cd6142-20b9-4a26-895b-d779b01c8fec
+status: experimental
+description: Matches the MZ file the diagnostics payload writes on Windows, reported as an executable.
+author: sigmacatch
+date: 2026-12-31
+logsource:
+    product: windows
+    category: file_executable_detected
+detection:
+    selection:
+        TargetFilename|endswith: 'payload.exe.mz'
+    condition: selection
+falsepositives:
+    - None known; the marker belongs to the diagnostics measurement round
+level: low

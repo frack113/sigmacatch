@@ -1,0 +1,17 @@
+title: Windows Diag Image Loaded
+id: 0088c4c6-ec22-4ac3-a067-80b993d4495a
+status: experimental
+description: Matches the load of msi.dll by the diagnostics payload on Windows.
+author: sigmacatch
+date: 2026-12-31
+logsource:
+    product: windows
+    category: image_load
+detection:
+    selection:
+        Image|endswith: '\\powershell.exe'
+        ImageLoaded|endswith: '\\msi.dll'
+    condition: selection
+falsepositives:
+    - None known; the marker belongs to the diagnostics measurement round
+level: low

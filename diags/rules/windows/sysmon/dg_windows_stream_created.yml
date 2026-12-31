@@ -1,0 +1,16 @@
+title: Windows Diag Stream Created
+id: ae27187f-1f54-44c6-8bc3-611316295637
+status: experimental
+description: Matches the alternate data stream the diagnostics payload writes on Windows.
+author: sigmacatch
+date: 2026-12-31
+logsource:
+    product: windows
+    category: create_stream_hash
+detection:
+    selection:
+        TargetFilename|endswith: 'payload.stream:diag'
+    condition: selection
+falsepositives:
+    - None known; the marker belongs to the diagnostics measurement round
+level: low
