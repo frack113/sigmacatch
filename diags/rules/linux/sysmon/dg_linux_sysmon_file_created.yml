@@ -1,0 +1,16 @@
+title: Linux Diag File Created (Sysmon Schema)
+id: a09c338f-541c-4e3a-9cb5-30722c4cd27c
+status: experimental
+description: Matches the creation of the diagnostics payload file on Linux, in a file create event of the Sysmon schema.
+author: sigmacatch
+date: 2026-12-31
+logsource:
+    product: linux
+    category: file_event
+detection:
+    selection:
+        TargetFilename|endswith: 'payload.created'
+    condition: selection
+falsepositives:
+    - None known; the name belongs to the diagnostics measurement round
+level: low

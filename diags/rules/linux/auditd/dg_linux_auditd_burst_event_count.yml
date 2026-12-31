@@ -1,0 +1,30 @@
+title: Correlation - Linux Diag Burst (Auditd Event Count)
+id: 460aeb8d-13ad-4104-91cf-58e80c7d2774
+status: experimental
+description: Fires when the burst marker command of the diagnostics payload runs three or more times within one minute.
+author: sigmacatch
+date: 2026-12-31
+correlation:
+    type: event_count
+    rules:
+        - dg_linux_auditd_burst_exec
+    timespan: 1m
+    condition:
+        gte: 3
+falsepositives:
+    - None known; the marker belongs to the diagnostics measurement round
+level: low
+---
+title: Linux Diag Burst Echo (Auditd Event Count)
+name: dg_linux_auditd_burst_exec
+id: eee979ab-68b2-4896-a89d-0d37f536cff4
+description: Matches the burst marker command of the diagnostics payload in an auditd EXECVE record.
+logsource:
+    product: linux
+    service: auditd
+detection:
+    selection:
+        type: EXECVE
+        a0: '/bin/echo'
+        a1: 'sigmacatch-diag-burst'
+    condition: selection

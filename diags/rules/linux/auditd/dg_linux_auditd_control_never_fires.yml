@@ -1,0 +1,18 @@
+title: Linux Diag Control - Never Fires (Auditd)
+id: d0350374-3945-4980-84bd-c29bec39a6ef
+status: experimental
+description: Control rule of the diagnostics round (auditd). The payload never runs this command, so this rule
+    must stay active at the end of a round and must never write regression data.
+author: sigmacatch
+date: 2026-12-31
+logsource:
+    product: linux
+    service: auditd
+detection:
+    selection:
+        type: EXECVE
+        a1: 'sigmacatch-diag-never'
+    condition: selection
+falsepositives:
+    - None; a match means the engine fired without its trigger
+level: low

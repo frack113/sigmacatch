@@ -1,0 +1,18 @@
+title: Linux Diag Marker Command (Auditd)
+id: 48a0b9bb-1912-4be7-9875-9b28623e98e7
+status: experimental
+description: Matches the marker command of the diagnostics payload in an auditd EXECVE record.
+author: sigmacatch
+date: 2026-12-31
+logsource:
+    product: linux
+    service: auditd
+detection:
+    selection:
+        type: EXECVE
+        a0: '/bin/echo'
+        a1: 'sigmacatch-diag-echo'
+    condition: selection
+falsepositives:
+    - None known; the marker belongs to the diagnostics measurement round
+level: low

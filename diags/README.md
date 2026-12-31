@@ -79,3 +79,51 @@ Two facts of the macOS capture matter when a rule is added to this set:
 
 Not covered yet on macOS: `setuid`, `sudo`, kernel extension load and console
 login events, which carry no Sigma category of their own.
+
+## Linux
+
+Rules under `rules/linux/`, payload `payload/linux.sh`. The Linux VM is
+measured in two modes. The eBPF probe and the Sysmon-for-Linux tail are
+alternative process sources: sigmacatch refuses to run both
+(`--inputs` cannot combine `ebpf` and `sysmon`).
+
+| Mode | Build and run | Sources | Entries expected in `regression_data/rules/linux/` |
+|---|---|---|---|
+| with the eBPF probe | `--features auditd,builtin,ebpf` (nightly), `--inputs auditd,syslog,ebpf`, as root | `auditd`, `syslog`, the eBPF probe | 6 |
+| without it | default features, as a regular user | `auditd`, `syslog`, the Sysmon-for-Linux tail (Sysmon is installed on the VM) | 5 |
+
+The rule set counts one control rule, which must stay active in both modes and
+write nothing.
+
+| Rule | Source | Payload action |
+|---|---|---|
+| `dg_linux_auditd_marker_exec` | auditd (`EXECVE` record) | `/bin/echo sigmacatch-diag-echo` |
+| `dg_linux_auditd_burst_event_count` | auditd (correlation, `event_count`) | three runs of the burst marker |
+| `dg_linux_syslog_marker` | builtin syslog | a `logger` line tagged `sigmacatch-diag` |
+| `dg_linux_sysmon_marker_command` | Sysmon schema (`process_creation`) | `/bin/echo sigmacatch-diag-echo` |
+| `dg_linux_sysmon_file_created` | Sysmon schema (`file_event`) | creation of `payload.created` |
+| `dg_linux_sysmon_loopback_connection` | Sysmon schema (`network_connection`) | a TCP connection to `127.0.0.1:59999` opened by bash |
+| `dg_linux_auditd_control_never_fires` | auditd | nothing; must stay active |
+
+The three Sysmon schema rules read the events of the eBPF probe and of
+Sysmon-for-Linux alike. Without the probe, only `dg_linux_sysmon_file_created`
+stays active: the Sysmon configuration of the VM does not report the creation
+of the file. That lower score is expected and must be the same at every
+version.
+
+The `session` line of the diagnostics file names the eBPF probe `sysmon`, like
+the Sysmon tail, so the mode of a Linux run is not read from `sources`; the
+binary records it.
+
+Validated on the AlmaLinux 10 VM with sigmacatch 0.13.0 release: 6/6 entries
+with the probe, 5/5 without it, the control rule active in both, sigmacatch
+stopped by itself on the payload's stop file. `regressiondata-check` replays
+the samples captured on the VM (5/5 and 6/6).
+
+Facts of the Linux capture that matter when a rule is added to this set:
+
+- `Image` differs by source: the probe reports the path as typed (`/bin/echo`),
+  Sysmon-for-Linux the resolved path (`/usr/bin/echo`), auditd `exe=` the
+  resolved path.
+- The syslog line of the payload is written to `/var/log/messages` with its
+  tag unchanged.
