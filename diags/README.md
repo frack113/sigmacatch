@@ -43,6 +43,24 @@ the rules here are written for this round and match what the payload does.
 5. Keep `logs/diagnostics.jsonl` and the list of the files written under
    `regression_data/`.
 
+## Scoring a round
+
+`score.sh` reads what a run left behind and says nothing else: run it from
+the directory sigmacatch ran in, after it stopped. It works on the files of
+any platform, so the artifacts copied back from a Windows VM are scored on a
+Linux host with `PLATFORM=windows`.
+
+```sh
+bash score.sh                      # the platform of this host
+PLATFORM=windows bash score.sh     # files copied back from another host
+```
+
+It lists the rules that wrote nothing, gives the score (rules with regression
+data over rules of the set, the control rule excluded), says whether the
+control rule wrote anything, and compares the files on disk with the
+`files_written` counter of the diagnostics file. It exits with a non-zero
+status when the control rule wrote data.
+
 ## macOS
 
 Rules under `rules/macos/`, payload `payload/macos.sh`. A round is complete
