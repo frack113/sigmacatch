@@ -275,6 +275,14 @@ unsafe extern "C" fn process_notify(
         // SAFETY: `create_info` is valid for the duration of the callback.
         let info = unsafe { &*create_info };
         event.parent_pid = info.ParentProcessId as usize as u32;
+        // The creation time the kernel recorded for the process. The create
+        // notification carries none (`PS_CREATE_NOTIFY_INFO` has no time
+        // field); it is read from the process object itself. The user-mode
+        // mapper uses it as the event time when the process is already gone,
+        // which it often is when the record is drained.
+        // SAFETY: `_process` is the process being created, valid for the
+        // duration of the callback.
+        event.timestamp = unsafe { PsGetProcessCreateTimeQuadPart(_process) }.cast_unsigned();
         // `ImageFileName` and `CommandLine` are `PCUNICODE_STRING` here; both
         // may be null, and the strings are copied out immediately.
         // SAFETY: the pointers and their UNICODE_STRING values are valid for the
@@ -297,6 +305,13 @@ unsafe extern "C" fn process_notify(
         }
     } else {
         event.kind = kind::PROCESS_EXIT;
+        // The callback carries no exit time; the kernel clock is read here, at
+        // PASSIVE_LEVEL, so the record carries its own time like the others.
+        let mut now = wdk_sys::LARGE_INTEGER::default();
+        // SAFETY: the call only writes into the local `now`.
+        unsafe { wdk_sys::ntddk::KeQuerySystemTimePrecise(&raw mut now) };
+        // SAFETY: `LARGE_INTEGER` is a union and the call above filled `QuadPart`.
+        event.timestamp = unsafe { now.QuadPart }.cast_unsigned();
     }
     // SAFETY: the callback runs at PASSIVE_LEVEL, where the spinlock is legal.
     unsafe { ring_push(&event) };

@@ -718,7 +718,11 @@ impl Mapper {
         }
         facts.created = facts
             .created
-            .or_else(|| filetime_to_utc(event.timestamp as i64));
+            .or_else(|| filetime_to_utc(event.timestamp as i64))
+            // A driver record without a creation time leaves the observation
+            // time, as the other driver events do, so that the sample is
+            // written with a time instead of being refused for an empty one.
+            .or_else(|| Some(time::OffsetDateTime::now_utc()));
         let parent = self.cache.get(&facts.parent_pid).cloned();
         if let Some(image) = facts.image.as_deref() {
             self.images.insert(event.pid, image);
