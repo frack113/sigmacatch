@@ -47,7 +47,7 @@ the rules here are written for this round and match what the payload does.
 
 Rules under `rules/macos/`, payload `payload/macos.sh`. A round is complete
 when `regression_data/rules/macos/` holds one directory per rule of the first
-column below (8 entries) and none for the control rule.
+column below (11 entries) and none for the control rule.
 
 | Rule | Log source | Payload action |
 |---|---|---|
@@ -59,7 +59,16 @@ column below (8 entries) and none for the control rule.
 | `dg_macos_file_created` | `file_event` | creation of `payload.created` (`create` event) |
 | `dg_macos_file_deleted` | `file_event` | deletion of `payload.deleted` (`unlink` event) |
 | `dg_macos_file_renamed` | `file_rename` | rename of `payload.rename.source` |
+| `dg_macos_whoami_from_shell` | `process_creation` | `/usr/bin/whoami` started by the shell |
+| `dg_macos_markers_temporal` | `process_creation` (correlation, `temporal`) | two markers, in any order |
+| `dg_macos_sudo` | no category (`sudo` event) | `sudo /bin/echo`, run by the payload |
 | `dg_macos_control_never_fires` | `process_creation` | nothing; must stay active |
+
+The three rules above the control rule were added after the first validation
+and were written on both VMs except `dg_macos_sudo` at its first attempt: the
+`sudo` event carries `CommandLine` = `/bin/echo`, without the arguments, so
+the rule now selects the event type and the image only (not run on the VM
+yet).
 
 The rule files load (`sigmacatch --dry-run` with `filter.product: macos`) and
 `regressiondata-check` replays samples of each payload event, including a
@@ -88,8 +97,8 @@ alternative process sources: sigmacatch refuses to run both
 
 | Mode | Build and run | Sources | Entries expected in `regression_data/rules/linux/` |
 |---|---|---|---|
-| with the eBPF probe | `--features auditd,builtin,ebpf` (nightly), `--inputs auditd,syslog,ebpf`, as root | `auditd`, `syslog`, the eBPF probe | 6 |
-| without it | default features, as a regular user | `auditd`, `syslog`, the Sysmon-for-Linux tail (Sysmon is installed on the VM) | 5 |
+| with the eBPF probe | `--features auditd,builtin,ebpf` (nightly), `--inputs auditd,syslog,ebpf`, as root (the payload too, for the raw disk read) | `auditd`, `syslog`, the eBPF probe | 14 |
+| without it | default features, as a regular user | `auditd`, `syslog`, the Sysmon-for-Linux tail (Sysmon is installed on the VM) | 7 |
 
 The rule set counts one control rule, which must stay active in both modes and
 write nothing.
@@ -102,7 +111,29 @@ write nothing.
 | `dg_linux_sysmon_marker_command` | Sysmon schema (`process_creation`) | `/bin/echo sigmacatch-diag-echo` |
 | `dg_linux_sysmon_file_created` | Sysmon schema (`file_event`) | creation of `payload.created` |
 | `dg_linux_sysmon_loopback_connection` | Sysmon schema (`network_connection`) | a TCP connection to `127.0.0.1:59999` opened by bash |
+| `dg_linux_sysmon_process_terminated` | Sysmon schema (`process_termination`) | `hostname` run and finished |
+| `dg_linux_sysmon_file_chmod` | Sysmon schema (`file_chmod`, sigmacatch extension) | `chmod 600` on `payload.chmod` |
+| `dg_linux_sysmon_file_renamed` | Sysmon schema (`file_rename`, sigmacatch extension) | rename of `payload.rename.source` |
+| `dg_linux_sysmon_file_deleted` | Sysmon schema (`file_delete`) | deletion of `payload.trash` |
+| `dg_linux_sysmon_pipe_created` | Sysmon schema (`pipe_created`) | the named pipe `payload.fifo` |
+| `dg_linux_sysmon_listen` | Sysmon schema (`network_listen`, sigmacatch extension) | the loopback listener on port 59999 |
+| `dg_linux_sysmon_dns_query` | Sysmon schema (`dns_query`) | a query for `sigmacatch-diag.invalid` |
+| `dg_linux_sysmon_raw_device_read` | Sysmon schema (`raw_access_thread`) | a read of the first sector of the root disk |
 | `dg_linux_auditd_control_never_fires` | auditd | nothing; must stay active |
+
+The eight rules above the control rule were added after the first validation.
+With the eBPF sensor, the payload run as root, a round on the VM wrote all of
+them, twice. The probe reports a raw path only (`/dev/dm-0`, not
+`/dev/mapper/...`), so the payload resolves the path before it reads the root
+disk. With the
+Sysmon tail, the configuration of the VM reports the process termination and
+the file deletion of these eight.
+
+Not covered on Linux: driver and module load (event 6), process access (10),
+process tampering (25), credential and capability change (501, 502), and
+two events the payload could not turn into a rule: a file change (no event
+for the payload's append) and a file truncate (the event carries
+`TargetFilename` = `-`, without the path).
 
 The three Sysmon schema rules read the events of the eBPF probe and of
 Sysmon-for-Linux alike. Without the probe, only `dg_linux_sysmon_file_created`
@@ -114,8 +145,8 @@ The `session` line of the diagnostics file names the eBPF probe `sysmon`, like
 the Sysmon tail, so the mode of a Linux run is not read from `sources`; the
 binary records it.
 
-Validated on the AlmaLinux 10 VM with sigmacatch 0.13.0 release: 6/6 entries
-with the probe, 5/5 without it, the control rule active in both, sigmacatch
+Validated on the AlmaLinux 10 VM with sigmacatch 0.13.0 release: the first
+six rules written 6/6 with the probe and 5/5 without it, the control rule active in both, sigmacatch
 stopped by itself on the payload's stop file. `regressiondata-check` replays
 the samples captured on the VM (5/5 and 6/6).
 
@@ -152,28 +183,66 @@ write nothing. It did on every run of the Windows VM.
 | `dg_windows_loopback_connection` | Sysmon schema (`network_connection`) | a TCP connection to `127.0.0.1:59999` opened by PowerShell |
 | `dg_windows_dns_query` | Sysmon schema (`dns_query`) | a query for `sigmacatch-diag.invalid` |
 | `dg_windows_registry_value_set` | Sysmon schema (`registry_set`) | a value written under `HKCU\sigmacatch-probe` |
+| `dg_windows_registry_key_created` | Sysmon schema (`registry_add`) | creation of the key `HKCU\sigmacatch-probe` |
+| `dg_windows_registry_key_renamed` | Sysmon schema (`registry_rename`), driver only | rename of the key to `sigmacatch-probe-renamed` with `NtRenameKey` |
+| `dg_windows_registry_key_deleted` | Sysmon schema (`registry_delete`) | deletion of the renamed key |
+| `dg_windows_file_executable_detected` | Sysmon schema (`file_executable_detected`), driver only | a file starting with `MZ` (`payload.exe.mz`) |
+| `dg_windows_file_deleted` | Sysmon schema (`file_delete`), driver only | deletion of `payload.deleted` |
+| `dg_windows_file_creation_time_changed` | Sysmon schema (`file_change`), driver only | a new creation time on `payload.created` |
+| `dg_windows_stream_created` | Sysmon schema (`create_stream_hash`), driver only | an alternate data stream on `payload.stream` |
+| `dg_windows_image_loaded` | Sysmon schema (`image_load`), driver only | `msi.dll` loaded by PowerShell |
+| `dg_windows_pipe_created` | Sysmon schema (`pipe_created`), driver only | the named pipe `sigmacatch-diag-pipe` |
+| `dg_windows_process_terminated` | Sysmon schema (`process_termination`), driver only | `hostname.exe` run and finished |
+| `dg_windows_process_accessed` | Sysmon schema (`process_access`), driver only | `timeout.exe` opened for read by PowerShell |
+| `dg_windows_remote_thread` | Sysmon schema (`create_remote_thread`), driver only | a thread created by PowerShell in `timeout.exe` |
+| `dg_windows_raw_device_read` | Sysmon schema (`raw_access_thread`), driver only | the first 512 bytes of `\\.\PhysicalDrive0` |
 | `dg_windows_control_never_fires` | Sysmon schema (`process_creation`) | nothing; must stay active |
 
-The file creation is reported by the driver only, so `dg_windows_file_created`
-stays active without it.
+The rules marked "driver only" need the kernel driver; they stay active in the
+mode without it, as do `dg_windows_file_created` and
+`dg_windows_file_executable_detected`. The payload steps for the registry
+rename, the process access, the remote thread and the raw device read call
+the Win32 and NT APIs. `Rename-Item` is not used for the key: it recreates the
+key under its new name instead of renaming it.
+
+Not covered on Windows: driver load (event 6), process tampering (25), WMI
+events (19 to 21), and every Event Log channel log source other than the
+PowerShell start, since the channels are read at startup only.
 
 ### State on the Windows VM (sigmacatch 0.13.0)
 
-The rules load (`sigmacatch --dry-run` with `filter.product: windows`) and
-`regressiondata-check` replays hand-written samples of each payload event
-(7/7). A live round on the VM does not yet write every entry, so Windows has
-no expected entry count until these three defects of sigmacatch are settled:
+The rules load (`sigmacatch --dry-run` with `filter.product: windows`: 21
+rules) and `regressiondata-check` replays hand-written samples of each payload
+event (7/7 for the first rules, 13/13 for the added ones). On the Windows VM
+(sigmacatch 0.13.0, `winevt,etw,driver`, elevated) a live round wrote:
 
-- `dg_windows_dns_query`, `dg_windows_registry_value_set` and
-  `dg_windows_loopback_connection` (ETW sessions) and `dg_windows_file_created`
-  (driver) are written in a live run.
+- with the driver, 16 of the 19 rules expected in this mode (one of them at
+  the final flush, the executable detected);
+- without the driver, the 7 rules that this mode produces
+  (`process_creation`, the correlation, `dns_query`, `registry_add`,
+  `registry_set`, `registry_delete`, `network_connection`).
+
+Windows has no expected entry count until these defects are settled:
+
 - `dg_windows_marker_command` matches in both modes. With the driver its
   entry is not written: the process creation carries an empty `SystemTime`
   and the EVTX writer refuses it (`malformed SystemTime`).
-- `dg_windows_burst_event_count` has not fired on live events yet.
+- `dg_windows_burst_event_count` fires live without the driver and not with
+  it.
 - `dg_windows_powershell_start` is never received live. The Event Log channels
   are read at startup only; event 400 is written when the payload starts,
   after that reading.
+- `dg_windows_registry_key_renamed` does not match: the payload renames the
+  key through `NtRenameKey` and the driver reports no event 14 for it.
+
+Two traps of the Windows VM for this round:
+
+- Sysmon is installed on it and writes the Sysmon channel. At each start of
+  sigmacatch the channel is replayed, and a rule without a marker of its own
+  (`dg_windows_loopback_connection`, fixed port) is satisfied by an earlier
+  payload's event before the live one arrives.
+- The next start of sigmacatch replays the events of the previous payload
+  through the same channel.
 
 A run is clean only on a VM started since the previous payload: at its next
 start sigmacatch drains the Event Log channels again and replays the events of
