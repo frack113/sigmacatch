@@ -1,0 +1,16 @@
+title: Linux Diag Process Terminated (Sysmon Schema)
+id: 6229eac2-ac07-401e-b906-d5a618491d6c
+status: experimental
+description: Matches the end of hostname, started by the diagnostics payload on Linux.
+author: sigmacatch
+date: 2026-12-31
+logsource:
+    product: linux
+    category: process_termination
+detection:
+    selection:
+        Image|endswith: '/hostname'
+    condition: selection
+falsepositives:
+    - None known; the marker belongs to the diagnostics measurement round
+level: low

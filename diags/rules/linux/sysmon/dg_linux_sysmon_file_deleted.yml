@@ -1,0 +1,16 @@
+title: Linux Diag File Deleted (Sysmon Schema)
+id: 26f4b23a-7401-48c1-a7d0-7e4d91b0e547
+status: experimental
+description: Matches the deletion of the diagnostics payload file on Linux.
+author: sigmacatch
+date: 2026-12-31
+logsource:
+    product: linux
+    category: file_delete
+detection:
+    selection:
+        TargetFilename|endswith: 'payload.trash'
+    condition: selection
+falsepositives:
+    - None known; the marker belongs to the diagnostics measurement round
+level: low

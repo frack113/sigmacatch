@@ -1,0 +1,17 @@
+title: Linux Diag Loopback Listen (Sysmon Schema)
+id: bc7045f1-3bfb-4fc9-9be4-d688bdd4db8e
+status: experimental
+description: Matches the loopback listener of the diagnostics payload on Linux.
+author: sigmacatch
+date: 2026-12-31
+logsource:
+    product: linux
+    category: network_listen
+detection:
+    selection:
+        SourceIp: '127.0.0.1'
+        SourcePort: 59999
+    condition: selection
+falsepositives:
+    - None known; the marker belongs to the diagnostics measurement round
+level: low

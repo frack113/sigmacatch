@@ -1,0 +1,16 @@
+title: Linux Diag File Mode Changed (Sysmon Schema)
+id: 31a88b25-18f9-425c-a950-e8a751b3d1e9
+status: experimental
+description: Matches the permission change the diagnostics payload applies to its file on Linux.
+author: sigmacatch
+date: 2026-12-31
+logsource:
+    product: linux
+    category: file_chmod
+detection:
+    selection:
+        TargetFilename|endswith: 'payload.chmod'
+    condition: selection
+falsepositives:
+    - None known; the marker belongs to the diagnostics measurement round
+level: low

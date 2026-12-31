@@ -39,9 +39,10 @@ printf 'diagnostics measurement round\n' > "$WORK/payload.created"
 /bin/echo sigmacatch-diag-burst
 /bin/echo sigmacatch-diag-burst
 
-# dg_linux_sysmon_loopback_connection (a TCP connection opened by bash).
+# dg_linux_sysmon_loopback_connection and dg_linux_sysmon_listen (a TCP
+# connection opened by bash to a loopback listener).
 # A python listener accepts it once; without python3 the step is skipped and
-# the rule stays active, which the score of the round shows.
+# the rules stay active, which the score of the round shows.
 if command -v python3 >/dev/null 2>&1; then
     python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 59999)); s.listen(1); c, _ = s.accept(); c.close()' &
     listener=$!
@@ -52,6 +53,37 @@ if command -v python3 >/dev/null 2>&1; then
 else
     echo "python3 not found: the loopback connection step is skipped" >&2
 fi
+
+# dg_linux_sysmon_file_chmod
+printf 'mode\n' > "$WORK/payload.chmod"
+/bin/chmod 600 "$WORK/payload.chmod"
+
+# dg_linux_sysmon_file_renamed (source path and target path)
+printf 'rename\n' > "$WORK/payload.rename.source"
+/bin/mv "$WORK/payload.rename.source" "$WORK/payload.renamed"
+
+# dg_linux_sysmon_file_deleted
+/usr/bin/touch "$WORK/payload.trash"
+/bin/rm "$WORK/payload.trash"
+
+# dg_linux_sysmon_pipe_created (a named pipe)
+/usr/bin/mkfifo "$WORK/payload.fifo"
+
+# dg_linux_sysmon_process_terminated
+/usr/bin/hostname > /dev/null
+
+# dg_linux_sysmon_dns_query (a query for a name that does not resolve)
+/usr/bin/getent hosts sigmacatch-diag.invalid > /dev/null 2>&1 || true
+
+# dg_linux_sysmon_raw_device_read (the first sector of the root disk). The probe
+# recognises raw paths only (/dev/sda, /dev/dm-0, ...), so the device is resolved
+# first. Reading a block device needs root: run the payload as root in this
+# mode, otherwise the step fails and the rule stays active.
+root_device="$(readlink -f "$(findmnt -n -o SOURCE / 2>/dev/null)" 2>/dev/null || true)"
+case "$root_device" in
+    /dev/*) /usr/bin/dd if="$root_device" of=/dev/null bs=512 count=1 2>/dev/null || echo "root disk read failed (run the payload as root)" >&2 ;;
+    *) echo "root disk not found: the raw device read step is skipped" >&2 ;;
+esac
 
 echo "Linux payload done; sleeping $SLEEP_SECONDS s before the stop file"
 sleep "$SLEEP_SECONDS"
