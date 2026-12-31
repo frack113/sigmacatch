@@ -15,7 +15,7 @@ use rsigma_eval::{
     CorrelationAction, CorrelationConfig, CorrelationEngine, CorrelationEventMode,
     EvaluationResult, GroupByField, GroupKey, TimestampFallback,
 };
-use rsigma_parser::{CorrelationRule, SigmaRule};
+use rsigma_parser::{CorrelationRule, FilterRule, SigmaCollection, SigmaRule};
 use serde_json::Value;
 use sigmacatch_core::rule::RuleProvider;
 use sigmacatch_core::types::Alert;
@@ -33,6 +33,8 @@ pub(crate) struct CorrelationTemplate {
     base_rules: Vec<SigmaRule>,
     /// Kept correlation rules.
     correlations: Vec<CorrelationRule>,
+    /// Global filters; the ones targeting a base rule narrow it.
+    filters: Vec<FilterRule>,
     /// Correlation id → path its regression entry directory derives from
     /// ([`RuleProvider::correlation_output_path`]).
     correlation_paths: HashMap<Uuid, PathBuf>,
@@ -101,6 +103,7 @@ impl CorrelationTemplate {
         Some(Self {
             base_rules,
             correlations: rules.correlations().to_vec(),
+            filters: rules.filters().to_vec(),
             correlation_paths,
             horizons,
         })
@@ -125,6 +128,7 @@ impl CorrelationTemplate {
         Some(Self {
             base_rules: self.base_rules.clone(),
             correlations,
+            filters: self.filters.clone(),
             correlation_paths: self
                 .correlation_paths
                 .iter()
@@ -315,44 +319,74 @@ impl CorrelationState {
             rule_refs.insert(uuid, refs);
         }
 
+        // The base rules of every kept correlation, added to the engine once.
+        let per_correlation: Vec<HashSet<Uuid>> = template
+            .correlations
+            .iter()
+            .map(|correlation| {
+                let mut base_rule_ids = HashSet::new();
+                for reference in &correlation.rules {
+                    match ref_to_id.get(reference) {
+                        Some(id) => {
+                            base_rule_ids.insert(*id);
+                        }
+                        None => tracing::warn!(
+                            "Correlation {:?} references rule {:?}, which is not loaded",
+                            correlation.title,
+                            reference
+                        ),
+                    }
+                }
+                base_rule_ids
+            })
+            .collect();
+        let referenced: HashSet<Uuid> = per_correlation
+            .iter()
+            .flat_map(|ids| ids.iter().copied())
+            .collect();
+        // A service-less generic network base rule compiles as both routed
+        // variants, like in the main engine.
+        let base_rules: Vec<SigmaRule> = template
+            .base_rules
+            .iter()
+            .filter(|rule| {
+                rule.id
+                    .as_deref()
+                    .and_then(|id| Uuid::parse_str(id).ok())
+                    .is_some_and(|id| referenced.contains(&id))
+            })
+            .flat_map(|rule| {
+                crate::pipelines::routed_variants(rule)
+                    .into_iter()
+                    .map(|variant| variant.into_owned())
+            })
+            .collect();
+        if template.filters.is_empty() {
+            for rule in &base_rules {
+                if let Err(e) = engine.add_rule(rule) {
+                    tracing::warn!(
+                        "Base rule {:?} could not be added to the correlation engine: {e}",
+                        rule.title
+                    );
+                }
+            }
+        } else {
+            // Global filters narrow the base rules too: one collection load
+            // lets the pipelines rewrite each filter in the context of the
+            // rule it targets, as in the main engine.
+            let mut collection = SigmaCollection::new();
+            collection.rules = base_rules;
+            collection.filters = template.filters.clone();
+            if let Err(e) = engine.add_collection(&collection) {
+                tracing::warn!(
+                    "Correlation base rules could not be loaded with their global filters: {e}"
+                );
+                return None;
+            }
+        }
+
         let mut loaded: Vec<LoadedCorrelation> = Vec::new();
-        let mut added_rule_ids: HashSet<Uuid> = HashSet::new();
-        for correlation in &template.correlations {
-            let mut base_rule_ids = HashSet::new();
-            for reference in &correlation.rules {
-                match ref_to_id.get(reference) {
-                    Some(id) => {
-                        base_rule_ids.insert(*id);
-                    }
-                    None => tracing::warn!(
-                        "Correlation {:?} references rule {:?}, which is not loaded",
-                        correlation.title,
-                        reference
-                    ),
-                }
-            }
-
-            for rule in &template.base_rules {
-                let Some(uuid) = rule.id.as_deref().and_then(|id| Uuid::parse_str(id).ok()) else {
-                    continue;
-                };
-                if !base_rule_ids.contains(&uuid) || !added_rule_ids.insert(uuid) {
-                    continue;
-                }
-                // A service-less generic network base rule compiles as both
-                // routed variants, like in the main engine.
-                for variant in crate::pipelines::routed_variants(rule) {
-                    if let Err(e) = engine.add_rule(variant.as_ref()) {
-                        tracing::warn!(
-                            "Base rule {:?} of correlation {:?} could not be added to the \
-                             correlation engine: {e}",
-                            rule.title,
-                            correlation.title
-                        );
-                    }
-                }
-            }
-
+        for (correlation, base_rule_ids) in template.correlations.iter().zip(per_correlation) {
             let group_by = match correlation_group_by(pipelines, correlation) {
                 Ok(group_by) => group_by,
                 Err(e) => {

@@ -3,7 +3,7 @@
 
 //! Rule filtering: the configured product, status, level, size and author filters.
 
-use super::{LoadStats, MinLevel, MinStatus, SigmaRule, SigmahqRules};
+use super::{LoadStats, MinLevel, MinStatus, SigmaRule, SigmahqRules, retain_targeted_filters};
 use rsigma_parser::CorrelationRule;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -235,6 +235,10 @@ impl SigmahqRules {
 
         let rules_loaded = rules.len() as u64;
         let kept_ids: HashSet<&str> = rules.iter().filter_map(|r| r.id.as_deref()).collect();
+        // A filter none of the kept rules is a target of narrows nothing.
+        let (mut filters, mut filter_digests) = (self.filters, self.filter_digests);
+        let dropped_filters = retain_targeted_filters(&mut filters, &mut filter_digests, &rules);
+        let loaded_filters = filters.len() as u64;
         let source_digests = self
             .source_digests
             .into_iter()
@@ -248,6 +252,8 @@ impl SigmahqRules {
             internal_rule_ids,
             shared_file_correlations: self.shared_file_correlations,
             source_digests,
+            filters,
+            filter_digests,
             stats: LoadStats {
                 rules_loaded,
                 rules_filtered_product: filtered_product,
@@ -271,7 +277,8 @@ impl SigmahqRules {
                     .correlation_rules_skipped_unsupported,
                 correlation_rules_filtered: dropped_correlations_filtered,
                 internal_base_rules: self.stats.internal_base_rules,
-                filter_rules_dropped: self.stats.filter_rules_dropped,
+                filter_rules_dropped: dropped_filters,
+                filter_rules_loaded: loaded_filters,
                 network_rules_out_of_scope: self.stats.network_rules_out_of_scope,
             },
         }

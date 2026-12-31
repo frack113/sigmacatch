@@ -50,10 +50,13 @@ pub struct LoadStats {
     /// Base rules that exist only as internal dependencies of a correlation in
     /// the same multi-document YAML file. They never produce regression data.
     pub internal_base_rules: u64,
-    /// Filter documents dropped because sigmacatch does not apply global
-    /// filters yet. A non-zero value means the targeted rules evaluate without
-    /// their filter conditions.
+    /// Filter documents dropped because none of the rules they target is
+    /// kept: by the rule filter, or by a subset. A non-zero value means those
+    /// filters no longer narrow anything.
     pub filter_rules_dropped: u64,
+    /// Global filter documents kept; the engine applies each to the rules it
+    /// targets (an `any` filter to every rule).
+    pub filter_rules_loaded: u64,
     /// Rules using the product-less generic `category: network` logsource
     /// with a service outside the taxonomy (`connection`, `dns`; no service
     /// covers both). Those rules never match collected telemetry.

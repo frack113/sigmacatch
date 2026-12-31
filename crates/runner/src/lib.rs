@@ -389,7 +389,7 @@ fn load_rules(
     let stats = rules.stats();
 
     info!(
-        "Loaded {} rules ({} skipped by existing regression, {} filtered by product, {} filtered by status, {} filtered by level, {} filtered by author, {} rule files failed to parse, {} rules ignore their timeframe, {} correlation rules dropped, {} correlations kept, {} correlation rules skipped, {} filter rules dropped, {} generic network rules out of scope)",
+        "Loaded {} rules ({} skipped by existing regression, {} filtered by product, {} filtered by status, {} filtered by level, {} filtered by author, {} rule files failed to parse, {} rules ignore their timeframe, {} correlation rules dropped, {} correlations kept, {} correlation rules skipped, {} filter rules dropped, {} global filters loaded, {} generic network rules out of scope)",
         stats.rules_loaded,
         existing.len(),
         stats.rules_filtered_product,
@@ -406,6 +406,7 @@ fn load_rules(
             + stats.correlation_rules_skipped_unsupported
             + stats.correlation_rules_filtered,
         stats.filter_rules_dropped,
+        stats.filter_rules_loaded,
         stats.network_rules_out_of_scope,
     );
 
@@ -481,13 +482,15 @@ fn run_dry(config: &Config) -> Result<()> {
         correlation_options(config),
     )?;
     eprintln!(
-        "Dry-run OK — {} rules loaded ({} candidates), {} filtered by product, {} by status, {} by level, {} by author",
+        "Dry-run OK — {} rules loaded ({} candidates), {} filtered by product, {} by status, {} by level, {} by author, {} filter rules dropped, {} global filters loaded",
         stats.rules_loaded,
         stats.rules_total_candidate,
         stats.rules_filtered_product,
         stats.rules_filtered_status,
         stats.rules_filtered_level,
         stats.rules_filtered_author,
+        stats.filter_rules_dropped,
+        stats.filter_rules_loaded,
     );
     if let Some(path) = hir_cache_path {
         eprintln!("HIR cache: {}", path.display());
@@ -560,8 +563,8 @@ fn run_dry(config: &Config) -> Result<()> {
     }
     if stats.filter_rules_dropped > 0 {
         eprintln!(
-            "WARNING — {} filter rule(s) were dropped: sigmacatch does not apply \
-             global filter documents yet (see the warnings above)",
+            "WARNING — {} filter rule(s) were dropped: none of the rules they target is \
+             loaded after the rule filter (see the warnings above)",
             stats.filter_rules_dropped
         );
     }

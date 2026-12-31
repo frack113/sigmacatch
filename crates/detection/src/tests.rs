@@ -2660,3 +2660,233 @@ fn test_placeholder_hir_cache_key_includes_values() {
     warm_beta.process_events();
     assert_eq!(warm_beta.get_alerts().len(), 1);
 }
+
+// ─── Global filter documents ─────────────────────────────────────────
+
+const EXEC_RULE_YAML: &str = r#"title: Executable Started
+id: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa
+status: test
+author: Test Author
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection:
+    Image|endswith: '.exe'
+  condition: selection
+"#;
+
+const EXCLUDE_CMD_FILTER_YAML: &str = r#"title: Exclude Cmd
+id: cccccccc-cccc-4ccc-8ccc-cccccccccccc
+status: test
+logsource:
+  product: windows
+  category: process_creation
+filter:
+  rules:
+    - aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa
+  selection:
+    Image|endswith: '\cmd.exe'
+  condition: not selection
+"#;
+
+const EXCLUDE_CMD_FOR_EVERY_RULE_YAML: &str = r#"title: Exclude Cmd For Every Rule
+id: dddddddd-dddd-4ddd-8ddd-dddddddddddd
+status: test
+logsource:
+  product: windows
+filter:
+  rules: any
+  selection:
+    Image|endswith: '\cmd.exe'
+  condition: not selection
+"#;
+
+const KEEP_CMD_FILTER_YAML: &str = r#"title: Keep Cmd Only
+id: eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee
+status: test
+logsource:
+  product: windows
+  category: process_creation
+filter:
+  rules:
+    - aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa
+  selection:
+    Image|endswith: '\cmd.exe'
+  condition: selection
+"#;
+
+fn exec_event(image: &str, sec: u32) -> Event {
+    let json = serde_json::json!({
+        "Event": {
+            "System": {
+                "Channel": "Microsoft-Windows-Sysmon/Operational",
+                "EventID": 1,
+                "TimeCreated": {
+                    "#attributes": {
+                        "SystemTime": format!("2026-01-01T00:00:{sec:02}Z")
+                    }
+                }
+            },
+            "EventData": { "Image": image }
+        }
+    });
+    let mut event = Event::new(json.clone(), json, Vec::new());
+    event.inject_logsource_fields_for("windows", None);
+    event
+}
+
+/// A global filter narrows the rule it targets, with the field pipeline
+/// rewriting its fields exactly as it rewrites the rule's.
+#[test]
+fn test_global_filter_excludes_the_targeted_rule() {
+    let rules = rules_from(&[
+        ("exec.yml", EXEC_RULE_YAML),
+        ("filter.yml", EXCLUDE_CMD_FILTER_YAML),
+    ]);
+    let mut engine = DetectionEngine::new(&rules).unwrap();
+    assert_eq!(engine.rule_count(), 1);
+    engine.put_events(vec![
+        exec_event("C:\\Windows\\System32\\cmd.exe", 1),
+        exec_event("C:\\Windows\\notepad.exe", 2),
+    ]);
+    engine.process_events();
+    let alerts = engine.get_alerts();
+    assert_eq!(
+        alerts.len(),
+        1,
+        "the filter excludes cmd.exe, so only notepad fires"
+    );
+    let kept = alerts[0].event_json["Event"]["EventData"]["Image"]
+        .as_str()
+        .unwrap();
+    assert!(kept.ends_with("notepad.exe"));
+
+    // A positive filter keeps the rule firing only for what it selects.
+    let rules = rules_from(&[
+        ("exec.yml", EXEC_RULE_YAML),
+        ("filter.yml", KEEP_CMD_FILTER_YAML),
+    ]);
+    let mut engine = DetectionEngine::new(&rules).unwrap();
+    engine.put_events(vec![
+        exec_event("C:\\Windows\\System32\\cmd.exe", 1),
+        exec_event("C:\\Windows\\notepad.exe", 2),
+    ]);
+    engine.process_events();
+    let alerts = engine.get_alerts();
+    assert_eq!(alerts.len(), 1);
+    assert!(
+        alerts[0].event_json["Event"]["EventData"]["Image"]
+            .as_str()
+            .unwrap()
+            .ends_with("cmd.exe")
+    );
+}
+
+/// `rules: any` applies the filter to every rule its logsource contains.
+#[test]
+fn test_global_filter_any_targets_every_rule() {
+    let rules = rules_from(&[
+        ("exec.yml", EXEC_RULE_YAML),
+        ("filter.yml", EXCLUDE_CMD_FOR_EVERY_RULE_YAML),
+    ]);
+    let mut engine = DetectionEngine::new(&rules).unwrap();
+    engine.put_events(vec![
+        exec_event("C:\\Windows\\System32\\cmd.exe", 1),
+        exec_event("C:\\Windows\\notepad.exe", 2),
+    ]);
+    engine.process_events();
+    let alerts = engine.get_alerts();
+    assert_eq!(alerts.len(), 1);
+}
+
+/// Global filters are applied at compile time, so a set that carries one
+/// never reads nor writes a HIR cache (a blob would not retain them).
+#[test]
+fn test_global_filters_bypass_the_hir_cache() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("filters.hir");
+    let rules = rules_from(&[
+        ("exec.yml", EXEC_RULE_YAML),
+        ("filter.yml", EXCLUDE_CMD_FILTER_YAML),
+    ]);
+    let mut engine = DetectionEngine::new_with_hir_cache(&rules, Some(cache.clone())).unwrap();
+    assert!(!cache.exists(), "a set with filters writes no blob");
+    engine.put_events(vec![
+        exec_event("C:\\Windows\\System32\\cmd.exe", 1),
+        exec_event("C:\\Windows\\notepad.exe", 2),
+    ]);
+    engine.process_events();
+    assert_eq!(
+        engine.get_alerts().len(),
+        1,
+        "the filter still applies without a cache"
+    );
+}
+
+/// The lenient constructor with filters still reports each failing rule on
+/// its own and applies the filters to the rules that compile.
+#[test]
+fn test_lenient_with_global_filters_reports_failing_rules() {
+    let rules = rules_from(&[
+        ("a_bad.yml", BAD_RULE_YAML),
+        ("b_exec.yml", EXEC_RULE_YAML),
+        ("c_filter.yml", EXCLUDE_CMD_FILTER_YAML),
+    ]);
+    let (mut engine, failed) = DetectionEngine::new_lenient(&rules).unwrap();
+    assert_eq!(failed.len(), 1, "the bad rule fails on its own: {failed:?}");
+    assert_eq!(rules.rules()[failed[0].0].title, "Bad Rule");
+    assert_eq!(engine.rule_count(), 1);
+    engine.put_events(vec![
+        exec_event("C:\\Windows\\System32\\cmd.exe", 1),
+        exec_event("C:\\Windows\\notepad.exe", 2),
+    ]);
+    engine.process_events();
+    assert_eq!(engine.get_alerts().len(), 1);
+}
+
+/// A global filter targeting a correlation's base rule narrows what feeds
+/// the correlation.
+#[test]
+fn correlation_base_rule_respects_global_filter() {
+    let corr = r#"title: Exec Burst
+id: 77777777-7777-4777-8777-777777777777
+status: experimental
+level: medium
+correlation:
+  type: event_count
+  rules:
+    - aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa
+  timespan: 5m
+  condition:
+    gte: 2
+"#;
+    let rules = rules_with_correlations(
+        &[
+            ("exec.yml", EXEC_RULE_YAML),
+            ("filter.yml", EXCLUDE_CMD_FILTER_YAML),
+            ("corr.yml", corr),
+        ],
+        900,
+        100,
+    );
+
+    // Two excluded events: nothing reaches the correlation.
+    let mut engine = correlation_engine(&rules, 900, 100);
+    engine.put_events(vec![
+        exec_event("C:\\Windows\\System32\\cmd.exe", 1),
+        exec_event("C:\\Windows\\System32\\cmd.exe", 2),
+    ]);
+    engine.process_events();
+    assert_eq!(engine.get_alerts().len(), 0);
+
+    // Two kept events: the correlation fires.
+    let mut engine = correlation_engine(&rules, 900, 100);
+    engine.put_events(vec![
+        exec_event("C:\\Windows\\notepad.exe", 1),
+        exec_event("C:\\Windows\\notepad.exe", 2),
+    ]);
+    engine.process_events();
+    let alerts = engine.get_alerts();
+    assert_eq!(alerts.iter().filter(|a| a.is_correlation()).count(), 1);
+}
