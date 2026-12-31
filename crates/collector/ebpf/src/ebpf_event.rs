@@ -621,15 +621,16 @@ impl EventBuilder {
     /// file. Writes to sockets, pipes and terminals are not file changes and
     /// are discarded.
     pub fn file_change_event(&mut self, ev: &FileChangeEvent) -> Option<Event> {
-        if ev.fd < 0 {
-            return None;
-        }
-        let fd_path = format!("/proc/{}/fd/{}", ev.pid, ev.fd);
-        let path = fs::read_link(&fd_path).ok()?;
-        if !fs::metadata(&fd_path).ok()?.is_file() {
-            return None;
-        }
-        let target = path.to_string_lossy().into_owned();
+        // The path the probe kept from the open of the descriptor comes first;
+        // it survives the close that often follows a write at once. Without
+        // it the descriptor is read through /proc, which only works while
+        // the process still holds it open.
+        let kept_path = ev.path_str();
+        let target = if kept_path.is_empty() {
+            fd_path_of_regular_file(ev.pid, ev.fd)?
+        } else {
+            resolve_target_or_fd(ev.pid, ev.dirfd, kept_path, ev.fd)
+        };
         let now = OffsetDateTime::now_utc();
         let (guid, image) = match self.parents.get(&ev.pid) {
             Some(info) => (info.guid.clone(), info.image.clone()),
@@ -1475,6 +1476,20 @@ fn write_syscall_name(id: u32) -> &'static str {
         WRITE_PWRITEV2 => "pwritev2",
         _ => "unknown",
     }
+}
+
+/// The path of a descriptor that the process still holds open, when it is a
+/// regular file; `None` otherwise.
+fn fd_path_of_regular_file(pid: u32, fd: i32) -> Option<String> {
+    if fd < 0 {
+        return None;
+    }
+    let fd_path = format!("/proc/{pid}/fd/{fd}");
+    let path = fs::read_link(&fd_path).ok()?;
+    if !fs::metadata(&fd_path).ok()?.is_file() {
+        return None;
+    }
+    Some(path.to_string_lossy().into_owned())
 }
 
 fn resolve_target_or_fd(pid: u32, dirfd: i32, raw: &str, fd: i32) -> String {

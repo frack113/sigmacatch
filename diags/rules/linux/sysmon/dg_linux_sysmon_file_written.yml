@@ -1,0 +1,16 @@
+title: Linux Diag File Written (Sysmon Schema)
+id: 2038a92c-03de-4ca4-8ca8-44073b0516bb
+status: experimental
+description: Matches the append the diagnostics payload writes to its file on Linux.
+author: sigmacatch
+date: 2026-12-31
+logsource:
+    product: linux
+    category: file_change
+detection:
+    selection:
+        TargetFilename|endswith: 'payload.written'
+    condition: selection
+falsepositives:
+    - None known; the name belongs to the diagnostics measurement round
+level: low
