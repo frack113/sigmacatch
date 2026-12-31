@@ -1,0 +1,20 @@
+title: macOS Diag File Created
+id: 3cd4dffb-8922-4292-84bd-f2cd216461c6
+status: experimental
+description: Matches the creation of the payload file on macOS, on the event type and the name.
+author: sigmacatch
+date: 2026-12-31
+logsource:
+    product: macos
+    category: file_event
+detection:
+    selection_type:
+        EventType: 'create'
+    selection_name:
+        TargetFilename|contains|all:
+            - 'sigmacatch-diag'
+            - 'payload.created'
+    condition: all of selection_*
+falsepositives:
+    - None known; the name belongs to the diagnostics measurement round
+level: low

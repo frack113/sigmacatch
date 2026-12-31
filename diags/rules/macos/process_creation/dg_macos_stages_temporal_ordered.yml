@@ -1,0 +1,43 @@
+title: Correlation - macOS Diag Stage One Then Stage Two (Temporal Ordered)
+id: 13b99fd7-a26e-4011-88fa-eb433e97103c
+status: experimental
+description: Fires when stage one of the diagnostics payload is followed by stage two, same user, within one minute.
+author: sigmacatch
+date: 2026-12-31
+correlation:
+    type: temporal_ordered
+    rules:
+        - dg_macos_stage_one
+        - dg_macos_stage_two
+    group-by:
+        - User
+    timespan: 1m
+    condition:
+        gte: 2
+falsepositives:
+    - None known; the markers belong to the diagnostics measurement round
+level: low
+---
+title: macOS Diag Stage One (Temporal Ordered)
+name: dg_macos_stage_one
+id: fcefbaa9-dc83-4c31-8c35-7a27a14dfa01
+description: Matches the stage one marker command of the diagnostics measurement payload on macOS.
+logsource:
+    product: macos
+    category: process_creation
+detection:
+    selection:
+        CommandLine|contains: 'sigmacatch-diag-stage-1'
+    condition: selection
+---
+title: macOS Diag Stage Two (Temporal Ordered)
+name: dg_macos_stage_two
+id: 54fd27b7-8955-4f0a-afc6-527dc4229be1
+description: Matches the stage two marker command of the diagnostics measurement payload on macOS.
+logsource:
+    product: macos
+    category: process_creation
+detection:
+    selection:
+        CommandLine|contains: 'sigmacatch-diag-stage-2'
+    condition: selection

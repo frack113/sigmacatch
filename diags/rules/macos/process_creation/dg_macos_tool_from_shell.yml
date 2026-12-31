@@ -1,0 +1,20 @@
+title: macOS Diag Tool Started From A Shell
+id: 98d6935e-5312-4fdc-84b2-94bb185dc47c
+status: experimental
+description: Matches mkdir started by bash or zsh on macOS (two-field match of the payload).
+author: sigmacatch
+date: 2026-12-31
+logsource:
+    product: macos
+    category: process_creation
+detection:
+    selection_tool:
+        Image|endswith: '/mkdir'
+    selection_parent:
+        ParentImage|endswith:
+            - '/bash'
+            - '/zsh'
+    condition: all of selection_*
+falsepositives:
+    - Scripts that create directories
+level: low

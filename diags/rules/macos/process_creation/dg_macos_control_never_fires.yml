@@ -1,0 +1,17 @@
+title: macOS Diag Control - Never Fires
+id: 0073c5d0-cdd4-4ab7-be21-99d9556d58fb
+status: experimental
+description: Control rule of the diagnostics round. The payload never runs this command, so this rule
+    must stay active at the end of a round and must never write regression data.
+author: sigmacatch
+date: 2026-12-31
+logsource:
+    product: macos
+    category: process_creation
+detection:
+    selection:
+        CommandLine|contains: 'sigmacatch-diag-never'
+    condition: selection
+falsepositives:
+    - None; a match means the engine fired without its trigger
+level: low
