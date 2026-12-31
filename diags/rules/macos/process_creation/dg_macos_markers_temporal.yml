@@ -1,0 +1,43 @@
+title: Correlation - macOS Diag Two Markers (Temporal)
+id: 3febf2d3-3371-439f-95a5-fbaf068d56d9
+status: experimental
+description: Fires when the two markers of the diagnostics payload run, same user, within one minute, in any order.
+author: sigmacatch
+date: 2026-12-31
+correlation:
+    type: temporal
+    rules:
+        - dg_macos_temporal_marker_a
+        - dg_macos_temporal_marker_b
+    group-by:
+        - User
+    timespan: 1m
+    condition:
+        gte: 2
+falsepositives:
+    - None known; the markers belong to the diagnostics measurement round
+level: low
+---
+title: macOS Diag Temporal Marker A
+name: dg_macos_temporal_marker_a
+id: 80efed82-1a01-4ce3-9875-dab702be5e43
+description: Matches the first temporal marker command of the diagnostics payload on macOS.
+logsource:
+    product: macos
+    category: process_creation
+detection:
+    selection:
+        CommandLine|contains: 'sigmacatch-diag-temporal-a'
+    condition: selection
+---
+title: macOS Diag Temporal Marker B
+name: dg_macos_temporal_marker_b
+id: e220f535-d53c-4fe2-8f78-91c608bd537d
+description: Matches the second temporal marker command of the diagnostics payload on macOS.
+logsource:
+    product: macos
+    category: process_creation
+detection:
+    selection:
+        CommandLine|contains: 'sigmacatch-diag-temporal-b'
+    condition: selection

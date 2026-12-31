@@ -44,6 +44,18 @@ printf 'diagnostics measurement round\n' > "$WORK/payload.created"
 /bin/echo sigmacatch-diag-burst
 /bin/echo sigmacatch-diag-burst
 
+# dg_macos_markers_temporal (two markers, any order)
+/bin/echo sigmacatch-diag-temporal-a
+/bin/echo sigmacatch-diag-temporal-b
+
+# dg_macos_whoami_from_shell (whoami started by the shell)
+/usr/bin/whoami
+
+# dg_macos_sudo (a sudo invocation; the event carries no Sigma category)
+if [ -x /usr/bin/sudo ]; then
+    /usr/bin/sudo -n /bin/echo sigmacatch-diag-sudo || echo "sudo step skipped" >&2
+fi
+
 # dg_macos_file_renamed (source path and target path)
 printf 'rename\n' > "$WORK/payload.rename.source"
 /bin/mv "$WORK/payload.rename.source" "$WORK/payload.renamed"

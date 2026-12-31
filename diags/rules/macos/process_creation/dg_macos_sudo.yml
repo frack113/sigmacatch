@@ -1,0 +1,16 @@
+title: macOS Diag Sudo
+id: e9c88b98-828c-45b0-a137-996a295576cf
+status: experimental
+description: Matches the sudo invocation of the diagnostics payload on macOS. The event carries no Sigma category.
+author: sigmacatch
+date: 2026-12-31
+logsource:
+    product: macos
+detection:
+    selection:
+        EventType: 'sudo'
+        Image|endswith: '/sudo'
+    condition: selection
+falsepositives:
+    - Any sudo invocation
+level: low
