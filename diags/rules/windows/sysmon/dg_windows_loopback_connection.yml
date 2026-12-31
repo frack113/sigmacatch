@@ -1,0 +1,18 @@
+title: Windows Diag Loopback Connection
+id: 55bc0c8c-c298-4029-a94a-b3657f797607
+status: experimental
+description: Matches the loopback TCP connection the diagnostics payload opens with PowerShell, in the Sysmon schema.
+author: sigmacatch
+date: 2026-12-31
+logsource:
+    product: windows
+    category: network_connection
+detection:
+    selection:
+        Image|endswith: '\powershell.exe'
+        DestinationIp: '127.0.0.1'
+        DestinationPort: 59999
+    condition: selection
+falsepositives:
+    - None known; the port belongs to the diagnostics measurement round
+level: low

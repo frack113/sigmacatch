@@ -1,0 +1,16 @@
+title: Windows Diag Registry Key Deleted
+id: e5285d17-bb81-407c-abb3-60886761f60c
+status: experimental
+description: Matches the deletion of the renamed diagnostics payload registry key on Windows.
+author: sigmacatch
+date: 2026-12-31
+logsource:
+    product: windows
+    category: registry_delete
+detection:
+    selection:
+        TargetObject|endswith: '\\sigmacatch-probe-renamed'
+    condition: selection
+falsepositives:
+    - None known; the marker belongs to the diagnostics measurement round
+level: low

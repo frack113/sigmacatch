@@ -1,0 +1,16 @@
+title: macOS Diag Exact Image
+id: 14d2f9f8-5471-48ad-a22e-0d35c1805ae5
+status: experimental
+description: Matches the execution of /usr/bin/true on macOS (exact image path match of the payload).
+author: sigmacatch
+date: 2026-12-31
+logsource:
+    product: macos
+    category: process_creation
+detection:
+    selection:
+        Image: '/usr/bin/true'
+    condition: selection
+falsepositives:
+    - Any script calling /usr/bin/true
+level: low

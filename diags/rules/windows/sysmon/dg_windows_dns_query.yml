@@ -1,0 +1,16 @@
+title: Windows Diag DNS Query
+id: 753a7b91-be85-4df4-8751-156416582749
+status: experimental
+description: Matches the DNS query of a name carrying the diagnostics payload marker, in the Sysmon schema.
+author: sigmacatch
+date: 2026-12-31
+logsource:
+    product: windows
+    category: dns_query
+detection:
+    selection:
+        QueryName|contains: 'sigmacatch-diag'
+    condition: selection
+falsepositives:
+    - None known; the name belongs to the diagnostics measurement round
+level: low

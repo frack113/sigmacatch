@@ -1,0 +1,16 @@
+title: Linux Diag DNS Query (Sysmon Schema)
+id: 4fa24f1c-5ecc-484e-9218-3490ad326840
+status: experimental
+description: Matches the DNS query of a name carrying the diagnostics payload marker on Linux.
+author: sigmacatch
+date: 2026-12-31
+logsource:
+    product: linux
+    category: dns_query
+detection:
+    selection:
+        QueryName|contains: 'sigmacatch-diag'
+    condition: selection
+falsepositives:
+    - None known; the marker belongs to the diagnostics measurement round
+level: low

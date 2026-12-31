@@ -1,0 +1,16 @@
+title: Windows Diag Process Terminated
+id: 6fa79d29-43d4-4ec6-8aa4-ef62a2bcdf12
+status: experimental
+description: Matches the end of hostname.exe, started by the diagnostics payload on Windows.
+author: sigmacatch
+date: 2026-12-31
+logsource:
+    product: windows
+    category: process_termination
+detection:
+    selection:
+        Image|endswith: '\\hostname.exe'
+    condition: selection
+falsepositives:
+    - None known; the marker belongs to the diagnostics measurement round
+level: low

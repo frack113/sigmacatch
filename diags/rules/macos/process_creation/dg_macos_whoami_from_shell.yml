@@ -1,0 +1,19 @@
+title: macOS Diag Tool Started From A Shell (Whoami)
+id: fcca4503-6e82-44d9-b69a-6071668686de
+status: experimental
+description: Matches whoami started by bash or zsh on macOS, the parent-image match of the diagnostics payload.
+author: sigmacatch
+date: 2026-12-31
+logsource:
+    product: macos
+    category: process_creation
+detection:
+    selection:
+        Image|endswith: '/whoami'
+        ParentImage|endswith:
+            - '/bash'
+            - '/zsh'
+    condition: selection
+falsepositives:
+    - Scripts that print the user name
+level: low

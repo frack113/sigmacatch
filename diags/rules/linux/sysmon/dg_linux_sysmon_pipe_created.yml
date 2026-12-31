@@ -1,0 +1,16 @@
+title: Linux Diag Pipe Created (Sysmon Schema)
+id: 79df47ef-d667-4f2f-8c48-05c9092e29eb
+status: experimental
+description: Matches the named pipe the diagnostics payload creates on Linux.
+author: sigmacatch
+date: 2026-12-31
+logsource:
+    product: linux
+    category: pipe_created
+detection:
+    selection:
+        PipeName|contains: 'sigmacatch-diag'
+    condition: selection
+falsepositives:
+    - None known; the marker belongs to the diagnostics measurement round
+level: low

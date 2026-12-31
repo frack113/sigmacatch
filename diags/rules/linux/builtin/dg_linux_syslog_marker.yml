@@ -1,0 +1,17 @@
+title: Linux Diag Syslog Marker
+id: a1888368-9ef2-4947-b56e-837116d6a2b4
+status: experimental
+description: Matches the syslog line written by the diagnostics payload, on its program tag and its message.
+author: sigmacatch
+date: 2026-12-31
+logsource:
+    product: linux
+    service: sigmacatch-diag
+detection:
+    selection:
+        program: 'sigmacatch-diag'
+        message|contains: 'sigmacatch-diag-syslog'
+    condition: selection
+falsepositives:
+    - None known; the marker belongs to the diagnostics measurement round
+level: low

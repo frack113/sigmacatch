@@ -1,0 +1,16 @@
+title: Windows Diag File Creation Time Changed
+id: 123e176d-b1a0-4e1f-9729-1c9d1dd41826
+status: experimental
+description: Matches the creation time change the diagnostics payload applies to its file on Windows.
+author: sigmacatch
+date: 2026-12-31
+logsource:
+    product: windows
+    category: file_change
+detection:
+    selection:
+        TargetFilename|endswith: 'payload.created'
+    condition: selection
+falsepositives:
+    - None known; the marker belongs to the diagnostics measurement round
+level: low

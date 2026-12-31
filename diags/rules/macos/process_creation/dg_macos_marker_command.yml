@@ -1,0 +1,16 @@
+title: macOS Diag Marker Command
+id: 56743f6b-68f5-4d5a-b5cf-bfe6d8d57e73
+status: experimental
+description: Matches the marker command of the diagnostics measurement payload on macOS.
+author: sigmacatch
+date: 2026-12-31
+logsource:
+    product: macos
+    category: process_creation
+detection:
+    selection:
+        CommandLine|contains: 'sigmacatch-diag-echo'
+    condition: selection
+falsepositives:
+    - None known; the marker belongs to the diagnostics measurement round
+level: low

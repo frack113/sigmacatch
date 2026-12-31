@@ -1,0 +1,16 @@
+title: Windows Diag Pipe Created
+id: e3cbf64c-8a2b-462d-9770-4ad23b5494e6
+status: experimental
+description: Matches the named pipe the diagnostics payload creates on Windows.
+author: sigmacatch
+date: 2026-12-31
+logsource:
+    product: windows
+    category: pipe_created
+detection:
+    selection:
+        PipeName|contains: 'sigmacatch-diag-pipe'
+    condition: selection
+falsepositives:
+    - None known; the marker belongs to the diagnostics measurement round
+level: low

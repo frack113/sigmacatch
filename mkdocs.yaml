@@ -60,6 +60,7 @@ nav:
     - Pipeline: dev/pipeline.md
     - Design Notes: dev/design-notes.md
     - SigmaHQ Workflow: dev/git.md
+    - Telemetry coverage: dev/telemetry.md
     - Collectors:
       - Overview: dev/collectors/index.md
       - Windows: dev/collectors/windows.md

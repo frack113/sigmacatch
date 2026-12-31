@@ -1,0 +1,17 @@
+title: macOS Diag File Renamed
+id: 88bb076f-20fb-4e90-a902-90f5edc58761
+status: experimental
+description: Matches the rename of the diagnostics measurement payload file on macOS, on both of its paths.
+author: sigmacatch
+date: 2026-12-31
+logsource:
+    product: macos
+    category: file_rename
+detection:
+    selection:
+        SourceFilename|endswith: 'payload.rename.source'
+        TargetFilename|endswith: 'payload.renamed'
+    condition: selection
+falsepositives:
+    - None known; the names belong to the diagnostics measurement round
+level: low

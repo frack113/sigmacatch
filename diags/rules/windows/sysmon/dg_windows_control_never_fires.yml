@@ -1,0 +1,17 @@
+title: Windows Diag Control - Never Fires
+id: 363fb5f1-abee-451f-afdf-115c0d06ba73
+status: experimental
+description: Control rule of the diagnostics round (Windows). The payload never runs this command, so this rule
+    must stay active at the end of a round and must never write regression data.
+author: sigmacatch
+date: 2026-12-31
+logsource:
+    product: windows
+    category: process_creation
+detection:
+    selection:
+        CommandLine|contains: 'sigmacatch-diag-never'
+    condition: selection
+falsepositives:
+    - None; a match means the engine fired without its trigger
+level: low

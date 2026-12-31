@@ -1,0 +1,17 @@
+title: Linux Diag Marker Command (Sysmon Schema)
+id: 7d7bbf2b-eee3-4d1c-97bd-d694705f55d0
+status: experimental
+description: Matches the marker command of the diagnostics payload in a Linux process creation of the Sysmon schema.
+author: sigmacatch
+date: 2026-12-31
+logsource:
+    product: linux
+    category: process_creation
+detection:
+    selection:
+        Image|endswith: '/echo'
+        CommandLine|contains: 'sigmacatch-diag-echo'
+    condition: selection
+falsepositives:
+    - None known; the marker belongs to the diagnostics measurement round
+level: low

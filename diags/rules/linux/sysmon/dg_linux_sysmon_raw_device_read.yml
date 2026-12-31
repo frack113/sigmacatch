@@ -1,0 +1,16 @@
+title: Linux Diag Block Device Read (Sysmon Schema)
+id: 105b7cf3-75de-4a85-b937-248601a59777
+status: experimental
+description: Matches the read of the first sector of the root disk by the diagnostics payload on Linux.
+author: sigmacatch
+date: 2026-12-31
+logsource:
+    product: linux
+    category: raw_access_thread
+detection:
+    selection:
+        Image|endswith: '/dd'
+    condition: selection
+falsepositives:
+    - Any use of dd on the host
+level: low

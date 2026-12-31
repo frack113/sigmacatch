@@ -1,0 +1,30 @@
+title: Correlation - macOS Diag Burst (Event Count)
+id: df34b35a-d5c8-4d7c-9622-117e35601c45
+status: experimental
+description: Fires when the burst marker command of the payload runs three or more times, same user, within one minute.
+author: sigmacatch
+date: 2026-12-31
+correlation:
+    type: event_count
+    rules:
+        - dg_macos_burst_echo
+    group-by:
+        - User
+    timespan: 1m
+    condition:
+        gte: 3
+falsepositives:
+    - None known; the marker belongs to the diagnostics measurement round
+level: low
+---
+title: macOS Diag Burst Echo (Event Count)
+name: dg_macos_burst_echo
+id: f28bbfe7-d3cc-45bc-9809-59ffcca54d6e
+description: Matches the burst marker command of the diagnostics measurement payload on macOS.
+logsource:
+    product: macos
+    category: process_creation
+detection:
+    selection:
+        CommandLine|contains: 'sigmacatch-diag-burst'
+    condition: selection

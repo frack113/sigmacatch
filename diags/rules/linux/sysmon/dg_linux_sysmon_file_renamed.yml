@@ -1,0 +1,17 @@
+title: Linux Diag File Renamed (Sysmon Schema)
+id: 5fdf4580-6749-4842-ac66-4041dcb08143
+status: experimental
+description: Matches the rename of the diagnostics payload file on Linux, on both of its paths.
+author: sigmacatch
+date: 2026-12-31
+logsource:
+    product: linux
+    category: file_rename
+detection:
+    selection:
+        SourceFilename|endswith: 'payload.rename.source'
+        TargetFilename|endswith: 'payload.renamed'
+    condition: selection
+falsepositives:
+    - None known; the marker belongs to the diagnostics measurement round
+level: low

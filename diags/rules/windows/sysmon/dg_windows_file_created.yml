@@ -1,0 +1,16 @@
+title: Windows Diag File Created
+id: 7c78966b-c9de-4889-9362-174c6913e6d0
+status: experimental
+description: Matches the creation of the diagnostics payload file on Windows (Sysmon schema file create).
+author: sigmacatch
+date: 2026-12-31
+logsource:
+    product: windows
+    category: file_event
+detection:
+    selection:
+        TargetFilename|endswith: 'payload.created'
+    condition: selection
+falsepositives:
+    - None known; the name belongs to the diagnostics measurement round
+level: low

@@ -1,0 +1,33 @@
+title: Correlation - Windows Diag Burst (Event Count)
+id: 4d4a6c9c-7987-4c8a-b50e-134e99efb561
+status: experimental
+description: Fires when the burst marker of the diagnostics payload runs three or more times within a minute.
+author: sigmacatch
+date: 2026-12-31
+correlation:
+    type: event_count
+    rules:
+        - dg_windows_burst_echo
+    # Correlation fields read the raw event paths: the Windows field-name
+    # pipeline maps the names of detection rules only.
+    group-by:
+        - Event.EventData.User
+    timespan: 1m
+    condition:
+        gte: 3
+falsepositives:
+    - None known; the marker belongs to the diagnostics measurement round
+level: low
+---
+title: Windows Diag Burst Echo (Event Count)
+name: dg_windows_burst_echo
+id: c79e33d1-4c7f-4fad-8f4b-00db86beac20
+description: Matches the burst marker command of the diagnostics payload in a Windows process creation.
+logsource:
+    product: windows
+    category: process_creation
+detection:
+    selection:
+        Image|endswith: '\cmd.exe'
+        CommandLine|contains: 'sigmacatch-diag-burst'
+    condition: selection
