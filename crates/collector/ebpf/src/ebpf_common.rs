@@ -1163,9 +1163,17 @@ mod inner {
         pub syscall: u32,
         /// File descriptor written to.
         pub fd: i32,
+        /// Directory of the open of the descriptor (`AT_FDCWD` for the working
+        /// directory).
+        pub dirfd: i32,
+        /// Zero, keeps the next field 8-byte aligned.
+        pub _pad0: u32,
         /// Bytes written (syscall result); failed or zero-byte writes are not
         /// emitted.
         pub bytes_written: i64,
+        /// Path given to the open of the descriptor (NUL-padded; empty when the
+        /// probe has no entry for the descriptor).
+        pub path: [u8; PATH_LEN],
         /// Task comm at event time (NUL-padded).
         pub comm: [u8; COMM_LEN],
     }
@@ -1176,6 +1184,18 @@ mod inner {
         pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
             let r: &[u8; size_of::<Self>()] = bytes.try_into().ok()?;
             Some(*bytemuck::from_bytes(r))
+        }
+
+        /// Path given to the open of the descriptor as UTF-8 up to the first
+        /// NUL; empty when the probe has no entry for the descriptor.
+        #[must_use]
+        pub fn path_str(&self) -> &str {
+            let end = self
+                .path
+                .iter()
+                .position(|&b| b == 0)
+                .unwrap_or(self.path.len());
+            core::str::from_utf8(&self.path[..end]).unwrap_or("")
         }
     }
 

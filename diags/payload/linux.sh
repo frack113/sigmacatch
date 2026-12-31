@@ -54,7 +54,13 @@ else
     echo "python3 not found: the loopback connection step is skipped" >&2
 fi
 
-# dg_linux_sysmon_file_truncated (the path is resolved in the kernel)
+# dg_linux_sysmon_file_written (a write to a regular file). The descriptor is
+# opened by the process that writes it: tee opens the file itself, while a
+# shell redirection would open it in the shell and the probe resolves a
+# descriptor only for the process that opened it.
+printf 'diagnostics measurement round\n' | /usr/bin/tee "$WORK/payload.written" > /dev/null
+
+# dg_linux_sysmon_file_truncated (the path is read back from the open of the descriptor)
 printf 'data\n' > "$WORK/payload.truncate"
 /usr/bin/truncate -s 0 "$WORK/payload.truncate"
 

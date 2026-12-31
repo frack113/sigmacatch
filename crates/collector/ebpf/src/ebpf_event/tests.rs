@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 sigmacatch contributors
 
 use super::*;
+use crate::ebpf_common::PATH_LEN;
 use crate::ebpf_common::{
     ARG0_LEN, ARG1_LEN, ARG2_LEN, DnsEvent, DnsResponseEvent, EVENT_DNS, EVENT_DNS_RESPONSE,
     EVENT_EXEC, EVENT_FILE_CHANGE, EVENT_FORK, EVENT_NET, ExecEvent, ExitEvent, FileChangeEvent,
@@ -209,7 +210,10 @@ fn file_change_event_keeps_regular_files_only() {
             gid: 0,
             syscall: WRITE_WRITE,
             fd: file.as_raw_fd(),
+            dirfd: -100,
+            _pad0: 0,
             bytes_written: 1,
+            path: [0; PATH_LEN],
             comm: [0; 16],
         })
         .expect("regular file write must be emitted");
@@ -227,11 +231,41 @@ fn file_change_event_keeps_regular_files_only() {
             gid: 0,
             syscall: WRITE_WRITE,
             fd: socket.as_raw_fd(),
+            dirfd: -100,
+            _pad0: 0,
             bytes_written: 1,
+            path: [0; PATH_LEN],
             comm: [0; 16],
         })
         .is_none()
     );
+
+    // A descriptor closed before the event is processed has no path in /proc
+    // any more: the event is written only with the path the probe kept from
+    // the open of the descriptor.
+    let mut kept_path = [0u8; PATH_LEN];
+    kept_path[..5].copy_from_slice(b"/tmp/");
+    let written = |path: [u8; PATH_LEN]| {
+        EventBuilder::new().file_change_event(&FileChangeEvent {
+            kind: EVENT_FILE_CHANGE,
+            pid: std::process::id(),
+            uid: 0,
+            gid: 0,
+            syscall: WRITE_WRITE,
+            fd: 1234,
+            dirfd: -100,
+            _pad0: 0,
+            bytes_written: 1,
+            path,
+            comm: [0; 16],
+        })
+    };
+    let event = written(kept_path).expect("the path kept by the probe is used");
+    assert_eq!(
+        event.event_json["Event"]["EventData"]["TargetFilename"],
+        "/tmp/"
+    );
+    assert!(written([0; PATH_LEN]).is_none());
 }
 
 #[test]

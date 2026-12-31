@@ -2468,6 +2468,14 @@ fn try_emit_write(ctx: &TracePointContext) -> Result<(), i64> {
             (*p).gid = (uidgid >> 32) as u32;
             (*p).syscall = staged.syscall;
             (*p).fd = staged.fd;            (*p).bytes_written = ret;
+            if staged.fd >= 0 {
+                // The path is the one of the open of the descriptor.
+                let key = ids & 0xffff_ffff_0000_0000 | staged.fd as u64;
+                if let Some(opened) = FD_PATH.get(&key) {
+                    (*p).path = opened.path;
+                    (*p).dirfd = opened.dirfd;
+                }
+            }
             (*p).comm = comm;
         }
         entry.submit(0);

@@ -115,7 +115,7 @@ alternative process sources: sigmacatch refuses to run both
 
 | Mode | Build and run | Sources | Entries expected in `regression_data/rules/linux/` |
 |---|---|---|---|
-| with the eBPF probe | `--features auditd,builtin,ebpf` (nightly), `--inputs auditd,syslog,ebpf`, as root (the payload too, for the raw disk read) | `auditd`, `syslog`, the eBPF probe | 15 |
+| with the eBPF probe | `--features auditd,builtin,ebpf` (nightly), `--inputs auditd,syslog,ebpf`, as root (the payload too, for the raw disk read) | `auditd`, `syslog`, the eBPF probe | 16 |
 | without it | default features, as a regular user | `auditd`, `syslog`, the Sysmon-for-Linux tail (Sysmon is installed on the VM) | 7 |
 
 The rule set counts one control rule, which must stay active in both modes and
@@ -130,6 +130,7 @@ write nothing.
 | `dg_linux_sysmon_file_created` | Sysmon schema (`file_event`) | creation of `payload.created` |
 | `dg_linux_sysmon_loopback_connection` | Sysmon schema (`network_connection`) | a TCP connection to `127.0.0.1:59999` opened by bash |
 | `dg_linux_sysmon_process_terminated` | Sysmon schema (`process_termination`) | `hostname` run and finished |
+| `dg_linux_sysmon_file_written` | Sysmon schema (`file_change`) | a write to `payload.written` through `tee` |
 | `dg_linux_sysmon_file_truncated` | Sysmon schema (`file_truncate`, sigmacatch extension) | truncation of `payload.truncate` |
 | `dg_linux_sysmon_file_chmod` | Sysmon schema (`file_chmod`, sigmacatch extension) | `chmod 600` on `payload.chmod` |
 | `dg_linux_sysmon_file_renamed` | Sysmon schema (`file_rename`, sigmacatch extension) | rename of `payload.rename.source` |
@@ -148,10 +149,11 @@ disk. With the Sysmon tail, the configuration of the VM reports the process
 termination and the file deletion of these rules.
 
 Not covered on Linux: driver and module load (event 6), process access (10),
-process tampering (25), credential and capability change (501, 502), and the
-file change: the payload's append is written through a descriptor the shell
-opened, and the probe only resolves a descriptor for the process that opened
-it.
+process tampering (25), credential and capability change (501, 502).
+
+The probe keeps the path of a descriptor from its open to its close, keyed by
+the process that opened it. A descriptor inherited from another process (a
+shell redirection) is therefore resolved only while it stays open.
 
 The three Sysmon schema rules read the events of the eBPF probe and of
 Sysmon-for-Linux alike. Without the probe, only `dg_linux_sysmon_file_created`
