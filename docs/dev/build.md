@@ -166,6 +166,35 @@ with its `.sha256`, Sigstore bundle and build provenance like every other
 release file. The kernel driver is unsigned too and lab-only (see
 [Distribution](windows/driver.md#distribution)).
 
+The macOS executables (`sigmacatch-macos-arm`, `sigmacatch-macos-x86`) follow
+the same decision: the project does not buy an Apple Developer ID, so they
+are neither signed for distribution nor notarized. Gatekeeper rejects them
+(`spctl --assess` answers `rejected`): the x86_64 build is not signed, the
+arm64 build carries only the ad hoc signature the linker adds.
+
+What Gatekeeper does depends on how the file arrived, not on the signature:
+
+- **Fetched with `curl` or copied with `scp`**, the file carries no
+  quarantine attribute and arrives in mode `644`: after `chmod +x`, it runs
+  with no Gatekeeper prompt.
+- **Downloaded with a browser**, the file carries the quarantine attribute
+  and macOS 26 blocks its first launch from Terminal: a "Not Opened" dialog
+  ("Apple could not verify … is free of malware that may harm your Mac or
+  compromise your privacy") and no output. An ad hoc signature, with or
+  without the hardened runtime, changes nothing, and `spctl --add` is no
+  longer supported.
+
+To run a file that carries the attribute:
+
+```sh
+xattr -d com.apple.quarantine sigmacatch-macos-x86
+chmod +x sigmacatch-macos-x86
+```
+
+Measured on the test VMs (macOS 26.7.3 x86_64, macOS 27.2.1 arm64). Not
+measured: the "Open Anyway" path of System Settings, a right-click Open,
+and the first launch from Terminal on arm64.
+
 - **Version resource.** `crates/sigmacatch/build.rs` embeds a `VERSIONINFO`
   resource in `sigmacatch.exe` (`ProductName` `sigmacatch`, `ProductVersion`
   the workspace version), shown in file properties and read by process and
