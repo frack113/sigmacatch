@@ -72,6 +72,13 @@ run: check the download against its `.sha256`, Sigstore bundle and build
 provenance like every other release file
 ([Build](docs/dev/build.md#code-signing)), or build it from source.
 
+The macOS executables (`sigmacatch-macos-arm`, `sigmacatch-macos-x86`) are
+not signed for distribution either: no Apple Developer ID is bought, so
+Gatekeeper rejects them. Fetched with `curl` or copied with `scp`, a file
+runs after `chmod +x`; downloaded with a browser, it is blocked at its first
+launch until its quarantine attribute is removed
+([Build](docs/dev/build.md#code-signing)).
+
 They are built from this repository by the
 [release workflow](.github/workflows/release.yml) on GitHub-hosted runners.
 The kernel driver image is unsigned too and lab-only
