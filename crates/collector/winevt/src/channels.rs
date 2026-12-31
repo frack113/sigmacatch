@@ -191,10 +191,11 @@ impl EventCollector {
 
         let channel_wide = str_to_wide(channel);
 
-        // The query handle is kept open across idle cycles and only recreated
-        // when the underlying XPath changes (record-id cursor moves or rolls
-        // over). This avoids an EvtQuery/EvtClose pair per poll cycle when the
-        // channel has no new events, cutting WinEvt handle churn.
+        // A query result set does not deliver the records written to the
+        // channel after EvtNext reported it exhausted: kept open, it never
+        // sees them (#276). The handle is released after an idle cycle and the
+        // next cycle issues a fresh query, which sees every record written so
+        // far. The XPath only changes when the record-id cursor moves.
         let mut query_handle: Option<windows::Win32::System::EventLog::EVT_HANDLE> = None;
         let mut query_wide: Vec<u16> = Vec::new();
 
@@ -280,30 +281,35 @@ impl EventCollector {
                     }
                     event_handles[i] = 0;
 
-                    if let Some(event) = render_result {
-                        if let Some(rid) = event
-                            .record_id()
-                            .or_else(|| Self::extract_record_id_from_raw(&event.event_raw))
+                    // An unparsable record still moves the cursor past itself;
+                    // otherwise every fresh query would return it again.
+                    if let Some((_, rid)) = &render_result
+                        && let Some(rid) = rid
+                        && *rid > last_record_id
+                    {
+                        last_record_id = *rid;
+                    }
+                    if let Some((Some(event), _)) = render_result {
+                        if let Some(rid) = event.record_id()
                             && rid > last_record_id
                         {
                             last_record_id = rid;
                         }
                         match tx.try_send(event) {
                             Ok(()) => {}
+                            // The channel is full: wait for room and go on. The
+                            // query handle and the rest of the fetched batch
+                            // stay valid, so nothing is closed here: closing
+                            // the query handle while the batch is still read
+                            // made the next EvtNext fail with an invalid
+                            // handle.
                             Err(tokio::sync::mpsc::error::TrySendError::Full(e)) => {
-                                Self::close_remaining_handles(
-                                    &mut event_handles,
-                                    events_fetched,
-                                    i + 1,
-                                );
-                                if let Some(h) = query_handle.take() {
-                                    // SAFETY: sole owner of the query handle on
-                                    // this error path.
-                                    unsafe {
-                                        let _ = EvtClose(h);
-                                    }
-                                }
                                 if tx.blocking_send(e).is_err() {
+                                    Self::close_remaining_handles(
+                                        &mut event_handles,
+                                        events_fetched,
+                                        i + 1,
+                                    );
                                     return Ok(());
                                 }
                             }
@@ -348,6 +354,16 @@ impl EventCollector {
                         "Channel '{channel}': fetched {cycle_fetched} events but 0 sent — events dropped during render/parse"
                     );
                 }
+                // Release the exhausted result set so that the next cycle reads
+                // the channel again instead of an exhausted query.
+                if let Some(h) = query_handle.take() {
+                    // SAFETY: sole owner of the query handle on this path;
+                    // the loop recreates it before the next EvtNext.
+                    unsafe {
+                        let _ = EvtClose(h);
+                    }
+                }
+                query_wide.clear();
                 if is_initial_drain {
                     tracing::info!(
                         "Channel '{channel}': initial query OK — 0 events (channel exists but empty)"
@@ -490,7 +506,7 @@ impl EventCollector {
 
         if result.is_ok() && events_fetched > 0 && event_handles[0] != 0 {
             let event_handle = EVT_HANDLE(event_handles[0]);
-            if let Some(event) = Self::render_event(event_handle) {
+            if let Some((Some(event), _)) = Self::render_event(event_handle) {
                 max_record_id = event.record_id().unwrap_or(0);
             }
             // SAFETY: handle validated non-zero above, fetched by EvtNext,
@@ -591,7 +607,13 @@ impl EventCollector {
     /// to the two-pass size-probe only when the XML exceeds
     /// `INITIAL_RENDER_BUF`.
     #[cfg(windows)]
-    fn render_event(event_handle: windows::Win32::System::EventLog::EVT_HANDLE) -> Option<Event> {
+    /// Render one fetched event to XML. Returns the parsed event when the XML
+    /// parses, and the record id read from the XML itself (found even when the
+    /// XML does not parse, so that the cursor moves past the record), or `None`
+    /// when the rendering failed.
+    fn render_event(
+        event_handle: windows::Win32::System::EventLog::EVT_HANDLE,
+    ) -> Option<(Option<Event>, Option<u64>)> {
         use windows::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
         use windows::Win32::System::EventLog::{EvtRender, EvtRenderEventXml};
 
@@ -614,7 +636,8 @@ impl EventCollector {
 
         // Fast path: render succeeded in one pass.
         if result.is_ok() && bytes_used > 0 {
-            return Self::parse_rendered_xml(&buffer, bytes_used);
+            let rid = Self::record_id_in_xml(&buffer, bytes_used);
+            return Some((Self::parse_rendered_xml(&buffer, bytes_used), rid));
         }
 
         // Slow path: buffer too small — reallocate to the exact size the API
@@ -650,12 +673,13 @@ impl EventCollector {
             return None;
         }
 
-        Self::parse_rendered_xml(&buffer, bytes_used)
+        let rid = Self::record_id_in_xml(&buffer, bytes_used);
+        Some((Self::parse_rendered_xml(&buffer, bytes_used), rid))
     }
 
-    /// Parse the UTF-16LE buffer produced by `EvtRender` into an `Event`.
+    /// The UTF-16LE buffer produced by `EvtRender` as text.
     #[cfg(windows)]
-    fn parse_rendered_xml(buffer: &[u8], bytes_used: u32) -> Option<Event> {
+    fn rendered_text(buffer: &[u8], bytes_used: u32) -> String {
         let mut units: Vec<u16> = buffer[..bytes_used as usize]
             .as_chunks::<2>()
             .0
@@ -665,9 +689,22 @@ impl EventCollector {
         if units.last() == Some(&0) {
             units.pop();
         }
-        let xml_str = String::from_utf16_lossy(&units);
+        String::from_utf16_lossy(&units)
+    }
 
+    /// Parse the UTF-16LE buffer produced by `EvtRender` into an `Event`.
+    #[cfg(windows)]
+    fn parse_rendered_xml(buffer: &[u8], bytes_used: u32) -> Option<Event> {
+        let xml_str = Self::rendered_text(buffer, bytes_used);
         Event::from_xml_injected(&xml_str, "windows", None).ok()
+    }
+
+    /// The record id of a rendered event, read from the XML whatever the
+    /// parse of the rest gives.
+    #[cfg(windows)]
+    fn record_id_in_xml(buffer: &[u8], bytes_used: u32) -> Option<u64> {
+        let xml_str = Self::rendered_text(buffer, bytes_used);
+        Self::extract_record_id_from_raw(xml_str.as_bytes())
     }
 
     /// Non-Windows stub: continuous collection is a no-op.
