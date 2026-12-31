@@ -74,7 +74,7 @@ runtime. The default feature set includes the Linux inputs, so a plain
 only needed for a minimal build.
 
 `SIGMACATCH_EBPF_OBJECT` may point at a prebuilt probe object. It must be
-built from the current wire format and expose the `EVENTS_ABI_V2` map; an
+built from the current wire format and expose the `EVENTS_ABI_V3` map; an
 older object is rejected at load time instead of decoding records with stale
 layouts.
 

@@ -34,7 +34,7 @@ The `sysmon` and `ebpf` features add a dedicated collector:
   (`has_required_privileges`; an automatic eBPF run bails without them, and
   `--inputs auditd,syslog` opts out) + a kernel with BTF — that last one is only
   discovered when the probe loads. SHA256 hashing of images is calculated
-  userspace with cache (path,mtime). The probe embeds an `EVENTS_ABI_V2` marker; a prebuilt
+  userspace with cache (path,mtime). The probe embeds an `EVENTS_ABI_V3` marker; a prebuilt
   `SIGMACATCH_EBPF_OBJECT` without it is rejected. A failed probe load aborts an
   explicit eBPF run, or an automatic one without a fallback; an automatic run
   in a build with both `ebpf` and `sysmon` falls back to the Sysmon-for-Linux

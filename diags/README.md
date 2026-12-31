@@ -115,7 +115,7 @@ alternative process sources: sigmacatch refuses to run both
 
 | Mode | Build and run | Sources | Entries expected in `regression_data/rules/linux/` |
 |---|---|---|---|
-| with the eBPF probe | `--features auditd,builtin,ebpf` (nightly), `--inputs auditd,syslog,ebpf`, as root (the payload too, for the raw disk read) | `auditd`, `syslog`, the eBPF probe | 14 |
+| with the eBPF probe | `--features auditd,builtin,ebpf` (nightly), `--inputs auditd,syslog,ebpf`, as root (the payload too, for the raw disk read) | `auditd`, `syslog`, the eBPF probe | 15 |
 | without it | default features, as a regular user | `auditd`, `syslog`, the Sysmon-for-Linux tail (Sysmon is installed on the VM) | 7 |
 
 The rule set counts one control rule, which must stay active in both modes and
@@ -130,6 +130,7 @@ write nothing.
 | `dg_linux_sysmon_file_created` | Sysmon schema (`file_event`) | creation of `payload.created` |
 | `dg_linux_sysmon_loopback_connection` | Sysmon schema (`network_connection`) | a TCP connection to `127.0.0.1:59999` opened by bash |
 | `dg_linux_sysmon_process_terminated` | Sysmon schema (`process_termination`) | `hostname` run and finished |
+| `dg_linux_sysmon_file_truncated` | Sysmon schema (`file_truncate`, sigmacatch extension) | truncation of `payload.truncate` |
 | `dg_linux_sysmon_file_chmod` | Sysmon schema (`file_chmod`, sigmacatch extension) | `chmod 600` on `payload.chmod` |
 | `dg_linux_sysmon_file_renamed` | Sysmon schema (`file_rename`, sigmacatch extension) | rename of `payload.rename.source` |
 | `dg_linux_sysmon_file_deleted` | Sysmon schema (`file_delete`) | deletion of `payload.trash` |
@@ -139,19 +140,18 @@ write nothing.
 | `dg_linux_sysmon_raw_device_read` | Sysmon schema (`raw_access_thread`) | a read of the first sector of the root disk |
 | `dg_linux_auditd_control_never_fires` | auditd | nothing; must stay active |
 
-The eight rules above the control rule were added after the first validation.
-With the eBPF sensor, the payload run as root, a round on the VM wrote all of
-them, twice. The probe reports a raw path only (`/dev/dm-0`, not
+The rules after `dg_linux_sysmon_file_created` were added after the first
+validation. With the eBPF sensor, the payload run as root, a round on the VM
+writes all of them. The probe reports a raw path only (`/dev/dm-0`, not
 `/dev/mapper/...`), so the payload resolves the path before it reads the root
-disk. With the
-Sysmon tail, the configuration of the VM reports the process termination and
-the file deletion of these eight.
+disk. With the Sysmon tail, the configuration of the VM reports the process
+termination and the file deletion of these rules.
 
 Not covered on Linux: driver and module load (event 6), process access (10),
-process tampering (25), credential and capability change (501, 502), and
-two events the payload could not turn into a rule: a file change (no event
-for the payload's append) and a file truncate (the event carries
-`TargetFilename` = `-`, without the path).
+process tampering (25), credential and capability change (501, 502), and the
+file change: the payload's append is written through a descriptor the shell
+opened, and the probe only resolves a descriptor for the process that opened
+it.
 
 The three Sysmon schema rules read the events of the eBPF probe and of
 Sysmon-for-Linux alike. Without the probe, only `dg_linux_sysmon_file_created`

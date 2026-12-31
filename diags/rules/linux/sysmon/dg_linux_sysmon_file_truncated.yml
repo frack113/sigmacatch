@@ -1,0 +1,16 @@
+title: Linux Diag File Truncated (Sysmon Schema)
+id: c0239de0-8bf5-4ae4-872b-488ab814ff9c
+status: experimental
+description: Matches the truncation the diagnostics payload applies to its file on Linux.
+author: sigmacatch
+date: 2026-12-31
+logsource:
+    product: linux
+    category: file_truncate
+detection:
+    selection:
+        TargetFilename|endswith: 'payload.truncate'
+    condition: selection
+falsepositives:
+    - None known; the name belongs to the diagnostics measurement round
+level: low

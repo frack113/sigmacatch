@@ -215,7 +215,7 @@ static EVENTS: RingBuf = RingBuf::with_byte_size(1 << 20, 0);
 
 // Presence of this map is the ABI marker checked by userspace. Rename it
 // together with EVENTS_ABI_MAP for every incompatible wire-layout change.
-#[map(name = "EVENTS_ABI_V2")]
+#[map(name = "EVENTS_ABI_V3")]
 static EVENTS_ABI: Array<u64> = Array::with_max_entries(1, 0);
 
 const _: () = assert!(EVENTS_ABI_MAP.len() <= 15);
@@ -291,6 +291,38 @@ static TRUNCATE_STAGE: LruHashMap<u32, PendingTruncate> =
 #[map(name = "TRUNCATE_SCRATCH")]
 static TRUNCATE_SCRATCH: PerCpuArray<PendingTruncate> =
     PerCpuArray::with_max_entries(MAX_ENTRIES, 0);
+
+const FD_PATH_MAX: u32 = 8192;
+const O_RDWR: u64 = 0o2;
+const O_TRUNC: u64 = 0o1000;
+const O_APPEND: u64 = 0o2000;
+// The flags of an open that can write: write-only (0o1), read-write, create,
+// truncate, append.
+const OPEN_FOR_WRITE: u64 = 0o1 | O_RDWR | O_CREAT | O_TRUNC | O_APPEND;
+
+/// Path given to an open, as the caller wrote it, and the descriptor it is
+/// relative to.
+#[repr(C)]
+struct FdPath {
+    path: [u8; PATH_LEN],
+    dirfd: i32,
+}
+
+// Path of every descriptor a process opened for writing, keyed by
+// pid and descriptor. A write or a truncation that closes its descriptor at
+// once has no path left in /proc when userspace reads the event (#288,
+// #289); the path is kept here from the open to the close.
+#[map(name = "FD_PATH")]
+static FD_PATH: LruHashMap<u64, FdPath> = LruHashMap::with_max_entries(FD_PATH_MAX, 0);
+
+// Opens staged for the descriptor table (keyed by task, like FILE_STAGE).
+#[map(name = "OPEN_STAGE")]
+static OPEN_STAGE: LruHashMap<u32, PendingFile> =
+    LruHashMap::with_max_entries(FILE_STAGE_MAX, 0);
+
+// Descriptor being closed by a task, for the removal from FD_PATH.
+#[map(name = "CLOSE_STAGE")]
+static CLOSE_STAGE: LruHashMap<u32, i32> = LruHashMap::with_max_entries(FILE_STAGE_MAX, 0);
 
 #[map(name = "WRITE_STAGE")]
 static WRITE_STAGE: LruHashMap<u32, PendingWrite> =
@@ -774,6 +806,61 @@ fn stage_open_path(pathname: *const u8, dirfd: i32, flags: u64, check_create: bo
     if wants_raw {
         let _ = RAW_STAGE.insert(&tid, &*pending, 0);
     }
+    // Every open that can write feeds the descriptor table, created or not.
+    if flags & OPEN_FOR_WRITE != 0 {
+        let _ = OPEN_STAGE.insert(&tid, &*pending, 0);
+    }
+}
+
+/// After a successful open: remember the path of the descriptor, from the
+/// staged open of the same syscall.
+fn remember_open_fd(ctx: &TracePointContext) -> Result<(), i64> {
+    // SAFETY: sys_exit_* tracepoints have ret at offset 16.
+    let ret: i64 = unsafe { ctx.read_at(16)? };
+    if ret < 0 {
+        return Ok(());
+    }
+    let ids = bpf_get_current_pid_tgid();
+    let tid = ids as u32;
+    // SAFETY: read-only map borrow; the value is copied before any removal.
+    let Some(staged) = (unsafe { OPEN_STAGE.get(&tid) }) else {
+        return Ok(());
+    };
+    OPEN_STAGE.remove(&tid)?;
+    let fd_path = FdPath {
+        path: staged.path,
+        dirfd: staged.dirfd,
+    };
+    let key = ids & 0xffff_ffff_0000_0000 | ret as u64;
+    let _ = FD_PATH.insert(&key, &fd_path, 0);
+    Ok(())
+}
+
+#[tracepoint(category = "syscalls", name = "sys_enter_close")]
+fn sys_enter_close(ctx: TracePointContext) -> i32 {
+    // SAFETY: sys_enter_close has fd at offset 16.
+    let fd: i32 = unsafe { ctx.read_at(16).unwrap_or(-1) };
+    let tid = bpf_get_current_pid_tgid() as u32;
+    let _ = CLOSE_STAGE.insert(&tid, &fd, 0);
+    0
+}
+
+#[tracepoint(category = "syscalls", name = "sys_exit_close")]
+fn sys_exit_close(ctx: TracePointContext) -> i32 {
+    // SAFETY: sys_exit_* tracepoints have ret at offset 16.
+    let ret: i64 = unsafe { ctx.read_at(16).unwrap_or(-1) };
+    let ids = bpf_get_current_pid_tgid();
+    let tid = ids as u32;
+    // SAFETY: read-only map borrow; the value is copied before any removal.
+    let Some(fd) = (unsafe { CLOSE_STAGE.get(&tid) }).copied() else {
+        return 0;
+    };
+    let _ = CLOSE_STAGE.remove(&tid);
+    if ret == 0 && fd >= 0 {
+        let key = ids & 0xffff_ffff_0000_0000 | fd as u64;
+        let _ = FD_PATH.remove(&key);
+    }
+    0
 }
 
 #[tracepoint(category = "syscalls", name = "sys_enter_openat")]
@@ -788,6 +875,7 @@ fn sys_enter_openat(ctx: TracePointContext) -> i32 {
 
 #[tracepoint(category = "syscalls", name = "sys_exit_openat")]
 fn sys_exit_openat(ctx: TracePointContext) -> i32 {
+    let _ = remember_open_fd(&ctx);
     let _ = try_emit_file_create(&ctx);
     let _ = try_emit_raw_access(&ctx);
     0
@@ -804,6 +892,7 @@ fn sys_enter_open(ctx: TracePointContext) -> i32 {
 
 #[tracepoint(category = "syscalls", name = "sys_exit_open")]
 fn sys_exit_open(ctx: TracePointContext) -> i32 {
+    let _ = remember_open_fd(&ctx);
     let _ = try_emit_file_create(&ctx);
     let _ = try_emit_raw_access(&ctx);
     0
@@ -827,6 +916,7 @@ fn sys_enter_openat2(ctx: TracePointContext) -> i32 {
 
 #[tracepoint(category = "syscalls", name = "sys_exit_openat2")]
 fn sys_exit_openat2(ctx: TracePointContext) -> i32 {
+    let _ = remember_open_fd(&ctx);
     let _ = try_emit_file_create(&ctx);
     let _ = try_emit_raw_access(&ctx);
     0
@@ -2170,6 +2260,14 @@ fn try_emit_truncate(ctx: &TracePointContext) -> Result<(), i64> {
             (*p).length = staged.length;
             (*p).result = ret;
             (*p).path = staged.path;
+            if (*p).path[0] == 0 && staged.fd >= 0 {
+                // An ftruncate: the path is the one of the open of the descriptor.
+                let key = ids & 0xffff_ffff_0000_0000 | staged.fd as u64;
+                if let Some(opened) = FD_PATH.get(&key) {
+                    (*p).path = opened.path;
+                    (*p).dirfd = opened.dirfd;
+                }
+            }
             (*p).comm = comm;
         }
         entry.submit(0);
@@ -2369,8 +2467,7 @@ fn try_emit_write(ctx: &TracePointContext) -> Result<(), i64> {
             (*p).uid = uidgid as u32;
             (*p).gid = (uidgid >> 32) as u32;
             (*p).syscall = staged.syscall;
-            (*p).fd = staged.fd;
-            (*p).bytes_written = ret;
+            (*p).fd = staged.fd;            (*p).bytes_written = ret;
             (*p).comm = comm;
         }
         entry.submit(0);
