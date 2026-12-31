@@ -43,6 +43,9 @@ name returned by `CmCallbackGetKeyObjectIDEx`, `REG_RENAME_KEY_INFORMATION.NewNa
 is only the new **leaf**, and the mapper joins it onto the old parent before
 abbreviating. Measured with `ntdll!NtRenameKey` (the only way to trigger it):
 `HKU\…\Software\sigmacatch-ren-src` → `HKU\…\Software\sigmacatch-ren-dst`.
+As Sysmon does, the event carries the new name in `TargetObject`, where the
+rules written against Sysmon look; the old path is in
+`PreviousTargetObject`, a field of sigmacatch's own.
 
 The registry create/set/delete ids (12/13) come from ETW instead; see
 [ETW — registry](etw-events.md#registry-eid-121314).

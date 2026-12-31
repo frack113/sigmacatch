@@ -238,7 +238,7 @@ of rules whose regression data a live round wrote.
 | macOS 26 x86_64, macOS 27 arm64 | `eslogger` backend, root | 11 of 11 | the control rule | none |
 | AlmaLinux 10 | eBPF sensor, root (the payload as root too) | 14 of 14 | the control rule | none |
 | AlmaLinux 10 | Sysmon tail, regular user | 7 of 14 | the control rule and the 7 rules the Sysmon configuration of the VM does not report | none: the configuration of the VM reports neither the file create nor the seven newer events |
-| Windows 11 | driver and ETW main session, elevated | 18 of 19 (driver built since the process time fix, #282) | the control rule and the registry key rename | the driver reports no event for the key rename; the PowerShell channel entry is written live since #276 |
+| Windows 11 | driver and ETW main session, elevated | 20 of 20 (binaries and driver built since the process time fix #282 and the registry rename fix) | the control rule | none |
 | Windows 11 | ETW process and main sessions, elevated | 7 of 7 | the control rule and the 13 rules that need the driver | none: the other rules need the kernel driver |
 
 A Windows round is clean only on a VM started since the previous payload: at

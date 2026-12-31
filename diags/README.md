@@ -234,11 +234,10 @@ rules) and `regressiondata-check` replays hand-written samples of each payload
 event. On the Windows VM (sigmacatch 0.13.0, `winevt,etw,driver`, elevated) a
 round wrote:
 
-- with a driver built since the fix of #282, 18 of the 19 rules expected in
-  this mode;
-- without the driver, the 7 rules this mode produces (`process_creation`, the
-  correlation, `dns_query`, `registry_add`, `registry_set`, `registry_delete`,
-  `network_connection`).
+- with a driver built since the fix of #282, 20 of the 20 rules;
+- without the driver, the 7 rules this mode produces (`process_creation`,
+  the correlation, `dns_query`, `registry_add`, `registry_set`,
+  `registry_delete`, `network_connection`).
 
 The Event Log channels are read live since #276 (the first events of the
 payload reach the engine 0.3 to 0.5 s after its start). Sysmon is installed on
@@ -246,23 +245,15 @@ the VM, so its channel is followed live too: in the mode without the driver,
 rules of the Sysmon schema can be written from a live Sysmon event, and the
 entry then measures Sysmon, not sigmacatch.
 
-What is not written:
-
-- `dg_windows_registry_key_renamed`: the payload renames the key through
-  `NtRenameKey` and the driver reports no event 14 for it.
-- `dg_windows_powershell_start` with a binary built before the fix of #276:
-  the channels were read at startup only, and its entry came from the replay
-  of an earlier run.
-
 Two choices of the rules follow from what the driver reports:
 
 - `dg_windows_burst_event_count` groups on `Event.EventData.ParentProcessId`,
   not on `User`: the process creation of a process that already exited
   carries no `User`, and an event that lacks the group-by field is ignored
   by the correlation. `ParentProcessId` is always carried.
-- The process creation time comes from the driver since #282. A driver built
-  before it leaves an empty `SystemTime`, and the EVTX writer refuses the
-  sample (`malformed SystemTime`).
+- `dg_windows_registry_key_renamed` reads the new key name in `TargetObject`,
+  as the rules written against Sysmon do; a binary built before the fix put
+  the old name there.
 
 Two traps of the Windows VM for this round:
 
