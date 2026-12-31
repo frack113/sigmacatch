@@ -134,7 +134,9 @@ resolved:
 
 - `events.*` and `process.cpu_*` are cumulative since start; `rss_peak_bytes`
   and `ring_occupancy` are peaks/current values; `rules.matched`,
-  `rules.retired` and `regression.files_written` are per cycle; `rules.active`
+  `rules.retired` and `regression.files_written` are per cycle, and
+  `files_written` counts every file written during the cycle, the
+  correlation entries included; `rules.active`
   is the rule set still evaluated after retirement. `events.received` counts
   every event taken from the fan-in channel, the dropped ones included;
   `events.dropped` counts those that arrived while a generation was running

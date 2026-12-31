@@ -654,6 +654,9 @@ pub fn process_and_generate(mut pipeline: Pipeline) -> (Pipeline, Generation) {
     );
 
     let mut batches: Vec<(Uuid, Vec<String>)> = Vec::new();
+    // Files of the correlation entries written in this cycle. They are not
+    // part of a batch, since they stay out of the automatic PRs.
+    let mut correlation_files: usize = 0;
     let mut retired_ids: Vec<Uuid> = Vec::new();
     // Base rules unlocked by a captured/blocked correlation that can now be
     // retired: their own regression entry is already written, or they are
@@ -679,6 +682,7 @@ pub fn process_and_generate(mut pipeline: Pipeline) -> (Pipeline, Generation) {
                         alert.rule_id
                     );
                 } else {
+                    correlation_files += files.len();
                     info!(
                         "Generated correlation regression data for {} ({} files, excluded from the PR)",
                         alert.rule_id,
@@ -744,7 +748,8 @@ pub fn process_and_generate(mut pipeline: Pipeline) -> (Pipeline, Generation) {
         }
     }
 
-    let created_files: usize = batches.iter().map(|(_, files)| files.len()).sum();
+    let created_files: usize =
+        correlation_files + batches.iter().map(|(_, files)| files.len()).sum::<usize>();
     info!(
         regression_data_generated = created_files,
         rules_retired = retired_ids.len(),
