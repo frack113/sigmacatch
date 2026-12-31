@@ -161,6 +161,9 @@ continues the sequence).
 source that cannot measure its losses reports `"measurable": false` and no
 counter key — never a fake 0.
 
+On Linux the eBPF probe is named `ebpf` and the Sysmon-for-Linux tail `sysmon`:
+the two are alternative process sources and the name tells which one ran.
+
 Two shapes exist, kept apart on purpose (no common `lost` key that would hide
 which stage lost the events):
 
