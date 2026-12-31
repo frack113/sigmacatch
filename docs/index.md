@@ -61,13 +61,13 @@ edited before the next run — the end-to-end setup is in
 
 <!-- markdownlint-disable MD033 -->
 <iframe src="media/interactive/docs-map-dev.html?embed=1" loading="lazy" title="Developer documentation map, interactive (Flow + Live)"
-        style="display:block;width:100%;aspect-ratio:1428/678;border:0;margin:0 auto"></iframe>
+        style="display:block;width:100%;aspect-ratio:1428/733;border:0;margin:0 auto"></iframe>
 <!-- markdownlint-enable MD033 -->
 
 *Architecture, collectors, the three telemetry stacks (Windows, macOS, Linux),
 the test VMs and the code analysis, with the reference pages kept apart.*
 
-One question per page: 42 pages — two landing pages, then four groups
+One question per page: 43 pages — two landing pages, then four groups
 (User, Regression Data, Dev, Project). The
 [complete map](media/interactive/docs-map.html) puts both halves in one
 diagram; drag to pan, scroll to zoom, and the Flow animation starts on its own.
