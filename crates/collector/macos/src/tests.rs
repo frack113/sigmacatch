@@ -147,8 +147,8 @@ fn eslogger_exec() -> Value {
         "time": "2026-11-21T10:00:00.000000Z",
         "process": {
             "executable": { "path": "/usr/bin/sshd" },
-            "audit_token": { "pid": 4000, "ruid": 0, "euid": 0 },
-            "ppid": 1
+            "audit_token": { "pid": 4242, "ruid": 0, "euid": 0 },
+            "ppid": 4000
         },
         "event": {
             "exec": {
@@ -170,7 +170,9 @@ fn eslogger_exec_maps_to_sigma_fields() {
     assert_eq!(raw.command_line.as_deref(), Some("zsh -c id"));
     assert_eq!(raw.parent_image.as_deref(), Some("/usr/bin/sshd"));
     assert_eq!(raw.process_id, Some(4242));
+    // The process that ran execve keeps its pid: the parent is its ppid.
     assert_eq!(raw.parent_process_id, Some(4000));
+    assert_ne!(raw.parent_process_id, raw.process_id);
     assert_eq!(raw.user_id, Some(501));
     assert_eq!(
         raw.timestamp.as_deref(),

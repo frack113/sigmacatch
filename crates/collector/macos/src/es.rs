@@ -143,7 +143,9 @@ fn notification(message: &Message) -> Option<RawNotification> {
             notification.user_id = Some(target_token.ruid());
             notification.image = process_image(&target);
             notification.command_line = join_args(exec.args());
-            notification.parent_process_id = Some(actor_token.pid());
+            // The actor of an exec is the process that ran execve and keeps
+            // its pid: the parent is the parent of the new process.
+            notification.parent_process_id = Some(target.ppid());
             notification.parent_image = process_image(&actor);
             notification
         }
