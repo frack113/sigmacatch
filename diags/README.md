@@ -5,9 +5,8 @@ The fixed measurement round behind the figures published in
 run on every test VM at every version, so the figures of one version can be
 compared with the figures of the previous one.
 
-It is not the SigmaHQ clone and it is not the correlation test lot
-(`tests/sigma-rules/`): the rules here are written for this round and match what
-the payload does.
+Unlike the SigmaHQ clone or the correlation test lot (`tests/sigma-rules/`),
+the rules here are written for this round and match what the payload does.
 
 ## Layout
 
@@ -181,7 +180,7 @@ start sigmacatch drains the Event Log channels again and replays the events of
 the previous payload (about 44 900 Sysmon and 4 400 `Windows PowerShell`
 events were drained), which retires rules on stale events.
 
-Two facts of the Windows capture matter when a rule is added to this set:
+Three facts of the Windows capture matter when a rule is added to this set:
 
 - correlation fields read the raw event paths (`Event.EventData.User`), because
   the Windows field-name pipeline maps the names of detection rules only;
