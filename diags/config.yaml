@@ -1,0 +1,13 @@
+# Configuration of the diagnostics measurement round.
+# Run sigmacatch from this directory: it loads ./rules and writes ./regression_data.
+# The round is described in docs/dev/diagnostics-synthesis.md; the rule set and the
+# payload are frozen and change only when new telemetry is added.
+# No filter.product: the collector applies its own platform default (linux,
+# windows or macos), so the same config works on every test VM.
+git:
+  sigma_repo_path: "."
+  offline: true
+log:
+  level_file: info
+regression:
+  correlation: true

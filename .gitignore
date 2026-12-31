@@ -16,6 +16,7 @@ regression_data/
 !crates/tools/regressiondata-check/tests/fixtures/**/regression_data/
 !crates/tools/regressiondata-check/tests/fixtures/**/*.log
 !tests/sigma-rules/config.yaml
+!diags/config.yaml
 !tests/sigma-rules/regression_data/
 !tests/sigma-rules/**/*.log
 evtx_logs/
