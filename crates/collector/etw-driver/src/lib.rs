@@ -497,8 +497,11 @@ impl Mapper {
             .map_or(old.as_str(), |(parent, _)| parent);
         let new = format!("{parent}\\{leaf}");
         let image = self.file_image(event.pid);
+        // Sysmon's event 14 records the new name of the renamed key in
+        // `TargetObject`; a rule written against Sysmon looks there. The old
+        // path is kept in a field of sigmacatch's own.
         let old_object = sigmacatch_input_etw_common::registry_format::abbreviate(&old);
-        let new_name = sigmacatch_input_etw_common::registry_format::abbreviate(&new);
+        let new_object = sigmacatch_input_etw_common::registry_format::abbreviate(&new);
         let xml = event_xml(
             &self.computer,
             14,
@@ -507,8 +510,8 @@ impl Mapper {
             image.as_deref(),
             &[
                 ("EventType", "RenameKey"),
-                ("TargetObject", &old_object),
-                ("NewName", &new_name),
+                ("TargetObject", &new_object),
+                ("PreviousTargetObject", &old_object),
             ],
         );
         Event::from_xml_injected(&xml, "windows", Some("sysmon")).ok()
