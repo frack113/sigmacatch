@@ -1,0 +1,17 @@
+title: Windows Diag Marker Command
+id: 985a3e0d-65d0-43c6-88a0-63a408aeeb46
+status: experimental
+description: Matches the marker command of the diagnostics payload in a Windows process creation of the Sysmon schema.
+author: sigmacatch
+date: 2026-12-31
+logsource:
+    product: windows
+    category: process_creation
+detection:
+    selection:
+        Image|endswith: '\cmd.exe'
+        CommandLine|contains: 'sigmacatch-diag-echo'
+    condition: selection
+falsepositives:
+    - None known; the marker belongs to the diagnostics measurement round
+level: low

@@ -1,0 +1,20 @@
+title: Windows Diag Registry Value Set
+id: a66b9a91-d2be-45bc-a734-93bcfcaf137e
+status: experimental
+description: Matches the registry value the diagnostics payload writes under HKCU, in the Sysmon schema.
+author: sigmacatch
+date: 2026-12-31
+logsource:
+    product: windows
+    category: registry_set
+detection:
+    selection_key:
+        TargetObject|contains|all:
+            - 'sigmacatch-probe'
+            - 'sigmacatch-diag'
+    selection_data:
+        Details|contains: 'diag'
+    condition: all of selection_*
+falsepositives:
+    - None known; the names belong to the diagnostics measurement round
+level: low

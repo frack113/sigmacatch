@@ -1,0 +1,16 @@
+title: Windows Diag PowerShell Start
+id: 1a7bad0f-c0de-44fc-b601-c3d1cb4ff0bb
+status: experimental
+description: Matches the start of a classic Windows PowerShell session carrying the diagnostics payload marker.
+author: sigmacatch
+date: 2026-12-31
+logsource:
+    product: windows
+    category: ps_classic_start
+detection:
+    selection:
+        Data|contains: 'sigmacatch-diag-ps'
+    condition: selection
+falsepositives:
+    - None known; the marker belongs to the diagnostics measurement round
+level: low

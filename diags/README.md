@@ -127,3 +127,66 @@ Facts of the Linux capture that matter when a rule is added to this set:
   resolved path.
 - The syslog line of the payload is written to `/var/log/messages` with its
   tag unchanged.
+
+## Windows
+
+Rules under `rules/windows/`, payload `payload/windows.ps1` (PowerShell 5.1).
+Windows is measured in two modes with the same rule set, since the kernel
+driver and the ETW process session are alternative process sources. Both modes
+need the `etw` feature and an elevated token for the ETW session; the
+`driver` feature adds the driver mode.
+
+| Mode | Sources of sigmacatch |
+|---|---|
+| with the driver | `winevt`, `driver`, `etw` (main session only) |
+| without it | `winevt`, `etw` (both sessions) |
+
+The rule set counts one control rule, which must stay active in both modes and
+write nothing. It did on every run of the Windows VM.
+
+| Rule | Source | Payload action |
+|---|---|---|
+| `dg_windows_powershell_start` | Event Log channel `Windows PowerShell` (event 400) | the payload is started with the marker on its command line |
+| `dg_windows_marker_command` | Sysmon schema (`process_creation`) | `cmd.exe /c echo sigmacatch-diag-echo` |
+| `dg_windows_burst_event_count` | Sysmon schema (correlation, `event_count`) | three runs of the burst marker |
+| `dg_windows_file_created` | Sysmon schema (`file_event`) | creation of `payload.created` |
+| `dg_windows_loopback_connection` | Sysmon schema (`network_connection`) | a TCP connection to `127.0.0.1:59999` opened by PowerShell |
+| `dg_windows_dns_query` | Sysmon schema (`dns_query`) | a query for `sigmacatch-diag.invalid` |
+| `dg_windows_registry_value_set` | Sysmon schema (`registry_set`) | a value written under `HKCU\sigmacatch-probe` |
+| `dg_windows_control_never_fires` | Sysmon schema (`process_creation`) | nothing; must stay active |
+
+The file creation is reported by the driver only, so `dg_windows_file_created`
+stays active without it.
+
+### State on the Windows VM (sigmacatch 0.13.0)
+
+The rules load (`sigmacatch --dry-run` with `filter.product: windows`) and
+`regressiondata-check` replays hand-written samples of each payload event
+(7/7). A live round on the VM does not yet write every entry, so Windows has
+no expected entry count until these three defects of sigmacatch are settled:
+
+- `dg_windows_dns_query`, `dg_windows_registry_value_set` and
+  `dg_windows_loopback_connection` (ETW sessions) and `dg_windows_file_created`
+  (driver) are written in a live run.
+- `dg_windows_marker_command` matches in both modes. With the driver its
+  entry is not written: the process creation carries an empty `SystemTime`
+  and the EVTX writer refuses it (`malformed SystemTime`).
+- `dg_windows_burst_event_count` has not fired on live events yet.
+- `dg_windows_powershell_start` is never received live. The Event Log channels
+  are read at startup only; event 400 is written when the payload starts,
+  after that reading.
+
+A run is clean only on a VM started since the previous payload: at its next
+start sigmacatch drains the Event Log channels again and replays the events of
+the previous payload (about 44 900 Sysmon and 4 400 `Windows PowerShell`
+events were drained), which retires rules on stale events.
+
+Two facts of the Windows capture matter when a rule is added to this set:
+
+- correlation fields read the raw event paths (`Event.EventData.User`), because
+  the Windows field-name pipeline maps the names of detection rules only;
+- classic PowerShell events are read on the channel named `Windows PowerShell`,
+  and their unnamed data elements are joined into the `Data` field;
+- paths differ by source: the driver reports NT paths (`\??\C:\...` and
+  `\Device\HarddiskVolume...`), the ETW sessions DOS paths, and the registry
+  rule reads `TargetObject` under `HKU\<SID>`, not `HKCU`.
