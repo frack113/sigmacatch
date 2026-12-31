@@ -28,6 +28,18 @@ kernel driver), Linux (auditd, syslog, Sysmon-for-Linux, eBPF) and macOS
 (Endpoint Security) events, evaluates SigmaHQ rules, and writes regression data
 ready for SigmaHQ pull requests.
 
+<!-- markdownlint-disable MD033 -->
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/media/story-event-life-dark.svg">
+    <img src="docs/media/story-event-life-light.svg" alt="An event's life: a collector parses an event, the runner hands it to the detection engine with the compiled SigmaHQ rules, and each match becomes a regression set committed once per rule" width="880">
+  </picture>
+</p>
+<!-- markdownlint-enable MD033 -->
+
+The diagram follows one event from capture to commit; the interactive version,
+with the source behind each step, is in [Architecture](docs/dev/architecture.md).
+
 ## Quick start
 
 ```bash
