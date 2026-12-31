@@ -253,7 +253,9 @@ fn build_ebpf_collector(
     #[cfg(feature = "ebpf")]
     {
         match crate::orchestrators::ebpf::EventCollector::new() {
-            Ok(collector) => Ok(Some(("sysmon", Box::new(collector)))),
+            // Named `ebpf` so that the diagnostics record tells the probe
+            // from the Sysmon tail (#290).
+            Ok(collector) => Ok(Some(("ebpf", Box::new(collector)))),
             Err(error) if fallback_sysmon => {
                 tracing::warn!(
                     "eBPF collector unavailable ({error:#}); falling back to the \
