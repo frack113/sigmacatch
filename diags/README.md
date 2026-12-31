@@ -213,27 +213,32 @@ PowerShell start, since the channels are read at startup only.
 
 The rules load (`sigmacatch --dry-run` with `filter.product: windows`: 21
 rules) and `regressiondata-check` replays hand-written samples of each payload
-event (7/7 for the first rules, 13/13 for the added ones). On the Windows VM
-(sigmacatch 0.13.0, `winevt,etw,driver`, elevated) a live round wrote:
+event. On the Windows VM (sigmacatch 0.13.0, `winevt,etw,driver`, elevated) a
+round wrote:
 
-- with the driver, 16 of the 19 rules expected in this mode (one of them at
-  the final flush, the executable detected);
-- without the driver, the 7 rules that this mode produces
-  (`process_creation`, the correlation, `dns_query`, `registry_add`,
-  `registry_set`, `registry_delete`, `network_connection`).
+- with a driver built since the fix of #282, 18 of the 19 rules expected in
+  this mode;
+- without the driver, the 7 rules this mode produces (`process_creation`, the
+  correlation, `dns_query`, `registry_add`, `registry_set`, `registry_delete`,
+  `network_connection`).
 
-Windows has no expected entry count until these defects are settled:
+What is not written live:
 
-- `dg_windows_marker_command` matches in both modes. With the driver its
-  entry is not written: the process creation carries an empty `SystemTime`
-  and the EVTX writer refuses it (`malformed SystemTime`).
-- `dg_windows_burst_event_count` fires live without the driver and not with
-  it.
-- `dg_windows_powershell_start` is never received live. The Event Log channels
-  are read at startup only; event 400 is written when the payload starts,
-  after that reading.
-- `dg_windows_registry_key_renamed` does not match: the payload renames the
-  key through `NtRenameKey` and the driver reports no event 14 for it.
+- `dg_windows_registry_key_renamed`: the payload renames the key through
+  `NtRenameKey` and the driver reports no event 14 for it.
+- `dg_windows_powershell_start`: the Event Log channels are read at startup
+  only (#276); event 400 is written when the payload starts, after that
+  reading. Its entry can only come from the replay of an earlier run.
+
+Two choices of the rules follow from what the driver reports:
+
+- `dg_windows_burst_event_count` groups on `Event.EventData.ParentProcessId`,
+  not on `User`: the process creation of a process that already exited
+  carries no `User`, and an event that lacks the group-by field is ignored
+  by the correlation. `ParentProcessId` is always carried.
+- The process creation time comes from the driver since #282. A driver built
+  before it leaves an empty `SystemTime`, and the EVTX writer refuses the
+  sample (`malformed SystemTime`).
 
 Two traps of the Windows VM for this round:
 
@@ -251,8 +256,9 @@ events were drained), which retires rules on stale events.
 
 Three facts of the Windows capture matter when a rule is added to this set:
 
-- correlation fields read the raw event paths (`Event.EventData.User`), because
-  the Windows field-name pipeline maps the names of detection rules only;
+- correlation fields read the raw event paths (`Event.EventData.ParentProcessId`),
+  because the Windows field-name pipeline maps the names of detection rules
+  only;
 - classic PowerShell events are read on the channel named `Windows PowerShell`,
   and their unnamed data elements are joined into the `Data` field;
 - paths differ by source: the driver reports NT paths (`\??\C:\...` and
