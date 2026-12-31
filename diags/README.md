@@ -207,7 +207,7 @@ key under its new name instead of renaming it.
 
 Not covered on Windows: driver load (event 6), process tampering (25), WMI
 events (19 to 21), and every Event Log channel log source other than the
-PowerShell start, since the channels are read at startup only.
+PowerShell start.
 
 ### State on the Windows VM (sigmacatch 0.13.0)
 
@@ -222,13 +222,19 @@ round wrote:
   correlation, `dns_query`, `registry_add`, `registry_set`, `registry_delete`,
   `network_connection`).
 
-What is not written live:
+The Event Log channels are read live since #276 (the first events of the
+payload reach the engine 0.3 to 0.5 s after its start). Sysmon is installed on
+the VM, so its channel is followed live too: in the mode without the driver,
+rules of the Sysmon schema can be written from a live Sysmon event, and the
+entry then measures Sysmon, not sigmacatch.
+
+What is not written:
 
 - `dg_windows_registry_key_renamed`: the payload renames the key through
   `NtRenameKey` and the driver reports no event 14 for it.
-- `dg_windows_powershell_start`: the Event Log channels are read at startup
-  only (#276); event 400 is written when the payload starts, after that
-  reading. Its entry can only come from the replay of an earlier run.
+- `dg_windows_powershell_start` with a binary built before the fix of #276:
+  the channels were read at startup only, and its entry came from the replay
+  of an earlier run.
 
 Two choices of the rules follow from what the driver reports:
 

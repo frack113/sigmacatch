@@ -34,7 +34,7 @@ In the "with Sysmon" modes, sigmacatch reads the events that Sysmon writes.
 | Cell | Meaning |
 |---|---|
 | `ETW`, `driver`, `user mode` | sigmacatch produces the event itself, live, under the `sigmacatch` provider with the Sysmon event ids and field names |
-| `channel` | sigmacatch reads the Windows Event Log channel the rule names. Only what the channel held at the start of sigmacatch is read: events written later are not collected until the next start ([#276](https://github.com/frack113/sigmacatch/issues/276)). The channel must also exist and be enabled on the host. |
+| `channel` | sigmacatch reads the Windows Event Log channel the rule names: its content at startup, then what is written to it while it runs (about every second when idle, since #276). The channel must exist and be enabled on the host. |
 | `yes` | the Linux source is tailed live: auditd, a syslog file, or the Sysmon tail |
 | `any` | the rule names neither a category nor a service, so every event of the product can match |
 | `no` | no event of that log source reaches the engine in this mode |
@@ -238,7 +238,7 @@ of rules whose regression data a live round wrote.
 | macOS 26 x86_64, macOS 27 arm64 | `eslogger` backend, root | 11 of 11 | the control rule | none |
 | AlmaLinux 10 | eBPF sensor, root (the payload as root too) | 14 of 14 | the control rule | none |
 | AlmaLinux 10 | Sysmon tail, regular user | 7 of 14 | the control rule and the 7 rules the Sysmon configuration of the VM does not report | none: the configuration of the VM reports neither the file create nor the seven newer events |
-| Windows 11 | driver and ETW main session, elevated | 18 of 19 (driver built since the process time fix, #282) | the control rule and the registry key rename | the driver reports no event for the key rename; the PowerShell channel entry comes from the replay of an earlier run only ([#276](https://github.com/frack113/sigmacatch/issues/276)) |
+| Windows 11 | driver and ETW main session, elevated | 18 of 19 (driver built since the process time fix, #282) | the control rule and the registry key rename | the driver reports no event for the key rename; the PowerShell channel entry is written live since #276 |
 | Windows 11 | ETW process and main sessions, elevated | 7 of 7 | the control rule and the 13 rules that need the driver | none: the other rules need the kernel driver |
 
 A Windows round is clean only on a VM started since the previous payload: at
@@ -260,8 +260,7 @@ The round wrote a sample for these log sources, marked in bold in the tables:
   `file_event`, `file_change`, `file_delete`, `file_executable_detected`,
   `image_load`, `pipe_created`, `process_termination`, `process_access`,
   `create_remote_thread`, `raw_access_thread`, `registry_add`,
-  `registry_set` and `registry_delete`. The PowerShell channel start is
-  written through the replay of an earlier run only.
+  `registry_set`, `registry_delete` and `ps_classic_start`.
 - Linux: `process_creation`, `process_termination`, `network_connection`,
   `dns_query`, `file_event`, `file_delete`, `file_rename` (the sigmacatch
   extension) and `service: auditd`.
