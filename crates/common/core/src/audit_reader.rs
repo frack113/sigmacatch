@@ -35,13 +35,28 @@ pub struct Record {
     pub fields: Map<String, JsonValue>,
 }
 
+/// Audit event ids are Unix epoch milliseconds. Outside these bounds an id
+/// is not a wall-clock time: the kernel stamps records with the wall clock.
+const EARLIEST_EVENT_TIME_MS: u64 = 946_684_800_000;
+/// One millisecond short of 2100-01-01T00:00:00Z.
+const LATEST_EVENT_TIME_MS: u64 = 4_102_444_799_999;
+
 /// Parse a single audit log line into a [`Record`].
+///
+/// A line whose audit id is not a wall-clock time is rejected, like an
+/// unparsable one. The check runs before the parser: `linux-audit-parser`
+/// multiplies the seconds of the id by 1000 unchecked, so an oversized id
+/// panics there under overflow checks and wraps to a wrong time without them.
 pub fn parse_line(line: &[u8]) -> Option<Record> {
+    header_event_time(line)?;
     let parser = Parser {
         enriched: true,
         split_msg: false,
     };
     let message = parser.parse(line).ok()?;
+    if !(EARLIEST_EVENT_TIME_MS..=LATEST_EVENT_TIME_MS).contains(&message.id.timestamp) {
+        return None;
+    }
     let mut fields = Map::new();
     for (key, value) in &message.body {
         if let Some(json) = value_to_json(value) {
@@ -61,6 +76,43 @@ pub fn parse_line(line: &[u8]) -> Option<Record> {
 /// A line the audit parser rejected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UnparsableLine;
+
+/// The event time of the audit id in the header of `line`, when that id is a
+/// wall-clock time.
+///
+/// The header is `[node=<name> ]type=<type> msg=audit(<seconds>.<milliseconds>:<sequence>)`;
+/// the id is the token after the type, the one the parser reads.
+fn header_event_time(line: &[u8]) -> Option<u64> {
+    let mut tokens = line.split(|&b| b == b' ');
+    let first = tokens.next()?;
+    let type_token = if first.starts_with(b"node=") {
+        tokens.next()?
+    } else {
+        first
+    };
+    if !type_token.starts_with(b"type=") {
+        return None;
+    }
+    let id = tokens.next()?.strip_prefix(b"msg=audit(")?;
+    let dot = id.iter().position(|&b| b == b'.')?;
+    let colon = dot + 1 + id[dot + 1..].iter().position(|&b| b == b':')?;
+    let seconds = decimal(&id[..dot])?;
+    let milliseconds = decimal(&id[dot + 1..colon])?;
+    let time = seconds.checked_mul(1000)?.checked_add(milliseconds)?;
+    (EARLIEST_EVENT_TIME_MS..=LATEST_EVENT_TIME_MS)
+        .contains(&time)
+        .then_some(time)
+}
+
+/// The value of `digits` when they are all decimal and fit a `u64`.
+fn decimal(digits: &[u8]) -> Option<u64> {
+    if digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    digits.iter().try_fold(0u64, |value, digit| {
+        value.checked_mul(10)?.checked_add((digit - b'0').into())
+    })
+}
 
 /// Groups consecutive records of one audit event and builds their events.
 #[derive(Default)]

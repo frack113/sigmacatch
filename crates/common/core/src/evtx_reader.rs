@@ -34,6 +34,29 @@ pub enum EvtxError {
 pub type Result<T> = std::result::Result<T, EvtxError>;
 use tokio::sync::{mpsc, watch};
 
+/// The events read from an EVTX file, and the records that could not become
+/// one.
+#[derive(Debug, Default)]
+pub struct EvtxLoad {
+    /// The events, in the order of the file.
+    pub events: Vec<Event>,
+    /// Records that failed to decode or to build an event. A file copied
+    /// while in use often ends with one; the rest is still read.
+    pub skipped: usize,
+    /// The first failure, to report it.
+    first_failure: Option<String>,
+}
+
+impl EvtxLoad {
+    /// Note a record that could not be read because of `error`.
+    fn skip(&mut self, error: String) {
+        if self.first_failure.is_none() {
+            self.first_failure = Some(error);
+        }
+        self.skipped += 1;
+    }
+}
+
 /// EVTX file producer.
 ///
 /// Loads `.evtx` files and sends parsed events into an `mpsc` channel.
@@ -58,7 +81,11 @@ impl EventCollector {
     /// XML -> [`Event`] conversion, the dominant cost, runs in parallel over
     /// bounded chunks of records. Both stages keep record order, so the events
     /// come out in exactly the order of the file.
-    fn load_evtx(path: &Path) -> Result<Vec<Event>> {
+    ///
+    /// A record that fails to decode, or whose XML violates the event schema,
+    /// is skipped and counted: the records around it are still read. The file
+    /// fails only when none of its records could be read.
+    fn load_evtx(path: &Path) -> Result<EvtxLoad> {
         /// Records converted per parallel step: bounds the transient XML held
         /// in memory next to the events.
         const CHUNK: usize = 2048;
@@ -67,28 +94,41 @@ impl EventCollector {
             .map_err(|e| EvtxError::Parse(format!("Failed to open EVTX {}: {e}", path.display())))?
             .with_configuration(evtx::ParserSettings::default().num_threads(0));
 
-        let mut events = Vec::new();
+        let mut load = EvtxLoad::default();
         let mut xml_chunk: Vec<String> = Vec::with_capacity(CHUNK);
         let mut records = parser.records();
         loop {
             xml_chunk.clear();
             for record in records.by_ref().take(CHUNK) {
-                let record = record.map_err(|e| {
-                    EvtxError::Parse(format!("EVTX record error in {}: {e}", path.display()))
-                })?;
-                xml_chunk.push(record.data);
+                match record {
+                    Ok(record) => xml_chunk.push(record.data),
+                    Err(e) => load.skip(format!("EVTX record error: {e}")),
+                }
             }
             if xml_chunk.is_empty() {
                 break;
             }
-            let converted: std::result::Result<Vec<Event>, ParseError> = xml_chunk
+            let converted: Vec<std::result::Result<Event, ParseError>> = xml_chunk
                 .par_iter()
                 .map(|xml| Event::from_xml_injected(xml, "windows", None))
                 .collect();
-            events.extend(converted?);
+            for event in converted {
+                match event {
+                    Ok(event) => load.events.push(event),
+                    Err(e) => load.skip(format!("EVTX event error: {e}")),
+                }
+            }
         }
 
-        Ok(events)
+        if load.events.is_empty()
+            && let Some(first) = load.first_failure.take()
+        {
+            return Err(EvtxError::Parse(format!(
+                "EVTX file {} has no readable record: {first}",
+                path.display()
+            )));
+        }
+        Ok(load)
     }
 }
 
@@ -138,7 +178,7 @@ impl EventProducer for EventCollector {
                 break;
             }
             let events = match Self::load_evtx(path) {
-                Ok(events) => events,
+                Ok(load) => load.events,
                 Err(e) => {
                     warn!("Skipping EVTX {}: {e}", path.display());
                     continue;
@@ -160,11 +200,29 @@ impl EventProducer for EventCollector {
     }
 }
 
+/// Read an EVTX file: its events, and how many records could not become one.
+///
+/// The records that failed are counted and reported with their first
+/// failure; see [`EventCollector::load_evtx`].
+pub fn load_evtx_file(path: &Path) -> Result<EvtxLoad> {
+    let load = EventCollector::load_evtx(path)?;
+    if load.skipped > 0
+        && let Some(first) = &load.first_failure
+    {
+        warn!(
+            "Skipped {} record(s) of EVTX {}: {first}",
+            load.skipped,
+            path.display()
+        );
+    }
+    Ok(load)
+}
+
 /// Parse a single EVTX file into a vector of `Event` objects.
 ///
 /// Standalone function for backward compatibility.
 pub fn parse_evtx_file(path: &Path) -> Result<Vec<Event>> {
-    EventCollector::load_evtx(path)
+    Ok(load_evtx_file(path)?.events)
 }
 
 /// Parse EVTX data from raw bytes into a vector of `Event` objects.
@@ -322,5 +380,85 @@ mod tests {
             assert_eq!(*replay.event_json_raw, serde_json::Value::Null);
             assert!(replay.event_json_raw_all.is_none());
         }
+    }
+
+    /// A copy of `five-records.evtx` with 16 bytes altered at `offset`.
+    fn damaged(offset: usize) -> (tempfile::TempDir, std::path::PathBuf) {
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/five-records.evtx");
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("damaged.evtx");
+        let mut data = fs::read(&fixture).unwrap();
+        for byte in &mut data[offset..offset + 16] {
+            *byte ^= 0x5A;
+        }
+        fs::write(&path, data).unwrap();
+        (dir, path)
+    }
+
+    /// One damaged record costs that record alone: the others are read and
+    /// the loss is counted.
+    #[test]
+    fn a_damaged_record_is_skipped_and_the_others_are_read() {
+        // The alteration falls in the last record of the file.
+        let (_dir, path) = damaged(0x2a00);
+        let load = load_evtx_file(&path).unwrap();
+        assert_eq!(load.events.len(), 4);
+        assert_eq!(load.skipped, 1);
+        assert!(
+            load.events.iter().all(|event| !event.event_raw.is_empty()),
+            "the readable events are complete"
+        );
+    }
+
+    /// A file none of whose records can be read still fails as a whole.
+    #[test]
+    fn a_file_with_no_readable_record_fails() {
+        // The alteration falls in the tables every record of the chunk uses.
+        let (_dir, path) = damaged(0x1400);
+        let err = load_evtx_file(&path).unwrap_err();
+        assert!(err.to_string().contains("no readable record"), "{err}");
+    }
+
+    /// A file copied while in use ends with an incomplete chunk: the records
+    /// before it are read, and nothing is reported as damaged.
+    #[test]
+    fn a_truncated_file_keeps_its_readable_records() {
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/five-records.evtx");
+        let data = fs::read(&fixture).unwrap();
+        assert_eq!(load_evtx_file(&fixture).unwrap().events.len(), 5);
+
+        let dir = tempdir().unwrap();
+        for cut in [data.len() - 1, data.len() / 2] {
+            let path = dir.path().join(format!("cut-{cut}.evtx"));
+            fs::write(&path, &data[..cut]).unwrap();
+            let load = load_evtx_file(&path).unwrap();
+            assert_eq!(load.skipped, 0, "cut {cut}");
+            assert!(
+                (1..=5).contains(&load.events.len()),
+                "cut {cut}: {} events",
+                load.events.len()
+            );
+        }
+    }
+
+    /// The collector sends the readable events of a damaged file and goes on.
+    #[tokio::test]
+    async fn the_collector_sends_the_readable_events_of_a_damaged_file() {
+        let (_dir, path) = damaged(0x2a00);
+        let mut collector = EventCollector::new();
+        collector.add_file(path);
+        let (tx, mut rx) = mpsc::channel::<Event>(256);
+        let (_stop_tx, stop_rx) = watch::channel(false);
+        Box::new(collector)
+            .run(tx, stop_rx)
+            .await
+            .expect("a partly readable file is not skipped");
+        let mut got = 0;
+        while rx.recv().await.is_some() {
+            got += 1;
+        }
+        assert_eq!(got, 4);
     }
 }
