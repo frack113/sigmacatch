@@ -46,7 +46,9 @@ The release binaries, their `.sha256` and the Sigstore bundles are described in
 - **A GitHub account with an SSH key and a fork of
   [SigmaHQ/sigma](https://github.com/SigmaHQ/sigma)** — sigmacatch pushes
   the captured regression data to your fork. Transport is SSH only; there is
-  no HTTPS and no GitHub token.
+  no HTTPS and no GitHub token. The first run adds a block to your
+  `~/.ssh/config` that turns host-key checking off for GitHub only — see
+  [What the first run writes to the SSH config](user/config.md#what-the-first-run-writes-to-the-ssh-config).
   - To just try the tool, skip the git part:
     [offline mode](user/config.md#git) needs no account, no fork and no key.
 - **A capture source**:
