@@ -18,9 +18,10 @@ the [Windows dev VM](../windows/vm.md).
   (OSX-KVM `fetch-macOS-v2.py --shortname tahoe` + `dmg2img`). Installer
   language French, keyboard AZERTY — set the layout at install time; with a
   QWERTY guest the keys send different characters.
-- Disk: a 128 GiB `macos.qcow2` outside the project tree, with a qcow2 internal
-  snapshot **`clean-install`** taken after provisioning (VM stopped,
-  `qemu-img snapshot -c`).
+- Disk: a `macos.qcow2` outside the project tree, with a qcow2 internal
+  snapshot **`clean-install`** taken right after installation, before any
+  provisioning (VM stopped, `qemu-img snapshot -c`). It holds a bare system:
+  SSH by key works and `frack113` is in `admin`, but nothing else is set up.
 - Boot script `sigmacatch-macos-boot.sh` (8 GiB RAM, 8 vCPU, monitor on a unix
   socket, SSH forward `tcp/2222 → 22`).
 - A local guest account with an SSH key in `authorized_keys`.
@@ -158,3 +159,12 @@ The libguestfs direct backend works as a user; only the script's trailing
 The VM is not a libvirt domain, so there is no `virsh` snapshot/reset.
 Clean-room rollback is the qcow2 internal snapshot: stop QEMU, then
 `qemu-img snapshot -a clean-install`.
+
+This rollback is the first step of a validation round: before the first test
+the VM returns to `clean-install`, so that rounds run on the same state instead
+of inheriting what the previous one left. `snapshot -a` rewrites the disk in
+place and keeps no copy of the replaced state. `clean-install` is a bare
+system, so everything a round needs is set up again before it starts: the
+passwordless sudoers rule, the Command Line Tools, rustup (stable, `clippy`,
+`rustfmt`, the `aarch64-apple-darwin` target), the project mirror and the
+rules clone, and the `id_sigmacatch` key with `~/.ssh/config`.
