@@ -158,3 +158,9 @@ The libguestfs direct backend works as a user; only the script's trailing
 The VM is not a libvirt domain, so there is no `virsh` snapshot/reset.
 Clean-room rollback is the qcow2 internal snapshot: stop QEMU, then
 `qemu-img snapshot -a clean-install`.
+
+This rollback is the first step of a validation round: before the first test
+the VM returns to `clean-install`, so that rounds run on the same state instead
+of inheriting what the previous one left. `snapshot -a` rewrites the disk in
+place and keeps no copy of the replaced state. What a round needs beyond the
+snapshot must be set up again before it starts.

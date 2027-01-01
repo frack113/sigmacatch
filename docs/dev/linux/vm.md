@@ -40,6 +40,33 @@ nothing resolves the hostname `almalinux10`. Over SSH, `sudo` asks for the
 password: supply it interactively or through your own secret manager, and never
 store it in the repository. An exported `SSHPASS` is empty in the remote shell.
 
+## Reference state before a validation
+
+A validation must start from the same VM every time. A round run on a VM
+changed by the previous one inherits its rotated logs, the files left in the
+clone and the packages it gained, and two rounds no longer compare. Before the
+first round, the VM therefore returns to its reference state: its base disk,
+`almalinux10.qcow2`, with a fresh overlay on it. The launcher opens the overlay
+by its exact name, so the new overlay takes the old one's name.
+
+```bash
+# VM stopped cleanly (qemu-vm.sh stop) and no qemu-system process left
+cd /run/media/papa/Vm/Qemu/qcow2
+qemu-img check almalinux10.1793480314
+qemu-img create -f qcow2 -b "$PWD/almalinux10.qcow2" -B qcow2 almalinux10.1793480314.new
+qemu-img info almalinux10.1793480314.new   # backing file: the absolute base path, 50 GiB
+mv almalinux10.1793480314 almalinux10.1793480314.old-$(date +%Y%m%d-%H%M)
+mv almalinux10.1793480314.new almalinux10.1793480314
+```
+
+The replaced overlay is kept as `.old-<date>`: it holds everything the VM
+received since its base and is put back by renaming it. The rollback does not
+touch the NVRAM. The base holds the VM as it was installed, so at the first
+boot check what the round needs is there before relying on it — the git key
+`~/.ssh/id_sigmacatch`, `~/config.yaml`, `sc_start.sh` and `sc_stop.sh`,
+`~/AtomicRedTeam` — and push again what is missing. The [clean-room
+reset](#clean-room-reset) of `~/sigma` then completes the reference state.
+
 ## Clean-room reset
 
 Reusing `~/sigma` accumulates `sigmacatch/*` branches, untracked upstream files
@@ -58,7 +85,10 @@ them.
 
 ## A validation run
 
-A validation run goes like this:
+A validation run starts from the reference state: the VM was returned to
+its base (see [Reference state before a
+validation](#reference-state-before-a-validation)) and `~/sigma` was reset
+(see [Clean-room reset](#clean-room-reset)). It then goes like this:
 
 1. Record the baseline in `~/sigma` (`git log --oneline -1`, current branch,
    `git status`), so any side effect can be undone.
