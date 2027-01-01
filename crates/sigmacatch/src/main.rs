@@ -20,8 +20,9 @@ use sigmacatch::config::parse_args;
 use sigmacatch::output_factory::regression_sink_factory;
 
 fn main() -> Result<()> {
-    // Before the runtime starts any thread: on Unix the local UTC offset is
-    // only readable from a single-threaded process (dateless syslog times).
+    // At start-up, so an unavailable local UTC offset (dateless syslog
+    // times) is reported before the collectors start; it is read again for
+    // each event afterwards, since it changes at a clock change.
     sigmacatch_core::event_time::init_local_offset();
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()

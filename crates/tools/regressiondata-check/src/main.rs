@@ -13,8 +13,8 @@ fn main() -> anyhow::Result<std::process::ExitCode> {
             }),
         )
         .init();
-    // Before rayon starts its pool: the local offset is only readable from a
-    // single-threaded process on Unix (dateless syslog times).
+    // At start-up, so an unavailable local UTC offset (dateless syslog
+    // times) is reported before the replay starts.
     sigmacatch_core::event_time::init_local_offset();
 
     regressiondata_check::run(std::env::args().collect())
