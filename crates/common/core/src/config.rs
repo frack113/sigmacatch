@@ -74,8 +74,9 @@ pub struct GitConfig {
     #[serde(default)]
     pub contrib: Option<bool>,
     /// Optional working branch name (e.g. `sigmacatch/my-experiment`). When
-    /// empty or absent, the default `sigmacatch/<YYYYMMDD>` branch (today's
-    /// date) is used.
+    /// empty or absent, the default is `sigmacatch/<YYYYMMDD>` (today's date)
+    /// with contrib on, and the single branch `sigmacatch/local` when the
+    /// commits stay local.
     #[serde(default)]
     pub working_branch: Option<String>,
     /// Use shallow clone (depth=1) for initial clone, then unshallow before push.
@@ -1073,7 +1074,8 @@ pub struct CliArgs {
     /// (one-shot `evtx` input; ignored otherwise).
     pub evtx_path: Option<PathBuf>,
     /// `--branch <NAME>`: override the working branch name for this run
-    /// (empty → fall back to the default `sigmacatch/<YYYYMMDD>`).
+    /// (empty → the default branch: `sigmacatch/<YYYYMMDD>` with contrib on,
+    /// `sigmacatch/local` otherwise).
     pub branch: Option<String>,
     /// `--hir-cache <PATH>`: persistent HIR cache file to warm-start the
     /// detection engine on the next run (skips rule recompilation).
@@ -1105,7 +1107,8 @@ FLAGS:
 OPTIONS:
     --author <NAME>           Override GitHub username from config.yaml
     --evtx <PATH>             Directory of EVTX files to process (one-shot evtx input)
-    --branch <NAME>           Working branch name (empty = sigmacatch/<today's date>)
+    --branch <NAME>           Working branch name (empty = sigmacatch/<today's date>
+                              with contrib on, else sigmacatch/local)
     --hir-cache <PATH>        Persistent HIR cache file (warm-start: skip rule
                               recompilation on next run; None = compile every run)
     --inputs <LIST>           Linux sources to run, comma-separated

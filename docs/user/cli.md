@@ -27,7 +27,8 @@ sigmacatch [OPTIONS]
                      (default ./sigma) and build the engine — no data written,
                      no git/network operation (a given --hir-cache still writes)
       --author <NAME> Override the git author from config.yaml for this run
-      --branch <NAME> Working branch name (default: sigmacatch/<YYYYMMDD>)
+      --branch <NAME> Working branch name (default: sigmacatch/<YYYYMMDD> with
+                      contrib on, sigmacatch/local otherwise)
        --evtx <PATH>  Directory of EVTX files to process (one-shot evtx input;
                       fails if the `evtx` feature is not compiled in)
       --hir-cache <PATH> Persistent HIR cache file (warm-start: skip rule

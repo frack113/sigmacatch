@@ -18,8 +18,9 @@ use crate::plumbing::refs::read_loose_or_packed_ref;
 /// untracked files.
 const LOCAL_FILES_FILE: &str = "sigmacatch-local-files";
 
-/// The directory the reconcile treats as sigmacatch's own output.
-const REGRESSION_DATA_DIR: &str = "regression_data";
+/// The directory the reconcile and the branch merge treat as sigmacatch's
+/// own output.
+pub(super) const REGRESSION_DATA_DIR: &str = "regression_data";
 
 pub(crate) fn open_odb(git_dir: &Path) -> Odb {
     Odb::new(&git_dir.join("objects")).with_config_git_dir(git_dir.to_path_buf())

@@ -103,11 +103,14 @@ instead of blocking the run forever.
 ## Working branch
 
 The working branch name comes from `git.working_branch` in `config.yaml` or
-the `--branch` CLI flag; when absent, the default `sigmacatch/<YYYYMMDD>`
-(today's date) is used.
+the `--branch` CLI flag. Without one, it is `sigmacatch/<YYYYMMDD>` (today's
+date) when contrib is on — one branch per pull request — and the single
+branch `sigmacatch/local` when the commits stay local.
 
-- The branch is based on the remote ref when present (else HEAD) to keep
-  fast-forward.
+- With contrib, the branch is based on the remote ref when present (else
+  HEAD) to keep fast-forward. A local branch that is ahead of the remote, or
+  that has no remote ref yet, keeps its commits: a commit that was never
+  pushed is not dropped by the next start (#317).
 - A branch outside the `sigmacatch/*` namespace (e.g. `feature/my-test`) is
   explicitly fetched from the fork before creation, so same-day re-runs and
   custom names stay in sync with the remote.

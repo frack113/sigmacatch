@@ -211,24 +211,15 @@ pub(crate) fn compare_tips(
     Ok(Divergence::Diverged)
 }
 
-/// After a fetch, fast-forward the local branch under HEAD to its remote
-/// tracking ref (`refs/remotes/origin/<branch>`).
+/// After a fetch, fast-forward the local branch `local_branch` to its remote
+/// tracking ref (`refs/remotes/origin/<local_branch>`), whether or not HEAD
+/// is on it.
 ///
 /// The local ref moves only when the remote ref is one of its descendants or
 /// the same commit. A local branch ahead of the remote keeps its commits (they
 /// were never pushed, or stay local), and a branch that diverged is left
 /// alone with a warning: replacing either would drop commits.
-pub(crate) fn fast_forward_branch(git_dir: &Path) -> Result<()> {
-    let remote_branch = match symbolic_ref_target(git_dir, "HEAD")? {
-        Some(target) => {
-            let stripped = target.strip_prefix("refs/heads/").unwrap_or(&target);
-            stripped.to_string()
-        }
-        None => {
-            warn!("Detached HEAD — cannot fast-forward");
-            return Ok(());
-        }
-    };
+pub(crate) fn fast_forward_local_branch(git_dir: &Path, remote_branch: &str) -> Result<()> {
     let remote_ref = format!("refs/remotes/origin/{}", remote_branch);
     let Some(remote_oid) = read_loose_or_packed_ref(git_dir, &remote_ref) else {
         warn!(
@@ -473,14 +464,14 @@ mod tests {
     }
 
     #[test]
-    fn fast_forward_branch_moves_local_ref_to_remote() {
+    fn fast_forward_local_branch_moves_the_branch_to_its_remote_ref() {
         let tmp = tempfile::tempdir().unwrap();
         let (git_dir, _, old_oid) = setup_repo(tmp.path());
         let remote_oid = write_child_commit(&git_dir, &old_oid, "second\n");
         assert_ne!(old_oid, remote_oid);
         write_loose_ref(&git_dir, "refs/remotes/origin/main", &remote_oid);
 
-        fast_forward_branch(&git_dir).unwrap();
+        fast_forward_local_branch(&git_dir, "main").unwrap();
 
         assert_eq!(
             read_loose_or_packed_ref(&git_dir, "refs/heads/main").as_deref(),
@@ -491,14 +482,14 @@ mod tests {
     /// Issue #317: a local commit the remote never received survives the pull
     /// of the next start; the local branch is not reset on the remote ref.
     #[test]
-    fn fast_forward_branch_keeps_a_local_branch_ahead() {
+    fn fast_forward_local_branch_keeps_a_local_branch_ahead() {
         let tmp = tempfile::tempdir().unwrap();
         let (git_dir, _, remote_oid) = setup_repo(tmp.path());
         let unpushed = write_child_commit(&git_dir, &remote_oid, "never pushed\n");
         write_loose_ref(&git_dir, "refs/heads/main", &unpushed);
         write_loose_ref(&git_dir, "refs/remotes/origin/main", &remote_oid);
 
-        fast_forward_branch(&git_dir).unwrap();
+        fast_forward_local_branch(&git_dir, "main").unwrap();
 
         assert_eq!(
             read_loose_or_packed_ref(&git_dir, "refs/heads/main").as_deref(),
@@ -538,30 +529,11 @@ mod tests {
     }
 
     #[test]
-    fn fast_forward_branch_detached_head_is_noop() {
-        let tmp = tempfile::tempdir().unwrap();
-        let (git_dir, _, oid) = setup_repo(tmp.path());
-        std::fs::write(git_dir.join("HEAD"), format!("{oid}\n")).unwrap();
-        write_loose_ref(
-            &git_dir,
-            "refs/remotes/origin/main",
-            "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
-        );
-
-        fast_forward_branch(&git_dir).unwrap();
-
-        assert_eq!(
-            read_loose_or_packed_ref(&git_dir, "refs/heads/main").as_deref(),
-            Some(oid.as_str())
-        );
-    }
-
-    #[test]
-    fn fast_forward_branch_without_tracking_ref_is_noop() {
+    fn fast_forward_local_branch_without_tracking_ref_is_noop() {
         let tmp = tempfile::tempdir().unwrap();
         let (git_dir, _, oid) = setup_repo(tmp.path());
 
-        fast_forward_branch(&git_dir).unwrap();
+        fast_forward_local_branch(&git_dir, "main").unwrap();
 
         assert_eq!(
             read_loose_or_packed_ref(&git_dir, "refs/heads/main").as_deref(),

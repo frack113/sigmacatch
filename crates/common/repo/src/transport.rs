@@ -358,7 +358,7 @@ pub fn ensure_ssh_host_config(ssh_key_path: Option<&str>, urls: &[String]) -> cr
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     const GITHUB: &str = "git@github.com:SigmaHQ/sigma.git";
@@ -380,7 +380,8 @@ mod tests {
     }
 
     /// The warnings logged while `f` runs.
-    fn warnings_while(f: impl FnOnce()) -> Vec<String> {
+    /// Captured for other test modules of the crate too.
+    pub(crate) fn warnings_while(f: impl FnOnce()) -> Vec<String> {
         let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         tracing::subscriber::with_default(CaptureSubscriber(events.clone()), f);
         let events = events.lock().unwrap();
@@ -567,12 +568,12 @@ mod tests {
 
     /// A subscriber that records the level and the formatted `message` field
     /// of every event, without a subscriber crate.
-    struct Captured {
-        level: tracing::Level,
-        message: String,
+    pub(crate) struct Captured {
+        pub(crate) level: tracing::Level,
+        pub(crate) message: String,
     }
 
-    struct CaptureSubscriber(std::sync::Arc<std::sync::Mutex<Vec<Captured>>>);
+    pub(crate) struct CaptureSubscriber(std::sync::Arc<std::sync::Mutex<Vec<Captured>>>);
 
     struct CaptureMessages<'a>(&'a std::sync::Mutex<Vec<Captured>>, tracing::Level);
 

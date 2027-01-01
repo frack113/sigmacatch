@@ -59,6 +59,34 @@ fn local_today_compact() -> String {
     )
 }
 
+/// The working branch of the run: `git.working_branch` (or `--branch`) when
+/// set; else `sigmacatch/<date>` with contrib, one branch per pull request;
+/// else [`LOCAL_BRANCH`].
+fn working_branch_name(config: &Config) -> String {
+    if let Some(name) = config
+        .git
+        .working_branch
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+    {
+        return name.to_string();
+    }
+    if config.git.is_contrib() {
+        format!("sigmacatch/{}", local_today_compact())
+    } else {
+        LOCAL_BRANCH.to_string()
+    }
+}
+
+/// The working branch of the runs whose commits stay local (contrib
+/// disabled), when no branch is configured. The dated `sigmacatch/<date>`
+/// name would make every day a new branch created from the default branch,
+/// leaving the commits of the previous days behind (issue #322); one branch
+/// keeps them, and the start-up merges the default branch into it so the
+/// rules stay current.
+const LOCAL_BRANCH: &str = "sigmacatch/local";
+
 /// Detection + generation state owned by the main loop. Moved as a whole into
 /// `spawn_blocking` for each generation cycle so a slow data write
 /// (`EvtExportLog` retries block for up to ~17s per failing rule) never
@@ -121,6 +149,7 @@ pub async fn bootstrap_repo_regression(
         config.git.max_retries,
     );
 
+    let branch_name = working_branch_name(config);
     if config.git.is_offline() {
         info!(
             "Offline mode: all git operations skipped — on-disk files used as-is (no commit/push)"
@@ -129,13 +158,11 @@ pub async fn bootstrap_repo_regression(
     if config.git.is_contrib() {
         info!("Contrib mode: push enabled — will push to {fork_url}");
     } else {
-        info!("No-contrib mode: push disabled — commits will be local only");
+        info!(
+            "No-contrib mode: push disabled — the commits stay local, on '{branch_name}' \
+             unless git.working_branch or --branch names another branch"
+        );
     }
-
-    let branch_name = match config.git.working_branch.as_deref() {
-        Some(name) if !name.trim().is_empty() => name.trim().to_string(),
-        _ => format!("sigmacatch/{}", local_today_compact()),
-    };
     info!("Branch name: {branch_name}");
 
     sigma_repo

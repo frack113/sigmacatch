@@ -15,6 +15,7 @@ pub(crate) mod fetch;
 pub(crate) mod index;
 pub(crate) mod init;
 mod long_path;
+pub(crate) mod merge;
 pub(crate) mod pack;
 pub(crate) mod push;
 pub(crate) mod refs;
@@ -33,10 +34,11 @@ pub(crate) fn repo_options() -> grit_lib::prelude::RepositoryOptions {
     RepositoryOptions::with_environment(environment)
 }
 
+pub(crate) use atomic::StagedFile;
 pub(crate) use atomic::replace_file;
 pub(crate) use checkout::{checkout_main_branch, open_odb, record_local_files};
 pub(crate) use clone::setup_sparse_checkout;
-pub(crate) use commit::commit_tree;
+pub(crate) use commit::{commit_tree, write_commit};
 pub(crate) use fetch::{
     discover_and_fetch, fetch_options_for_branches, fetch_options_for_shallow_clone,
     fetch_options_for_sigmacatch_namespace, fetch_options_for_unshallow, fetch_remote,
@@ -50,7 +52,7 @@ pub(crate) use long_path::long_path;
 pub(crate) use pack::pack_loose_objects;
 pub(crate) use push::push_branch;
 pub(crate) use refs::{
-    compare_tips, fast_forward_branch, list_sigmacatch_remote_refs, read_loose_or_packed_ref,
+    compare_tips, fast_forward_local_branch, list_sigmacatch_remote_refs, read_loose_or_packed_ref,
     read_remote_url_from_config, resolve_head, set_head_after_fetch, symbolic_ref_target,
 };
 

@@ -67,8 +67,15 @@ impl StagedFile {
             .ok_or_else(|| RepoError::State("staged file is already committed".to_string()))?;
         // Closing first, so Windows allows the rename of a no longer open file.
         self.file = None;
-        std::fs::rename(&temp_path, &self.final_path)?;
-        Ok(self.final_path.clone())
+        match std::fs::rename(&temp_path, &self.final_path) {
+            Ok(()) => Ok(self.final_path.clone()),
+            Err(e) => {
+                // The final file is untouched (a rename is atomic); the
+                // temporary one is an abandoned write.
+                let _ = std::fs::remove_file(&temp_path);
+                Err(e.into())
+            }
+        }
     }
 }
 
