@@ -475,3 +475,52 @@ async fn bootstrap_repo_regression_offline_resolves_branch() {
     assert!(regression.is_empty());
     let _ = repo;
 }
+
+/// The "0 rules loaded" error names the real cause.
+#[test]
+fn zero_rules_loaded_names_the_real_cause() {
+    let config = Config::default();
+    let stats = |candidates: u64| LoadStats {
+        rules_loaded: 0,
+        rules_total_candidate: candidates,
+        ..LoadStats::default()
+    };
+
+    let error = ensure_rules_loaded(&config, &stats(40), 0).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("too restrictive: all 40 rule(s)"),
+        "{error}"
+    );
+    assert!(
+        !error.to_string().contains("already have regression"),
+        "{error}"
+    );
+
+    let error = ensure_rules_loaded(&config, &stats(0), 12).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("all 12 rule(s) were skipped because they already have regression data"),
+        "{error}"
+    );
+    assert!(!error.to_string().contains("too restrictive"), "{error}");
+
+    let error = ensure_rules_loaded(&config, &stats(7), 3).unwrap_err();
+    let message = error.to_string();
+    assert!(
+        message.contains("3 rule(s) were skipped because they already have"),
+        "{message}"
+    );
+    assert!(message.contains("rejected the 7 other(s)"), "{message}");
+
+    let error = ensure_rules_loaded(&config, &stats(0), 0).unwrap_err();
+    assert!(error.to_string().contains("no rule was found"), "{error}");
+
+    let loaded = LoadStats {
+        rules_loaded: 1,
+        ..LoadStats::default()
+    };
+    assert!(ensure_rules_loaded(&config, &loaded, 0).is_ok());
+}
