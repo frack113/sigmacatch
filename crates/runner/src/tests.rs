@@ -136,10 +136,53 @@ fn collector_kind_defaults() {
 #[test]
 fn upload_regression_empty_batches_is_noop() {
     let mut pushed = false;
-    let status =
+    let (status, uncommitted) =
         upload_regression(&SigmaRepo::new(), Vec::new(), &mut pushed, "br", &|| false).unwrap();
     assert_eq!(status, PushStatus::CommittedOnly);
+    assert!(uncommitted.is_empty());
     assert!(!pushed);
+}
+
+/// Issue #317: the "pushed" line and status follow a push that succeeded,
+/// never an upload that merely returned — a local commit (contrib disabled),
+/// a stop, nothing to commit. An offline upload commits nothing and reports
+/// no push either.
+#[test]
+fn upload_regression_reports_a_push_only_after_one() {
+    let mut repo = SigmaRepo::new();
+    repo.set_git_operations(false, true);
+    // No working branch: the upload fails before any commit, as with a
+    // repository that has no `.git`.
+    let mut pushed = false;
+    assert!(
+        upload_regression(
+            &repo,
+            vec![(Uuid::new_v4(), vec!["a".to_string()])],
+            &mut pushed,
+            "br",
+            &|| false,
+        )
+        .is_err()
+    );
+    assert!(!pushed);
+
+    let tmp = tempdir().unwrap();
+    repo.set_repo_path(tmp.path().to_path_buf());
+    repo.set_git_operations(true, true);
+    let (status, uncommitted) = upload_regression(
+        &repo,
+        vec![(Uuid::new_v4(), vec!["a".to_string()])],
+        &mut pushed,
+        "br",
+        &|| false,
+    )
+    .unwrap();
+    assert_eq!(status, PushStatus::CommittedOnly);
+    assert!(uncommitted.is_empty());
+    assert!(
+        !pushed,
+        "no push happened, so the branch is not reported pushed"
+    );
 }
 
 #[tokio::test]
@@ -551,7 +594,7 @@ fn a_failed_upload_keeps_its_batches_for_the_next_one() {
         send_with(
             &mut upload.unsent,
             vec![first.clone()],
-            |_| -> Result<PushStatus> { anyhow::bail!("commit failed") }
+            |_| -> Result<UploadReport> { anyhow::bail!("commit failed") }
         )
         .is_err()
     );
@@ -560,7 +603,7 @@ fn a_failed_upload_keeps_its_batches_for_the_next_one() {
     let mut sent = Vec::new();
     let status = send_with(&mut upload.unsent, vec![second.clone()], |batches| {
         sent = batches.to_vec();
-        Ok(PushStatus::CommittedOnly)
+        Ok((PushStatus::CommittedOnly, Vec::new()))
     })
     .unwrap();
     assert_eq!(status, PushStatus::CommittedOnly);
@@ -578,7 +621,7 @@ fn a_failed_upload_keeps_its_batches_for_the_next_one() {
         send_with(
             &mut upload.unsent,
             vec![first.clone()],
-            |_| -> Result<PushStatus> { anyhow::bail!("commit failed") }
+            |_| -> Result<UploadReport> { anyhow::bail!("commit failed") }
         )
         .is_err()
     );
@@ -586,7 +629,7 @@ fn a_failed_upload_keeps_its_batches_for_the_next_one() {
         send_with(
             &mut upload.unsent,
             vec![second.clone()],
-            |_| -> Result<PushStatus> { anyhow::bail!("commit failed") }
+            |_| -> Result<UploadReport> { anyhow::bail!("commit failed") }
         )
         .is_err()
     );
@@ -610,10 +653,53 @@ fn a_failed_upload_keeps_its_batches_for_the_next_one() {
                 2,
                 "an upload with nothing new sends the unsent batches"
             );
-            Ok(PushStatus::CommittedOnly)
+            Ok((PushStatus::CommittedOnly, Vec::new()))
         })
         .unwrap(),
         PushStatus::CommittedOnly
+    );
+    assert!(upload.unsent.is_empty());
+}
+
+/// Issue #317: a stop requested during an upload does not lose the rules it
+/// did not commit. They are the unsent batches of the next upload, which
+/// sends them with the new batches.
+#[test]
+fn a_stop_during_an_upload_keeps_the_rules_it_did_not_commit() {
+    let repo = SigmaRepo::new();
+    let mut upload = crate::drive::Upload {
+        repo: &repo,
+        branch: "sigmacatch/test",
+        branch_pushed: false,
+        unsent: Vec::new(),
+    };
+    let first = (Uuid::new_v4(), vec!["a".to_string()]);
+    let second = (Uuid::new_v4(), vec!["b".to_string()]);
+    let third = (Uuid::new_v4(), vec!["c".to_string()]);
+
+    let status = send_with(
+        &mut upload.unsent,
+        vec![first.clone(), second.clone()],
+        |_batches| Ok((PushStatus::CommittedOnly, vec![second.clone()])),
+    )
+    .unwrap();
+    assert_eq!(status, PushStatus::CommittedOnly);
+    assert_eq!(
+        upload.unsent_rules(),
+        [second.0],
+        "the rule the stopped upload did not commit stays unsent"
+    );
+
+    let mut sent = Vec::new();
+    send_with(&mut upload.unsent, vec![third.clone()], |batches| {
+        sent = batches.to_vec();
+        Ok((PushStatus::Pushed, Vec::new()))
+    })
+    .unwrap();
+    assert_eq!(
+        sent,
+        [second.clone(), third],
+        "it goes with the next upload"
     );
     assert!(upload.unsent.is_empty());
 }

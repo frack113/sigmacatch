@@ -50,7 +50,7 @@ pub(crate) use long_path::long_path;
 pub(crate) use pack::pack_loose_objects;
 pub(crate) use push::push_branch;
 pub(crate) use refs::{
-    fast_forward_branch, list_sigmacatch_remote_refs, read_loose_or_packed_ref,
+    compare_tips, fast_forward_branch, list_sigmacatch_remote_refs, read_loose_or_packed_ref,
     read_remote_url_from_config, resolve_head, set_head_after_fetch, symbolic_ref_target,
 };
 
