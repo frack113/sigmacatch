@@ -34,7 +34,7 @@ sigmacatch-repo = { path = "../repo" }
 sigmacatch-sysmon-format = { path = "../sysmon-format" }
 thiserror.workspace = true
 time = { workspace = true, features = ["local-offset"] }
-tokio = { workspace = true, features = ["sync"] }
+tokio = { workspace = true, features = ["rt", "sync"] }
 tracing.workspace = true
 tracing-appender = "0.2.6"
 tracing-subscriber.workspace = true

@@ -34,6 +34,49 @@ pub enum EvtxError {
 pub type Result<T> = std::result::Result<T, EvtxError>;
 use tokio::sync::{mpsc, watch};
 
+/// The records of an EVTX file that could not become events.
+#[derive(Debug, Default)]
+struct SkippedRecords {
+    /// How many.
+    count: usize,
+    /// The first failure, to report it.
+    first_failure: Option<String>,
+}
+
+impl SkippedRecords {
+    /// Note a record that could not be read because of `error`.
+    fn skip(&mut self, error: String) {
+        if self.first_failure.is_none() {
+            self.first_failure = Some(error);
+        }
+        self.count += 1;
+    }
+
+    /// Report the skipped records of the file at `path`, when there are any.
+    fn report(&self, path: &Path) {
+        if let Some(first) = &self.first_failure {
+            warn!(
+                "Skipped {} record(s) of EVTX {}: {first}",
+                self.count,
+                path.display()
+            );
+        }
+    }
+
+    /// The error for a file none of whose records could be read.
+    fn unreadable(&self, path: &Path) -> Option<EvtxError> {
+        if self.count == 0 {
+            return None;
+        }
+        self.first_failure.as_ref().map(|first| {
+            EvtxError::Parse(format!(
+                "EVTX file {} has no readable record: {first}",
+                path.display()
+            ))
+        })
+    }
+}
+
 /// The events read from an EVTX file, and the records that could not become
 /// one.
 #[derive(Debug, Default)]
@@ -43,23 +86,75 @@ pub struct EvtxLoad {
     /// Records that failed to decode or to build an event. A file copied
     /// while in use often ends with one; the rest is still read.
     pub skipped: usize,
-    /// The first failure, to report it.
-    first_failure: Option<String>,
 }
 
-impl EvtxLoad {
-    /// Note a record that could not be read because of `error`.
-    fn skip(&mut self, error: String) {
-        if self.first_failure.is_none() {
-            self.first_failure = Some(error);
+/// Records read per step of an EVTX file: bounds what is held in memory at
+/// once, whatever the size of the file.
+const CHUNK: usize = 2048;
+
+/// Read the EVTX file at `path` step by step and hand the events of each step
+/// (at most [`CHUNK`] records) to `on_chunk`, in the order of the file.
+/// `on_chunk` returns `false` to stop reading.
+///
+/// Binary-XML rendering runs on all cores (`num_threads(0)`) and the
+/// XML -> [`Event`] conversion, the dominant cost, runs in parallel over the
+/// records of a step. Both stages keep record order.
+///
+/// A record that fails to decode, or whose XML violates the event schema,
+/// is skipped and counted: the records around it are still read.
+fn read_evtx_chunks(
+    path: &Path,
+    on_chunk: impl FnMut(Vec<Event>) -> bool,
+) -> Result<SkippedRecords> {
+    read_evtx_chunks_by(path, CHUNK, on_chunk)
+}
+
+/// [`read_evtx_chunks`] reading `chunk` records per step.
+fn read_evtx_chunks_by(
+    path: &Path,
+    chunk: usize,
+    mut on_chunk: impl FnMut(Vec<Event>) -> bool,
+) -> Result<SkippedRecords> {
+    let mut parser = evtx::EvtxParser::from_path(path)
+        .map_err(|e| EvtxError::Parse(format!("Failed to open EVTX {}: {e}", path.display())))?
+        .with_configuration(evtx::ParserSettings::default().num_threads(0));
+
+    let mut skipped = SkippedRecords::default();
+    let mut xml_chunk: Vec<String> = Vec::with_capacity(chunk);
+    let mut records = parser.records();
+    loop {
+        xml_chunk.clear();
+        for record in records.by_ref().take(chunk) {
+            match record {
+                Ok(record) => xml_chunk.push(record.data),
+                Err(e) => skipped.skip(format!("EVTX record error: {e}")),
+            }
         }
-        self.skipped += 1;
+        if xml_chunk.is_empty() {
+            break;
+        }
+        let converted: Vec<std::result::Result<Event, ParseError>> = xml_chunk
+            .par_iter()
+            .map(|xml| Event::from_xml_injected(xml, "windows", None))
+            .collect();
+        let mut events = Vec::with_capacity(converted.len());
+        for event in converted {
+            match event {
+                Ok(event) => events.push(event),
+                Err(e) => skipped.skip(format!("EVTX event error: {e}")),
+            }
+        }
+        if !on_chunk(events) {
+            break;
+        }
     }
+    Ok(skipped)
 }
 
 /// EVTX file producer.
 ///
-/// Loads `.evtx` files and sends parsed events into an `mpsc` channel.
+/// Reads `.evtx` files step by step and sends the events of each step into an
+/// `mpsc` channel.
 pub struct EventCollector {
     files: Vec<std::path::PathBuf>,
 }
@@ -77,58 +172,23 @@ impl EventCollector {
 
     /// Load a single EVTX file into a buffer.
     ///
-    /// Binary-XML rendering runs on all cores (`num_threads(0)`) and the
-    /// XML -> [`Event`] conversion, the dominant cost, runs in parallel over
-    /// bounded chunks of records. Both stages keep record order, so the events
-    /// come out in exactly the order of the file.
-    ///
-    /// A record that fails to decode, or whose XML violates the event schema,
-    /// is skipped and counted: the records around it are still read. The file
-    /// fails only when none of its records could be read.
+    /// The file fails only when none of its records could be read.
     fn load_evtx(path: &Path) -> Result<EvtxLoad> {
-        /// Records converted per parallel step: bounds the transient XML held
-        /// in memory next to the events.
-        const CHUNK: usize = 2048;
-
-        let mut parser = evtx::EvtxParser::from_path(path)
-            .map_err(|e| EvtxError::Parse(format!("Failed to open EVTX {}: {e}", path.display())))?
-            .with_configuration(evtx::ParserSettings::default().num_threads(0));
-
-        let mut load = EvtxLoad::default();
-        let mut xml_chunk: Vec<String> = Vec::with_capacity(CHUNK);
-        let mut records = parser.records();
-        loop {
-            xml_chunk.clear();
-            for record in records.by_ref().take(CHUNK) {
-                match record {
-                    Ok(record) => xml_chunk.push(record.data),
-                    Err(e) => load.skip(format!("EVTX record error: {e}")),
-                }
-            }
-            if xml_chunk.is_empty() {
-                break;
-            }
-            let converted: Vec<std::result::Result<Event, ParseError>> = xml_chunk
-                .par_iter()
-                .map(|xml| Event::from_xml_injected(xml, "windows", None))
-                .collect();
-            for event in converted {
-                match event {
-                    Ok(event) => load.events.push(event),
-                    Err(e) => load.skip(format!("EVTX event error: {e}")),
-                }
-            }
-        }
-
-        if load.events.is_empty()
-            && let Some(first) = load.first_failure.take()
+        let mut events = Vec::new();
+        let skipped = read_evtx_chunks(path, |chunk| {
+            events.extend(chunk);
+            true
+        })?;
+        if events.is_empty()
+            && let Some(error) = skipped.unreadable(path)
         {
-            return Err(EvtxError::Parse(format!(
-                "EVTX file {} has no readable record: {first}",
-                path.display()
-            )));
+            return Err(error);
         }
-        Ok(load)
+        skipped.report(path);
+        Ok(EvtxLoad {
+            events,
+            skipped: skipped.count,
+        })
     }
 }
 
@@ -168,32 +228,65 @@ fn strip_record_id(event: &mut Event) {
 
 #[async_trait]
 impl EventProducer for EventCollector {
+    /// Read each file step by step on a blocking thread and send the events
+    /// of a step as soon as they are read: memory holds one step of the file,
+    /// not the whole file, and stop is honoured between two events.
     async fn run(
         self: Box<Self>,
         tx: mpsc::Sender<Event>,
         stop: watch::Receiver<bool>,
     ) -> std::result::Result<(), ProducerError> {
+        let send_failed = || {
+            ProducerError::Collector(Box::new(EvtxError::Parse(
+                "Channel send failed — receiver dropped".to_string(),
+            )))
+        };
         for path in &self.files {
             if *stop.borrow() {
                 break;
             }
-            let events = match Self::load_evtx(path) {
-                Ok(load) => load.events,
-                Err(e) => {
-                    warn!("Skipping EVTX {}: {e}", path.display());
-                    continue;
-                }
+            // One step queued at most: the reader waits for the sender.
+            let (step_tx, mut step_rx) = mpsc::channel::<Vec<Event>>(1);
+            let reading = {
+                let path = path.clone();
+                tokio::task::spawn_blocking(move || {
+                    read_evtx_chunks(&path, |events| step_tx.blocking_send(events).is_ok())
+                })
             };
-            for mut event in events {
-                if *stop.borrow() {
-                    break;
+            let mut received = 0usize;
+            while !*stop.borrow()
+                && let Some(mut step) = step_rx.recv().await
+            {
+                received += step.len();
+                for mut event in step.drain(..) {
+                    if *stop.borrow() {
+                        break;
+                    }
+                    strip_record_id(&mut event);
+                    if tx.send(event).await.is_err() {
+                        // Dropping the receiver ends the reader at its next step.
+                        drop(step_rx);
+                        let _ = reading.await;
+                        return Err(send_failed());
+                    }
                 }
-                strip_record_id(&mut event);
-                tx.send(event).await.map_err(|_| {
-                    ProducerError::Collector(Box::new(EvtxError::Parse(
-                        "Channel send failed — receiver dropped".to_string(),
-                    )))
-                })?;
+            }
+            drop(step_rx);
+            match reading.await {
+                Ok(Ok(skipped)) => {
+                    skipped.report(path);
+                    if received == 0
+                        && let Some(error) = skipped.unreadable(path)
+                    {
+                        warn!("Skipping EVTX {}: {error}", path.display());
+                    }
+                }
+                Ok(Err(error)) => warn!("Skipping EVTX {}: {error}", path.display()),
+                Err(error) => {
+                    return Err(ProducerError::Collector(Box::new(EvtxError::Parse(
+                        format!("EVTX reader of {} failed: {error}", path.display()),
+                    ))));
+                }
             }
         }
         Ok(())
@@ -205,17 +298,7 @@ impl EventProducer for EventCollector {
 /// The records that failed are counted and reported with their first
 /// failure; see [`EventCollector::load_evtx`].
 pub fn load_evtx_file(path: &Path) -> Result<EvtxLoad> {
-    let load = EventCollector::load_evtx(path)?;
-    if load.skipped > 0
-        && let Some(first) = &load.first_failure
-    {
-        warn!(
-            "Skipped {} record(s) of EVTX {}: {first}",
-            load.skipped,
-            path.display()
-        );
-    }
-    Ok(load)
+    EventCollector::load_evtx(path)
 }
 
 /// Parse a single EVTX file into a vector of `Event` objects.
@@ -460,5 +543,91 @@ mod tests {
             got += 1;
         }
         assert_eq!(got, 4);
+    }
+
+    /// The reader hands the events over in steps of bounded size, in the
+    /// order of the file, and stops as soon as it is told to.
+    #[test]
+    fn the_file_is_read_in_bounded_steps() {
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/five-records.evtx");
+        let mut steps = Vec::new();
+        let skipped = read_evtx_chunks_by(&fixture, 2, |events| {
+            steps.push(events);
+            true
+        })
+        .unwrap();
+        assert_eq!(skipped.count, 0);
+        assert_eq!(steps.iter().map(Vec::len).collect::<Vec<_>>(), [2, 2, 1]);
+        let in_steps: Vec<&[u8]> = steps
+            .iter()
+            .flatten()
+            .map(|event| event.event_raw.as_slice())
+            .collect();
+        let at_once = parse_evtx_file(&fixture).unwrap();
+        let at_once: Vec<&[u8]> = at_once
+            .iter()
+            .map(|event| event.event_raw.as_slice())
+            .collect();
+        assert_eq!(in_steps, at_once, "steps keep the order of the file");
+
+        let mut steps = 0;
+        read_evtx_chunks_by(&fixture, 2, |_| {
+            steps += 1;
+            false
+        })
+        .unwrap();
+        assert_eq!(steps, 1, "a refused step ends the reading");
+    }
+
+    /// A stop asked before the run sends nothing; a receiver gone during the
+    /// run is reported, and the reader ends.
+    #[tokio::test]
+    async fn stop_before_the_run_sends_nothing() {
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/five-records.evtx");
+        let mut collector = EventCollector::new();
+        collector.add_file(fixture);
+        let (tx, mut rx) = mpsc::channel::<Event>(256);
+        let (stop_tx, stop_rx) = watch::channel(false);
+        stop_tx.send(true).unwrap();
+        Box::new(collector).run(tx, stop_rx).await.unwrap();
+        assert!(rx.recv().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_receiver_dropped_is_reported() {
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/five-records.evtx");
+        let mut collector = EventCollector::new();
+        collector.add_file(fixture);
+        let (tx, rx) = mpsc::channel::<Event>(1);
+        drop(rx);
+        let (_stop_tx, stop_rx) = watch::channel(false);
+        let err = Box::new(collector).run(tx, stop_rx).await.unwrap_err();
+        assert!(err.to_string().contains("receiver dropped"), "{err}");
+    }
+
+    /// A stop asked during the run ends it before the rest of the file is
+    /// sent. The channel holds one event, so at most the event in flight and
+    /// the one queued follow the event the test has received.
+    #[tokio::test]
+    async fn a_stop_during_the_run_ends_it_before_the_rest_of_the_file() {
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/five-records.evtx");
+        let mut collector = EventCollector::new();
+        collector.add_file(fixture);
+        let (tx, mut rx) = mpsc::channel::<Event>(1);
+        let (stop_tx, stop_rx) = watch::channel(false);
+        let run = tokio::spawn(async move { Box::new(collector).run(tx, stop_rx).await });
+
+        rx.recv().await.expect("the first event is sent");
+        stop_tx.send(true).unwrap();
+        run.await.unwrap().unwrap();
+        let mut got = 1;
+        while rx.try_recv().is_ok() {
+            got += 1;
+        }
+        assert!(got < 5, "{got} of the 5 events were sent after the stop");
     }
 }
