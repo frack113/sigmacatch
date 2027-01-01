@@ -22,6 +22,37 @@ pub(crate) fn git_config_escape(value: &str) -> String {
     }
 }
 
+/// Undo [`git_config_escape`]: strip the surrounding quotes and resolve the
+/// `\\`, `\"`, `\n`, `\r`, `\t`, `\b`, `\f` escapes git config uses. Values
+/// written by real git need the same treatment, so this is applied to every
+/// config value read back, not only to those written here.
+pub(crate) fn git_config_unescape(value: &str) -> String {
+    let value = value.trim();
+    let Some(rest) = value.strip_prefix('"') else {
+        return value.to_string();
+    };
+    let mut out = String::with_capacity(value.len());
+    let mut chars = rest.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => break,
+            '\\' => match chars.next() {
+                Some('n') => out.push('\n'),
+                Some('r') => out.push('\r'),
+                Some('t') => out.push('\t'),
+                Some('b') => out.push('\u{8}'),
+                Some('f') => out.push('\u{c}'),
+                Some('\\') => out.push('\\'),
+                Some('"') => out.push('"'),
+                Some(other) => out.push(other),
+                None => break,
+            },
+            other => out.push(other),
+        }
+    }
+    out
+}
+
 /// Initialize a bare `.git` directory with config and HEAD.
 pub fn init_repo(git_dir: &Path, _work_tree: &Path, remote_url: &str) -> Result<()> {
     std::fs::create_dir_all(git_dir.join("objects").join("pack"))?;
@@ -87,5 +118,30 @@ mod tests {
     fn test_git_config_escape_value_with_spaces() {
         let result = git_config_escape("hello world");
         assert_eq!(result, "\"hello world\"");
+    }
+
+    #[test]
+    fn test_git_config_unescape_round_trips_escape() {
+        for value in [
+            "sigmacatch",
+            r"file://C:\Users\runner\AppData\Local\Temp\sigma",
+            "hello \"world\"",
+            "line1\nline2",
+            "hello world",
+            r"git@github.com:SigmaHQ/sigma.git",
+            "https://github.com/SigmaHQ/sigma.git",
+        ] {
+            assert_eq!(git_config_unescape(&git_config_escape(value)), value);
+        }
+    }
+
+    #[test]
+    fn test_git_config_unescape_leaves_plain_values_alone() {
+        assert_eq!(
+            git_config_unescape("https://github.com/SigmaHQ/sigma.git"),
+            "https://github.com/SigmaHQ/sigma.git"
+        );
+        // Trailing content after the closing quote is ignored, as git does.
+        assert_eq!(git_config_unescape("\"value\" # comment"), "value");
     }
 }

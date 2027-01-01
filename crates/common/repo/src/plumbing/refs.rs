@@ -123,7 +123,7 @@ pub(crate) fn read_remote_url_from_config(git_dir: &Path, remote: &str) -> Resul
         if trimmed.starts_with('[') {
             in_remote = trimmed == target;
         } else if in_remote && let Some(url) = trimmed.strip_prefix("url = ") {
-            return Ok(url.to_string());
+            return Ok(crate::plumbing::init::git_config_unescape(url));
         }
     }
     Err(RepoError::Grit(format!(
@@ -382,6 +382,31 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("upstream"), "unexpected error: {err}");
+    }
+
+    /// Windows paths carry backslashes, so `init_repo` writes the remote URL
+    /// quoted and escaped (`git_config_escape`). The reader must hand back the
+    /// plain URL — grit-lib rejects the quoted form with
+    /// "unsupported remote URL scheme".
+    #[test]
+    fn read_remote_url_unquotes_escaped_windows_paths() {
+        let tmp = tempfile::tempdir().unwrap();
+        let git_dir = tmp.path().join(".git");
+        std::fs::create_dir_all(&git_dir).unwrap();
+        let url = format!("file://{}", r"C:\Users\runner\AppData\Local\Temp\sigma");
+        std::fs::write(
+            git_dir.join("config"),
+            format!(
+                "[core]\n\tbare = false\n[remote \"origin\"]\n\turl = {}\n",
+                crate::plumbing::init::git_config_escape(&url)
+            ),
+        )
+        .unwrap();
+
+        let read = read_remote_url_from_config(&git_dir, "origin").unwrap();
+        assert_eq!(read, url);
+        // The unquoted form is what grit-lib accepts.
+        grit_lib::remote::Remote::from_url(&read).unwrap();
     }
 
     #[test]
