@@ -69,69 +69,78 @@ score. The checkout holds the build commands, this directory and
 on Windows, what runs a command with an elevated token: that tooling lives
 with the maintainer and is described with each machine on the VM pages
 ([Linux](../docs/dev/linux/vm.md), [Windows](../docs/dev/windows/vm.md),
-[macOS](../docs/dev/macos/vm.md)). The lines below call it through five
+[macOS](../docs/dev/macos/vm.md)). The lines below call it through seven
 variables; set them first with your own tooling.
 
 ```sh
-VM=/path/to/vm-launcher               # $VM start <vm>, $VM stop <vm>
-LSSH="ssh -p 2222 frack113@127.0.0.1" # AlmaLinux 10
-MSSH="ssh -p 2222 frack113@127.0.0.1" # macOS x86_64 (arm64: port 2223, user frack)
-WRM="/path/to/winrm-client"           # $WRM run '<command>', $WRM put <local> <remote>,
-                                      # $WRM get <remote> <local>, $WRM ps (script on stdin)
-SUDO_PASS='<password>'                # password of frack113 on the AlmaLinux VM
+VM=/path/to/vm-launcher                # $VM start <vm>, $VM stop <vm>
+SSHOPTS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"   # local port forwards: the host key changes with a reset
+LSSH="ssh $SSHOPTS -p 2222 frack113@127.0.0.1"    # AlmaLinux 10
+MSSH="ssh $SSHOPTS -p 2222 frack113@127.0.0.1"    # macOS x86_64 (arm64: port 2223, user frack)
+WRM="/path/to/winrm-client"      # $WRM run '<command>' (prints the guest's exit status as STATUS: <n>),
+                                 # $WRM put <local> <remote>, $WRM get <remote> <local>, $WRM ps (script on stdin)
+SUDO_PASS='<password>'           # password of frack113 on the AlmaLinux VM
+OUT=/tmp/diags-round              # a directory outside the checkout
+mkdir -p "$OUT"
 ```
 
-Four facts hold on every VM:
+Six facts hold on every VM:
 
 - sigmacatch is started from the directory that holds the `config.yaml` of
   this directory. Started from a directory without one, it writes a default
   `config.yaml` and exits, and that file then hides the one of the round.
 - `logs/`, `regression_data/` and `.sigmacatch.stop` are removed before every
   run.
+- sigmacatch is started detached: its standard streams go to files, and the
+  start line ends with `;` before `nohup`, or the remote shell keeps the SSH
+  session open. The number of its process is kept in `run.pid`, and the end
+  of the round is the end of that process; a process started as root is
+  waited for as root.
 - The payload is started about 10 seconds after sigmacatch, once the first
   line of `logs/diagnostics.jsonl` (the `session` record) is there.
 - The payload ends by writing the stop file; sigmacatch stops by itself and
   the round is scored afterwards.
+- Nothing waits for a guest to answer after `$VM start <vm>`: the first line
+  that reaches it runs once it does.
 
 ### Linux (AlmaLinux 10)
 
-Two binaries are built on the host, one per mode, and copied under their own
-name.
+Two binaries are built on the host, one per mode, and each is sent with the
+files of the round, under its own name.
 
 ```sh
 D=/home/frack113/diag-round
 $VM start almalinux10
-tar -czf - -C diags . | $LSSH "mkdir -p $D && tar -xzf - -C $D"
 
 cargo build --locked --release -p sigmacatch --no-default-features --features auditd,builtin,sysmon
-scp -P 2222 target/release/sigmacatch "frack113@127.0.0.1:$D/sigmacatch-noprobe"
+tar -czf - -C diags . -C "$PWD/target/release" sigmacatch | $LSSH "mkdir -p $D && tar -xzf - -C $D && mv $D/sigmacatch $D/sigmacatch-noprobe"
 
 cargo +nightly build --locked --release -p sigmacatch --no-default-features --features auditd,builtin,ebpf
-ls -l target/release/build/sigmacatch-input-ebpf-*/out/sigmacatch_ebpf.o   # not 0 bytes, or the probe was not compiled
-scp -P 2222 target/release/sigmacatch "frack113@127.0.0.1:$D/sigmacatch-ebpf"
+ls -l target/release/build/sigmacatch-input-ebpf/*/out/sigmacatch_ebpf.o   # not 0 bytes, or the probe was not compiled
+tar -czf - -C diags . -C "$PWD/target/release" sigmacatch | $LSSH "tar -xzf - -C $D && mv $D/sigmacatch $D/sigmacatch-ebpf"
 ```
 
 Without the probe, as a regular user:
 
 ```sh
-$LSSH "cd $D && rm -rf logs regression_data .sigmacatch.stop run.out run.err"
-$LSSH "cd $D && nohup ./sigmacatch-noprobe --diagnostics --inputs auditd,syslog,sysmon > run.out 2> run.err < /dev/null &"
+$LSSH "cd $D && rm -rf logs regression_data .sigmacatch.stop run.out run.err run.pid"
+$LSSH "cd $D; nohup ./sigmacatch-noprobe --diagnostics --inputs auditd,syslog,sysmon > run.out 2> run.err < /dev/null & echo \$! > $D/run.pid"
 sleep 10
 $LSSH "head -1 $D/logs/diagnostics.jsonl"       # sources: auditd, syslog, sysmon
 $LSSH "cd $D && bash payload/linux.sh"
-$LSSH "while pgrep -f '$D/sigmacatch-noprobe --diagnostics' > /dev/null; do sleep 2; done"
+$LSSH "while kill -0 \$(cat $D/run.pid) 2> /dev/null; do sleep 2; done"
 $LSSH "cd $D && bash score.sh"
 ```
 
 With the probe, as root (the payload too, for the raw disk read):
 
 ```sh
-$LSSH "echo '$SUDO_PASS' | sudo -S -p '' rm -rf $D/logs $D/regression_data $D/.sigmacatch.stop $D/run.out $D/run.err /tmp/sigmacatch-diag"
-$LSSH "echo '$SUDO_PASS' | sudo -S -p '' bash -c 'cd $D && nohup ./sigmacatch-ebpf --diagnostics --inputs auditd,syslog,ebpf > run.out 2> run.err < /dev/null &'"
+$LSSH "echo '$SUDO_PASS' | sudo -S -p '' rm -rf $D/logs $D/regression_data $D/.sigmacatch.stop $D/run.out $D/run.err $D/run.pid /tmp/sigmacatch-diag"
+$LSSH "echo '$SUDO_PASS' | sudo -S -p '' bash -c 'cd $D; nohup ./sigmacatch-ebpf --diagnostics --inputs auditd,syslog,ebpf > run.out 2> run.err < /dev/null & echo \$! > $D/run.pid'"
 sleep 10
 $LSSH "head -1 $D/logs/diagnostics.jsonl"       # sources: auditd, syslog, ebpf
 $LSSH "echo '$SUDO_PASS' | sudo -S -p '' bash -c 'cd $D && bash payload/linux.sh'"
-$LSSH "while pgrep -f '$D/sigmacatch-ebpf --diagnostics' > /dev/null; do sleep 2; done"
+$LSSH "echo '$SUDO_PASS' | sudo -S -p '' sh -c 'while kill -0 \$(cat $D/run.pid) 2> /dev/null; do sleep 2; done'"
 $LSSH "cd $D && echo '$SUDO_PASS' | sudo -S -p '' bash score.sh"
 ```
 
@@ -147,7 +156,9 @@ $VM stop almalinux10
 One binary serves both modes: the kernel driver decides the mode when its
 service is loaded. Both need an elevated token for the ETW sessions; a WinRM
 session has a filtered one, so sigmacatch is started by a scheduled task that
-runs with the highest privileges.
+runs with the highest privileges. The `$WRM run` lines are checked through
+their output: a client that returns 0 whatever the guest answered says
+nothing about a failure.
 
 The driver mode needs the driver: built on the build VM
 ([Windows dev VM](../docs/dev/windows/vm.md)), copied on the test VM as
@@ -158,25 +169,35 @@ The driver mode needs the driver: built on the build VM
 D='C:\Users\frack113\diag-round'
 cargo xwin build --locked --release --target x86_64-pc-windows-msvc -p sigmacatch --no-default-features --features winevt,evtx,etw,driver
 $VM start win11
-tar -czf /tmp/opencode/diags-win.tgz -C diags . -C "$PWD/target/x86_64-pc-windows-msvc/release" sigmacatch.exe
-$WRM put /tmp/opencode/diags-win.tgz "$D\\diags-win.tgz"
-$WRM run "cmd /c \"mkdir $D && cd /d $D && tar -xzf diags-win.tgz && findstr /b offline config.yaml\""
+tar -czf "$OUT/diags-win.tgz" -C diags . -C "$PWD/target/x86_64-pc-windows-msvc/release" sigmacatch.exe
+$WRM run "cmd /c \"if not exist $D mkdir $D\""
+$WRM put "$OUT/diags-win.tgz" "$D\\diags-win.tgz"
+$WRM run "cmd /c \"cd /d $D && tar -xzf diags-win.tgz && findstr /c:offline: config.yaml\""
 ```
 
 Without the driver:
 
-```powershell
+```sh
+$WRM ps <<'powershell'
 $action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument '/c cd /d C:\Users\frack113\diag-round && sigmacatch.exe --diagnostics 1> run.out 2> run.err'
 Register-ScheduledTask diag-run -Action $action -User frack113 -Password '<password>' -RunLevel Highest -Force | Out-Null
+powershell
 $WRM run 'cmd /c "cd /d C:\Users\frack113\diag-round && rmdir /s /q logs 2>nul & rmdir /s /q regression_data 2>nul & del /q .sigmacatch.stop 2>nul"'
+$WRM ps <<'powershell'
 Start-ScheduledTask diag-run
+powershell
 ```
 
-With the driver, the task starts its service first; the two `New-ScheduledTaskAction` lines replace the first two lines above:
+With the driver, the task starts its service first. The directory is cleaned
+as above, the task is registered with this action and started:
 
-```powershell
+```sh
+$WRM run 'cmd /c "cd /d C:\Users\frack113\diag-round && rmdir /s /q logs 2>nul & rmdir /s /q regression_data 2>nul & del /q .sigmacatch.stop 2>nul"'
+$WRM ps <<'powershell'
 $action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument '/c sc start sigmacatch & cd /d C:\Users\frack113\diag-round && sigmacatch.exe --diagnostics 1> run.out 2> run.err'
 Register-ScheduledTask diag-run -Action $action -User frack113 -Password '<password>' -RunLevel Highest -Force | Out-Null
+Start-ScheduledTask diag-run
+powershell
 ```
 
 Payload and end of a round, either mode:
@@ -187,27 +208,28 @@ $WRM run 'cmd /c "findstr session C:\Users\frack113\diag-round\logs\diagnostics.
 $WRM ps <<'powershell'
 Set-Location C:\Users\frack113\diag-round
 powershell.exe -ExecutionPolicy Bypass -File payload\windows.ps1 -SigmacatchCwd . -Marker sigmacatch-diag-ps
-Start-Sleep -Seconds 10
 powershell
+until $WRM run 'cmd /c "tasklist /NH | findstr /I sigmacatch.exe >nul"' | grep -q 'STATUS: 1'; do sleep 2; done
 ```
 
 The score is computed on the host, from the files copied back:
 
 ```sh
 $WRM run "cmd /c \"cd /d $D && tar.exe -czf round.tgz logs\diagnostics.jsonl regression_data\""
-$WRM get "$D\\round.tgz" round.tgz
-rm -rf round && mkdir round && tar -xzf round.tgz -C round && cp -r diags/rules diags/score.sh round/
-(cd round && PLATFORM=windows bash score.sh)
+$WRM get "$D\\round.tgz" "$OUT/round.tgz"
+rm -rf "$OUT/win" && mkdir "$OUT/win" && tar -xzf "$OUT/round.tgz" -C "$OUT/win" && cp -r diags/rules diags/score.sh "$OUT/win/"
+(cd "$OUT/win" && PLATFORM=windows bash score.sh)
 ```
 
-After a round with the driver, reboot the VM before the next one: the filter
-of the driver stays loaded while its service is only stopped.
+Another round after one with the driver needs a reboot first: the filter of
+the driver stays loaded while its service is only stopped.
 
 ```sh
 $WRM run 'shutdown /r /t 5'; sleep 75
 ```
 
-End of the two modes:
+End of the two modes. The filter of the driver is unloaded by the next boot
+of the VM.
 
 ```sh
 $WRM ps <<'powershell'
@@ -224,8 +246,8 @@ guest, the port is 2223, the user `frack` and the target `aarch64-apple-darwin`.
 
 ```sh
 $VM start macos
-rsync -az --delete --exclude .git --exclude target --exclude sigma --exclude .venv-docs --exclude site --exclude .archify \
-  -e "ssh -p 2222 -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null" \
+rsync -az --delete --exclude /.git --exclude /target --exclude /sigma --exclude /.venv-docs --exclude /site --exclude /.archify \
+  -e "ssh $SSHOPTS -o BatchMode=yes -p 2222" \
   ./ frack113@127.0.0.1:~/sigmacatch/
 $MSSH 'cd ~/sigmacatch && . "$HOME/.cargo/env" && cargo build --locked --release --target x86_64-apple-darwin -p sigmacatch --no-default-features --features macos'
 
@@ -238,12 +260,12 @@ The collector runs as root (`sudo` without password on the VMs) and the
 payload as the user.
 
 ```sh
-$MSSH "cd $D && sudo -n rm -rf logs regression_data .sigmacatch.stop"
-$MSSH "cd $D && sudo -n nohup ./sigmacatch --diagnostics > run.out 2> run.err < /dev/null &"
+$MSSH "cd $D && sudo -n rm -rf logs regression_data .sigmacatch.stop run.out run.err run.pid"
+$MSSH "cd $D; sudo -n nohup ./sigmacatch --diagnostics > run.out 2> run.err < /dev/null & echo \$! > $D/run.pid"
 sleep 10
 $MSSH "head -1 $D/logs/diagnostics.jsonl"       # sources: macos-es
 $MSSH "cd $D && bash payload/macos.sh"
-$MSSH "while pgrep -f '$D/sigmacatch --diagnostics' > /dev/null; do sleep 2; done"
+$MSSH "while kill -0 \$(cat $D/run.pid) 2> /dev/null; do sleep 2; done"
 $MSSH "cd $D && sudo -n bash score.sh"
 
 $MSSH "sudo -n rm -rf $D /tmp/sigmacatch-diag"
