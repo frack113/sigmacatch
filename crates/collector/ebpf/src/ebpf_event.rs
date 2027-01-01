@@ -630,16 +630,7 @@ impl EventBuilder {
     /// file. Writes to sockets, pipes and terminals are not file changes and
     /// are discarded.
     pub fn file_change_event(&mut self, ev: &FileChangeEvent) -> Option<Event> {
-        // The path the probe kept from the open of the descriptor comes first;
-        // it survives the close that often follows a write at once. Without
-        // it the descriptor is read through /proc, which only works while
-        // the process still holds it open.
-        let kept_path = ev.path_str();
-        let target = if kept_path.is_empty() {
-            fd_path_of_regular_file(ev.pid, ev.fd)?
-        } else {
-            resolve_target_or_fd(ev.pid, ev.dirfd, kept_path, ev.fd)
-        };
+        let target = write_target(ev.pid, ev.fd, ev.dirfd, ev.path_str())?;
         let now = OffsetDateTime::now_utc();
         let (guid, image) = match self.parents.get(&ev.pid) {
             Some(info) => (info.guid.clone(), info.image.clone()),
@@ -1487,18 +1478,60 @@ fn write_syscall_name(id: u32) -> &'static str {
     }
 }
 
-/// The path of a descriptor that the process still holds open, when it is a
-/// regular file; `None` otherwise.
-fn fd_path_of_regular_file(pid: u32, fd: i32) -> Option<String> {
+/// What the link of a descriptor says it points to.
+#[derive(Debug, PartialEq, Eq)]
+enum FdTarget {
+    /// A regular file.
+    File(String),
+    /// A socket, a pipe, a terminal or a device: not a file change.
+    Other,
+    /// The descriptor is closed or the process is gone.
+    Gone,
+}
+
+/// The path of a descriptor that the process still holds open.
+fn fd_target(pid: u32, fd: i32) -> FdTarget {
     if fd < 0 {
-        return None;
+        return FdTarget::Gone;
     }
     let fd_path = format!("/proc/{pid}/fd/{fd}");
-    let path = fs::read_link(&fd_path).ok()?;
-    if !fs::metadata(&fd_path).ok()?.is_file() {
+    let Ok(path) = fs::read_link(&fd_path) else {
+        return FdTarget::Gone;
+    };
+    // `metadata` follows the link and describes what the descriptor points to
+    // now; a pipe or a socket is not a regular file.
+    if !fs::metadata(&fd_path).is_ok_and(|m| m.is_file()) {
+        return FdTarget::Other;
+    }
+    FdTarget::File(path.to_string_lossy().into_owned())
+}
+
+/// The file a write went to, when it is a regular file; `None` for any other
+/// target and when the target cannot be established.
+///
+/// The link of the descriptor decides as long as the process holds it open:
+/// it is what the descriptor points to now, so a number recycled by `dup2`
+/// is not reported with the path of the file it used to hold. The path the
+/// probe kept from the open (`kept_path`, relative to `dirfd`) is a
+/// fallback for a write followed by a close at once, which leaves no link in
+/// `/proc`, and for a process that has exited: nothing can then be asked
+/// about the descriptor, so the path must resolve to an existing regular
+/// file. A relative path whose directory can no longer be read is dropped
+/// rather than resolved against another directory.
+fn write_target(pid: u32, fd: i32, dirfd: i32, kept_path: &str) -> Option<String> {
+    match fd_target(pid, fd) {
+        FdTarget::File(path) => return Some(path),
+        FdTarget::Other => return None,
+        FdTarget::Gone => {}
+    }
+    if kept_path.is_empty() {
         return None;
     }
-    Some(path.to_string_lossy().into_owned())
+    let path = resolve_target_path(pid, dirfd, kept_path);
+    if !path.starts_with('/') || !fs::metadata(&path).is_ok_and(|m| m.is_file()) {
+        return None;
+    }
+    Some(path)
 }
 
 fn resolve_target_or_fd(pid: u32, dirfd: i32, raw: &str, fd: i32) -> String {

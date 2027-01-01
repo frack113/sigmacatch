@@ -217,6 +217,38 @@ fn fork_lineage_cache_is_bounded() {
     assert_eq!(b.fork_parents.len(), FORK_CACHE_CAP);
 }
 
+/// A write record of this test's process. `kept` is the path the probe kept
+/// from the open of the descriptor, relative to `dirfd`; a descriptor that no
+/// process holds open leaves no link in /proc.
+fn sample_write(fd: i32, dirfd: i32, kept: &str) -> FileChangeEvent {
+    let mut ev = FileChangeEvent {
+        kind: EVENT_FILE_CHANGE,
+        pid: std::process::id(),
+        uid: 0,
+        gid: 0,
+        syscall: WRITE_WRITE,
+        fd,
+        dirfd,
+        _pad0: 0,
+        bytes_written: 1,
+        path: [0; PATH_LEN],
+        comm: [0; 16],
+    };
+    ev.path[..kept.len()].copy_from_slice(kept.as_bytes());
+    ev
+}
+
+/// A descriptor number no process holds open.
+const CLOSED_FD: i32 = i32::MAX;
+
+fn target_filename(event: Option<Event>) -> Option<String> {
+    event.and_then(|event| {
+        event.event_json["Event"]["EventData"]["TargetFilename"]
+            .as_str()
+            .map(str::to_string)
+    })
+}
+
 #[test]
 fn file_change_event_keeps_regular_files_only() {
     let dir = tempfile::tempdir().unwrap();
@@ -224,19 +256,7 @@ fn file_change_event_keeps_regular_files_only() {
     let file = fs::File::create(&path).unwrap();
     let mut b = EventBuilder::new();
     let event = b
-        .file_change_event(&FileChangeEvent {
-            kind: EVENT_FILE_CHANGE,
-            pid: std::process::id(),
-            uid: 0,
-            gid: 0,
-            syscall: WRITE_WRITE,
-            fd: file.as_raw_fd(),
-            dirfd: -100,
-            _pad0: 0,
-            bytes_written: 1,
-            path: [0; PATH_LEN],
-            comm: [0; 16],
-        })
+        .file_change_event(&sample_write(file.as_raw_fd(), AT_FDCWD, ""))
         .expect("regular file write must be emitted");
     assert_eq!(
         event.event_json["Event"]["EventData"]["TargetFilename"],
@@ -245,48 +265,145 @@ fn file_change_event_keeps_regular_files_only() {
 
     let (socket, _peer) = UnixStream::pair().unwrap();
     assert!(
-        b.file_change_event(&FileChangeEvent {
-            kind: EVENT_FILE_CHANGE,
-            pid: std::process::id(),
-            uid: 0,
-            gid: 0,
-            syscall: WRITE_WRITE,
-            fd: socket.as_raw_fd(),
-            dirfd: -100,
-            _pad0: 0,
-            bytes_written: 1,
-            path: [0; PATH_LEN],
-            comm: [0; 16],
-        })
+        b.file_change_event(&sample_write(socket.as_raw_fd(), AT_FDCWD, ""))
+            .is_none()
+    );
+}
+
+#[test]
+fn open_descriptor_decides_the_target_over_the_kept_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = dir.path().join("old");
+    let other = dir.path().join("other");
+    fs::File::create(&old).unwrap();
+    fs::File::create(&other).unwrap();
+    let mut b = EventBuilder::new();
+
+    // A descriptor the process still holds open is what the kernel says it
+    // is: one recycled by dup2 onto a number that wrote a file before is not
+    // reported with the path of that file.
+    let (socket, _peer) = UnixStream::pair().unwrap();
+    assert!(
+        b.file_change_event(&sample_write(
+            socket.as_raw_fd(),
+            AT_FDCWD,
+            old.to_str().unwrap()
+        ))
         .is_none()
     );
+    let file = fs::File::open(&other).unwrap();
+    assert_eq!(
+        target_filename(b.file_change_event(&sample_write(
+            file.as_raw_fd(),
+            AT_FDCWD,
+            old.to_str().unwrap()
+        ))),
+        Some(
+            fs::canonicalize(&other)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        )
+    );
+}
+
+#[test]
+fn kept_path_is_used_only_for_a_regular_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("target");
+    fs::File::create(&file).unwrap();
+    let mut b = EventBuilder::new();
 
     // A descriptor closed before the event is processed has no path in /proc
     // any more: the event is written only with the path the probe kept from
-    // the open of the descriptor.
-    let mut kept_path = [0u8; PATH_LEN];
-    kept_path[..5].copy_from_slice(b"/tmp/");
-    let written = |path: [u8; PATH_LEN]| {
-        EventBuilder::new().file_change_event(&FileChangeEvent {
-            kind: EVENT_FILE_CHANGE,
-            pid: std::process::id(),
-            uid: 0,
-            gid: 0,
-            syscall: WRITE_WRITE,
-            fd: 1234,
-            dirfd: -100,
-            _pad0: 0,
-            bytes_written: 1,
-            path,
-            comm: [0; 16],
-        })
-    };
-    let event = written(kept_path).expect("the path kept by the probe is used");
+    // the open of the descriptor, and only when that path names a regular
+    // file: the descriptor cannot be asked any more.
     assert_eq!(
-        event.event_json["Event"]["EventData"]["TargetFilename"],
-        "/tmp/"
+        target_filename(b.file_change_event(&sample_write(
+            CLOSED_FD,
+            AT_FDCWD,
+            file.to_str().unwrap()
+        ))),
+        Some(
+            fs::canonicalize(&file)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        )
     );
-    assert!(written([0; PATH_LEN]).is_none());
+    for kept in ["/dev/null", "/dev/stderr", dir.path().to_str().unwrap()] {
+        assert!(
+            b.file_change_event(&sample_write(CLOSED_FD, AT_FDCWD, kept))
+                .is_none(),
+            "kept path {kept} is not a regular file"
+        );
+    }
+    assert!(
+        b.file_change_event(&sample_write(CLOSED_FD, AT_FDCWD, ""))
+            .is_none()
+    );
+    // A file written, closed and deleted before the event is processed leaves
+    // nothing to check: the event is not written.
+    let deleted = dir.path().join("deleted");
+    fs::File::create(&deleted).unwrap();
+    fs::remove_file(&deleted).unwrap();
+    assert!(
+        b.file_change_event(&sample_write(
+            CLOSED_FD,
+            AT_FDCWD,
+            deleted.to_str().unwrap()
+        ))
+        .is_none()
+    );
+}
+
+#[test]
+fn relative_kept_path_resolves_against_its_directory_descriptor() {
+    let dir = tempfile::tempdir().unwrap();
+    let directory = fs::File::open(dir.path()).unwrap();
+    fs::File::create(dir.path().join("target")).unwrap();
+    let mut b = EventBuilder::new();
+
+    assert_eq!(
+        target_filename(b.file_change_event(&sample_write(
+            CLOSED_FD,
+            directory.as_raw_fd(),
+            "target"
+        ))),
+        Some(
+            fs::canonicalize(dir.path())
+                .unwrap()
+                .join("target")
+                .to_string_lossy()
+                .into_owned()
+        )
+    );
+    // The working directory stands in for the directory descriptor the
+    // open did not name. The test runs from the package directory.
+    assert_eq!(
+        target_filename(b.file_change_event(&sample_write(
+            CLOSED_FD,
+            AT_FDCWD,
+            "src/ebpf_event/tests.rs"
+        ))),
+        Some(
+            fs::canonicalize("src/ebpf_event/tests.rs")
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        )
+    );
+    // A path relative to a directory that cannot be read any more (the
+    // process exited, or the descriptor was closed) is not resolved against
+    // another directory: the event is not written with a guessed name.
+    assert!(
+        b.file_change_event(&sample_write(CLOSED_FD, CLOSED_FD, "target"))
+            .is_none()
+    );
+    assert!(
+        b.file_change_event(&sample_write(CLOSED_FD, directory.as_raw_fd(), "missing"))
+            .is_none()
+    );
 }
 
 #[test]
