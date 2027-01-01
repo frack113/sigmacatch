@@ -61,6 +61,195 @@ control rule wrote anything, and compares the files on disk with the
 `files_written` counter of the diagnostics file. It exits with a non-zero
 status when the control rule wrote data.
 
+## Command lines per VM and mode
+
+A round is the same five steps on every VM: build, copy, run, payload,
+score. The checkout holds the build commands, this directory and
+`score.sh`. It does not hold what starts the VMs, what reaches them and,
+on Windows, what runs a command with an elevated token: that tooling lives
+with the maintainer and is described with each machine on the VM pages
+([Linux](../docs/dev/linux/vm.md), [Windows](../docs/dev/windows/vm.md),
+[macOS](../docs/dev/macos/vm.md)). The lines below call it through five
+variables; set them first with your own tooling.
+
+```sh
+VM=/path/to/vm-launcher               # $VM start <vm>, $VM stop <vm>
+LSSH="ssh -p 2222 frack113@127.0.0.1" # AlmaLinux 10
+MSSH="ssh -p 2222 frack113@127.0.0.1" # macOS x86_64 (arm64: port 2223, user frack)
+WRM="/path/to/winrm-client"           # $WRM run '<command>', $WRM put <local> <remote>,
+                                      # $WRM get <remote> <local>, $WRM ps (script on stdin)
+SUDO_PASS='<password>'                # password of frack113 on the AlmaLinux VM
+```
+
+Four facts hold on every VM:
+
+- sigmacatch is started from the directory that holds the `config.yaml` of
+  this directory. Started from a directory without one, it writes a default
+  `config.yaml` and exits, and that file then hides the one of the round.
+- `logs/`, `regression_data/` and `.sigmacatch.stop` are removed before every
+  run.
+- The payload is started about 10 seconds after sigmacatch, once the first
+  line of `logs/diagnostics.jsonl` (the `session` record) is there.
+- The payload ends by writing the stop file; sigmacatch stops by itself and
+  the round is scored afterwards.
+
+### Linux (AlmaLinux 10)
+
+Two binaries are built on the host, one per mode, and copied under their own
+name.
+
+```sh
+D=/home/frack113/diag-round
+$VM start almalinux10
+tar -czf - -C diags . | $LSSH "mkdir -p $D && tar -xzf - -C $D"
+
+cargo build --locked --release -p sigmacatch --no-default-features --features auditd,builtin,sysmon
+scp -P 2222 target/release/sigmacatch "frack113@127.0.0.1:$D/sigmacatch-noprobe"
+
+cargo +nightly build --locked --release -p sigmacatch --no-default-features --features auditd,builtin,ebpf
+ls -l target/release/build/sigmacatch-input-ebpf-*/out/sigmacatch_ebpf.o   # not 0 bytes, or the probe was not compiled
+scp -P 2222 target/release/sigmacatch "frack113@127.0.0.1:$D/sigmacatch-ebpf"
+```
+
+Without the probe, as a regular user:
+
+```sh
+$LSSH "cd $D && rm -rf logs regression_data .sigmacatch.stop run.out run.err"
+$LSSH "cd $D && nohup ./sigmacatch-noprobe --diagnostics --inputs auditd,syslog,sysmon > run.out 2> run.err < /dev/null &"
+sleep 10
+$LSSH "head -1 $D/logs/diagnostics.jsonl"       # sources: auditd, syslog, sysmon
+$LSSH "cd $D && bash payload/linux.sh"
+$LSSH "while pgrep -f '$D/sigmacatch-noprobe --diagnostics' > /dev/null; do sleep 2; done"
+$LSSH "cd $D && bash score.sh"
+```
+
+With the probe, as root (the payload too, for the raw disk read):
+
+```sh
+$LSSH "echo '$SUDO_PASS' | sudo -S -p '' rm -rf $D/logs $D/regression_data $D/.sigmacatch.stop $D/run.out $D/run.err /tmp/sigmacatch-diag"
+$LSSH "echo '$SUDO_PASS' | sudo -S -p '' bash -c 'cd $D && nohup ./sigmacatch-ebpf --diagnostics --inputs auditd,syslog,ebpf > run.out 2> run.err < /dev/null &'"
+sleep 10
+$LSSH "head -1 $D/logs/diagnostics.jsonl"       # sources: auditd, syslog, ebpf
+$LSSH "echo '$SUDO_PASS' | sudo -S -p '' bash -c 'cd $D && bash payload/linux.sh'"
+$LSSH "while pgrep -f '$D/sigmacatch-ebpf --diagnostics' > /dev/null; do sleep 2; done"
+$LSSH "cd $D && echo '$SUDO_PASS' | sudo -S -p '' bash score.sh"
+```
+
+End of the two modes:
+
+```sh
+$LSSH "echo '$SUDO_PASS' | sudo -S -p '' rm -rf $D /tmp/sigmacatch-diag"
+$VM stop almalinux10
+```
+
+### Windows 11
+
+One binary serves both modes: the kernel driver decides the mode when its
+service is loaded. Both need an elevated token for the ETW sessions; a WinRM
+session has a filtered one, so sigmacatch is started by a scheduled task that
+runs with the highest privileges.
+
+The driver mode needs the driver: built on the build VM
+([Windows dev VM](../docs/dev/windows/vm.md)), copied on the test VM as
+`C:\sigmacatch_driver_v7.sys`, signed with the VM's test certificate
+(`CN=sigmacatch test`) and loaded by the service `sigmacatch`.
+
+```sh
+D='C:\Users\frack113\diag-round'
+cargo xwin build --locked --release --target x86_64-pc-windows-msvc -p sigmacatch --no-default-features --features winevt,evtx,etw,driver
+$VM start win11
+tar -czf /tmp/opencode/diags-win.tgz -C diags . -C "$PWD/target/x86_64-pc-windows-msvc/release" sigmacatch.exe
+$WRM put /tmp/opencode/diags-win.tgz "$D\\diags-win.tgz"
+$WRM run "cmd /c \"mkdir $D && cd /d $D && tar -xzf diags-win.tgz && findstr /b offline config.yaml\""
+```
+
+Without the driver:
+
+```powershell
+$action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument '/c cd /d C:\Users\frack113\diag-round && sigmacatch.exe --diagnostics 1> run.out 2> run.err'
+Register-ScheduledTask diag-run -Action $action -User frack113 -Password '<password>' -RunLevel Highest -Force | Out-Null
+$WRM run 'cmd /c "cd /d C:\Users\frack113\diag-round && rmdir /s /q logs 2>nul & rmdir /s /q regression_data 2>nul & del /q .sigmacatch.stop 2>nul"'
+Start-ScheduledTask diag-run
+```
+
+With the driver, the task starts its service first; the two `New-ScheduledTaskAction` lines replace the first two lines above:
+
+```powershell
+$action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument '/c sc start sigmacatch & cd /d C:\Users\frack113\diag-round && sigmacatch.exe --diagnostics 1> run.out 2> run.err'
+Register-ScheduledTask diag-run -Action $action -User frack113 -Password '<password>' -RunLevel Highest -Force | Out-Null
+```
+
+Payload and end of a round, either mode:
+
+```sh
+sleep 12
+$WRM run 'cmd /c "findstr session C:\Users\frack113\diag-round\logs\diagnostics.jsonl"'   # sources of the mode
+$WRM ps <<'powershell'
+Set-Location C:\Users\frack113\diag-round
+powershell.exe -ExecutionPolicy Bypass -File payload\windows.ps1 -SigmacatchCwd . -Marker sigmacatch-diag-ps
+Start-Sleep -Seconds 10
+powershell
+```
+
+The score is computed on the host, from the files copied back:
+
+```sh
+$WRM run "cmd /c \"cd /d $D && tar.exe -czf round.tgz logs\diagnostics.jsonl regression_data\""
+$WRM get "$D\\round.tgz" round.tgz
+rm -rf round && mkdir round && tar -xzf round.tgz -C round && cp -r diags/rules diags/score.sh round/
+(cd round && PLATFORM=windows bash score.sh)
+```
+
+After a round with the driver, reboot the VM before the next one: the filter
+of the driver stays loaded while its service is only stopped.
+
+```sh
+$WRM run 'shutdown /r /t 5'; sleep 75
+```
+
+End of the two modes:
+
+```sh
+$WRM ps <<'powershell'
+Unregister-ScheduledTask diag-run -Confirm:$false
+Remove-Item -Recurse -Force C:\Users\frack113\diag-round
+powershell
+$VM stop win11
+```
+
+### macOS
+
+The binary is built in the guest, from a copy of the checkout. For the arm64
+guest, the port is 2223, the user `frack` and the target `aarch64-apple-darwin`.
+
+```sh
+$VM start macos
+rsync -az --delete --exclude .git --exclude target --exclude sigma --exclude .venv-docs --exclude site --exclude .archify \
+  -e "ssh -p 2222 -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null" \
+  ./ frack113@127.0.0.1:~/sigmacatch/
+$MSSH 'cd ~/sigmacatch && . "$HOME/.cargo/env" && cargo build --locked --release --target x86_64-apple-darwin -p sigmacatch --no-default-features --features macos'
+
+D=/Users/frack113/diag-round
+tar -czf - -C diags . | $MSSH "sudo -n rm -rf $D /tmp/sigmacatch-diag && mkdir -p $D && tar -xzf - -C $D && cp ~/sigmacatch/target/x86_64-apple-darwin/release/sigmacatch $D/"
+$MSSH "cd $D && sudo -n ./sigmacatch --dry-run"
+```
+
+The collector runs as root (`sudo` without password on the VMs) and the
+payload as the user.
+
+```sh
+$MSSH "cd $D && sudo -n rm -rf logs regression_data .sigmacatch.stop"
+$MSSH "cd $D && sudo -n nohup ./sigmacatch --diagnostics > run.out 2> run.err < /dev/null &"
+sleep 10
+$MSSH "head -1 $D/logs/diagnostics.jsonl"       # sources: macos-es
+$MSSH "cd $D && bash payload/macos.sh"
+$MSSH "while pgrep -f '$D/sigmacatch --diagnostics' > /dev/null; do sleep 2; done"
+$MSSH "cd $D && sudo -n bash score.sh"
+
+$MSSH "sudo -n rm -rf $D /tmp/sigmacatch-diag"
+$VM stop macos
+```
+
 ## macOS
 
 Rules under `rules/macos/`, payload `payload/macos.sh`. A round is complete
@@ -82,18 +271,18 @@ column below (11 entries) and none for the control rule.
 | `dg_macos_sudo` | no category (`sudo` event) | `sudo /bin/echo`, run by the payload |
 | `dg_macos_control_never_fires` | `process_creation` | nothing; must stay active |
 
-The three rules above the control rule were added after the first validation
-and were written on both VMs except `dg_macos_sudo` at its first attempt: the
-`sudo` event carries `CommandLine` = `/bin/echo`, without the arguments, so
-the rule now selects the event type and the image only (not run on the VM
-yet).
+The three rules above the control rule were added after the first validation.
+`dg_macos_sudo` was written on the VMs at its second attempt only: the `sudo`
+event carries `CommandLine` = `/bin/echo`, without the arguments, so the rule
+selects the event type and the image only.
 
 The rule files load (`sigmacatch --dry-run` with `filter.product: macos`) and
 `regressiondata-check` replays samples of each payload event, including a
-negative test for the control rule. On the macOS test VMs (macOS 26 x86_64 and
-macOS 27 arm64, 0.13.0, `eslogger` backend, run as root) the round wrote the
-8 expected entries and nothing for the control rule, and sigmacatch stopped by
-itself on the payload's stop file.
+negative test for the control rule. On the macOS test VMs (macOS 26.7.3
+x86_64 and macOS 27.2.1 arm64, 0.13.0, `eslogger` backend, run as root) the
+round of 2027-01-01 wrote the 11 expected entries and nothing for the control
+rule, and sigmacatch stopped by itself on the payload's stop file. The first
+validation had written the 8 entries of its rule set.
 
 Two facts of the macOS capture matter when a rule is added to this set:
 
@@ -103,8 +292,8 @@ Two facts of the macOS capture matter when a rule is added to this set:
 - Paths are canonical (`/private/tmp/...` for `/tmp/...`), and a file event
   carries neither `CommandLine` nor `ParentImage`.
 
-Not covered yet on macOS: `setuid`, `sudo`, kernel extension load and console
-login events, which carry no Sigma category of their own.
+Not covered yet on macOS: `setuid`, kernel extension load and console login
+events, which carry no Sigma category of their own.
 
 ## Linux
 
@@ -116,7 +305,7 @@ alternative process sources: sigmacatch refuses to run both
 | Mode | Build and run | Sources | Entries expected in `regression_data/rules/linux/` |
 |---|---|---|---|
 | with the eBPF probe | `--features auditd,builtin,ebpf` (nightly), `--inputs auditd,syslog,ebpf`, as root (the payload too, for the raw disk read) | `auditd`, `syslog`, the eBPF probe | 16 |
-| without it | default features, as a regular user | `auditd`, `syslog`, the Sysmon-for-Linux tail (Sysmon is installed on the VM) | 7 |
+| without it | default features, as a regular user, `--inputs auditd,syslog,sysmon` | `auditd`, `syslog`, the Sysmon-for-Linux tail (Sysmon is installed on the VM) | 7 |
 
 The rule set counts one control rule, which must stay active in both modes and
 write nothing.
@@ -161,14 +350,15 @@ stays active: the Sysmon configuration of the VM does not report the creation
 of the file. That lower score is expected and must be the same at every
 version.
 
-The `session` line of the diagnostics file names the eBPF probe `sysmon`, like
-the Sysmon tail, so the mode of a Linux run is not read from `sources`; the
-binary records it.
+The `session` line of the diagnostics file names the sources: `ebpf` with
+the probe, `sysmon` with the tail, next to `auditd` and `syslog` in both
+modes.
 
 Validated on the AlmaLinux 10 VM with sigmacatch 0.13.0 release: the first
 six rules written 6/6 with the probe and 5/5 without it, the control rule active in both, sigmacatch
 stopped by itself on the payload's stop file. `regressiondata-check` replays
-the samples captured on the VM (5/5 and 6/6).
+the samples captured on the VM (5/5 and 6/6). On 2027-01-01 (0.13.0, six
+kernel 6.12.0) a round wrote 16/16 with the probe and 7/16 without it.
 
 Facts of the Linux capture that matter when a rule is added to this set:
 
@@ -241,6 +431,23 @@ round wrote:
   the correlation, `dns_query`, `registry_add`, `registry_set`,
   `registry_delete`, `network_connection`).
 
+On 2027-01-01, on a VM whose Event Log channels still held the payloads of
+31 December, the same two rounds wrote 20 of 20 with the driver and 12 of 20
+without it:
+
+- with the driver, 11 entries came from the payload's own events (provider
+  `sigmacatch`, dated inside the round); the other 9 were written by events
+  of 31 December, replayed at the start;
+- without the driver, the 3 `registry_*` entries came from the payload's
+  own events (provider `sigmacatch`, through the ETW main session); the
+  other 9 were written by replayed events of 31 December.
+
+The four other rules of the mode without the driver (`process_creation`, the
+correlation, `dns_query`, `network_connection`) were retired by replayed
+Sysmon events of 31 December before the payload ran: the trap described
+below. The seven rules of the earlier run need channels that hold no earlier
+payload.
+
 The Event Log channels are read live since #276 (the first events of the
 payload reach the engine 0.3 to 0.5 s after its start). Sysmon is installed on
 the VM, so its channel is followed live too: in the mode without the driver,
@@ -266,10 +473,12 @@ Two traps of the Windows VM for this round:
 - The next start of sigmacatch replays the events of the previous payload
   through the same channel.
 
-A run is clean only on a VM started since the previous payload: at its next
-start sigmacatch drains the Event Log channels again and replays the events of
-the previous payload (about 44 900 Sysmon and 4 400 `Windows PowerShell`
-events were drained), which retires rules on stale events.
+The channels keep the events of the earlier payloads across a reboot. At the
+first start after one, sigmacatch drains them again and replays the events of
+the previous payloads (44 293 events received in the first cycle on
+2027-01-01), which retires rules on stale events. A round on such a VM
+measures the replay as much as the payload; one without it needs the two
+channels emptied first.
 
 Three facts of the Windows capture matter when a rule is added to this set:
 

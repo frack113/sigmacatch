@@ -63,8 +63,10 @@ Decisions on record:
 ## CI and testing
 
 - [issue #264](https://github.com/frack113/sigmacatch/issues/264) — Automate
-  live collector smoke tests on the test VMs; the launch scripts live with the
-  maintainer today.
+  live collector smoke tests on the test VMs. The command lines of a round,
+  per VM and mode, are in `diags/README.md`; starting the VMs, reaching them
+  and running elevated on Windows stay with the maintainer's tooling, and
+  nothing in CI runs a live capture.
 - [issue #299](https://github.com/frack113/sigmacatch/issues/299) — Score an
   off-precondition run as invalid (`score.sh` reads the preconditions from the
   files of the run, exit code 3) and add the missing metrics to the cycle
