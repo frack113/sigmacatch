@@ -7,7 +7,7 @@
 # regression_data/, and the counter of the diagnostics file with the files on
 # disk. Read-only: run it from the directory sigmacatch ran in, after it stopped.
 #
-#   bash score.sh          # the platform of this host
+#   bash score.sh          # the platform of this host (macos on Darwin)
 #   PLATFORM=linux bash score.sh
 #
 # Output: one line per rule that wrote nothing, the score Z/y (rules with
@@ -15,7 +15,11 @@
 # of the control rule, and the comparison of files_written with the files.
 set -euo pipefail
 
-PLATFORM="${PLATFORM:-$(uname -s | tr '[:upper:]' '[:lower:]')}"
+case "$(uname -s)" in
+    Darwin) host_platform=macos ;;
+    *) host_platform="$(uname -s | tr '[:upper:]' '[:lower:]')" ;;
+esac
+PLATFORM="${PLATFORM:-$host_platform}"
 RULES="rules/$PLATFORM"
 DATA="regression_data/rules/$PLATFORM"
 DIAG="logs/diagnostics.jsonl"
@@ -60,7 +64,8 @@ done < <(find "$RULES" -name '*.yml' | sort)
 
 files=0
 if [ -d "$DATA" ]; then
-    files="$(find "$DATA" -type f | wc -l)"
+    # The wc of macOS pads its count with spaces: keep the number only.
+    files="$(find "$DATA" -type f | wc -l | tr -d '[:space:]')"
 fi
 
 session_rules="?"

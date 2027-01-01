@@ -30,11 +30,6 @@ list is the current intent, not a commitment.
   the upstream v2.2.0 correlation changes
   ([#196](https://github.com/SigmaHQ/sigma-specification/pull/196),
   [#205](https://github.com/SigmaHQ/sigma-specification/pull/205)).
-- [issue #256](https://github.com/frack113/sigmacatch/issues/256) — Apply
-  global filter rules: `filter:` documents are dropped, counted and warned
-  about (zero in the corpus today), not applied. The regression-data side
-  already honours a JSON test case's `filters`
-  ([#193](https://github.com/frack113/sigmacatch/issues/193)).
 - [issue #258](https://github.com/frack113/sigmacatch/issues/258) — Capture
   flow-level network fields (`event.duration`, byte/packet counters,
   `network.state`/`history`, DNS ids/flags/answers TTL) and macOS network
@@ -46,26 +41,70 @@ list is the current intent, not a commitment.
 
 ## Distribution
 
-- [issue #259](https://github.com/frack113/sigmacatch/issues/259) — Decide
-  macOS release signing and notarization, or document the Gatekeeper prompt as
-  SmartScreen is documented for Windows.
+No open issue.
 
-Decision on record
-([issue #212](https://github.com/frack113/sigmacatch/issues/212), closed): the
-Windows release executables stay unsigned — SignPath Foundation declined the
-application for lack of public visibility and no paid certificate is used. The
-download path documents the SmartScreen prompt
-([Code signing](dev/build.md#code-signing)); a reapplication is a new issue
-once adoption grows.
+Decisions on record:
+
+- [Issue #212](https://github.com/frack113/sigmacatch/issues/212) (closed): the
+  Windows release executables stay unsigned — SignPath Foundation declined the
+  application for lack of public visibility and no paid certificate is used.
+  The download path documents the SmartScreen prompt
+  ([Code signing](dev/build.md#code-signing)); a reapplication is a new issue
+  once adoption grows.
+- [Issue #259](https://github.com/frack113/sigmacatch/issues/259) (closed): the
+  macOS release executables are neither signed for distribution nor
+  notarized — the project buys no Apple Developer ID, as it buys no
+  certificate for Windows. What Gatekeeper does depends on how the file
+  arrived: a file fetched with `curl` or copied with `scp` runs once it is
+  made executable, a file downloaded with a browser is blocked on macOS 26
+  until its quarantine attribute is removed
+  ([Code signing](dev/build.md#code-signing)).
 
 ## CI and testing
 
-- [issue #265](https://github.com/frack113/sigmacatch/issues/265) — Fuzz the
-  untrusted-input parsers (EVTX, event XML, syslog, audit) that the security
-  policy puts in scope.
 - [issue #264](https://github.com/frack113/sigmacatch/issues/264) — Automate
-  live collector smoke tests on the test VMs; the launch scripts live with the
-  maintainer today.
-- [issue #263](https://github.com/frack113/sigmacatch/issues/263) — Adopt an
-  Archify code-analysis baseline in CI
-  ([Code analysis](dev/code-analysis.md)).
+  live collector smoke tests on the test VMs. The command lines of a round,
+  per VM and mode, are in `diags/README.md`; starting the VMs, reaching them
+  and running elevated on Windows stay with the maintainer's tooling, and
+  nothing in CI runs a live capture.
+- [issue #299](https://github.com/frack113/sigmacatch/issues/299) — Score an
+  off-precondition run as invalid (`score.sh` reads the preconditions from the
+  files of the run, exit code 3) and add the missing metrics to the cycle
+  record: current resident set, write latency, and the events the eBPF probe
+  fails to emit.
+- [issue #300](https://github.com/frack113/sigmacatch/issues/300) — Publish a
+  text summary per run and version under `diags/runs/`, with a fingerprint of
+  the round's rules and payload, and render the figures of the
+  [diagnostics synthesis](dev/diagnostics-synthesis.md) as charts. Waits on
+  #299.
+- [issue #301](https://github.com/frack113/sigmacatch/issues/301) — Stamp every
+  eBPF event in the probe with the kernel time of the event (ABI V4) and count
+  the events the probe fails to emit; the latency and loss metrics of #299
+  read them.
+- [issue #310](https://github.com/frack113/sigmacatch/issues/310) — Pin the
+  third-party GitHub Actions to a commit SHA, the tag kept in a comment, and
+  compile the fuzz harness on the pull requests that touch it or the
+  functions it wraps.
+
+## Code quality
+
+- [issue #308](https://github.com/frack113/sigmacatch/issues/308) — Name the
+  global filters that are dropped, with their path and the reason, leave a
+  consistent rule set when rules are removed, and cover the filters' target
+  kinds with tests. Follows the global filters of #275; what a filter does
+  to a rule does not change.
+- [issue #311](https://github.com/frack113/sigmacatch/issues/311) — Review
+  follow-ups of the 0.13.0 cycle that belong to no other issue: the tools,
+  the runner, the macOS and Windows collectors, the run loop, the git layer
+  and the writers. One pull request per finding, or a line closed here when
+  it is judged not worth a change.
+
+## Documentation
+
+- [issue #302](https://github.com/frack113/sigmacatch/issues/302) —
+  Reorganise the Dev section: one entrance per platform, a telemetry page
+  that is a pure inventory, and a test lab page that says what is reproducible
+  from the checkout.
+- [issue #303](https://github.com/frack113/sigmacatch/issues/303) — One source
+  for the build commands (Getting Started), a `diags/README.md` that keeps only
+  the how-to, and a complete documentation list in the README.
