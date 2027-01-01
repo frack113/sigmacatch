@@ -2890,3 +2890,133 @@ correlation:
     let alerts = engine.get_alerts();
     assert_eq!(alerts.iter().filter(|a| a.is_correlation()).count(), 1);
 }
+
+/// A global filter that targets every rule: enough to take the collection
+/// load, the path that did not expand the routed variants.
+const ANY_FILTER_YAML: &str = r#"title: Any rule filter
+status: test
+logsource:
+  category: network
+filter:
+  rules: any
+  selection:
+    SourceIp: 10.0.0.1
+  condition: not selection
+"#;
+
+/// The same for rules of the `windows` product.
+const ANY_WINDOWS_FILTER_YAML: &str = r#"title: Any Windows rule filter
+status: test
+logsource:
+  product: windows
+filter:
+  rules: any
+  selection:
+    Image: "C:\\never\\seen.exe"
+  condition: not selection
+"#;
+
+fn assert_serviceless_network_matches_both_services(engine: &mut DetectionEngine) {
+    let rule_id = Uuid::parse_str("66666666-6666-4666-8666-666666666666").unwrap();
+    assert_eq!(engine.rule_count(), 2, "one variant per taxonomy service");
+    let dns = sysmon_network_event(22, "QueryName", "host.evil.example", 2);
+    let explained = engine.explain_rule(&rule_id, &dns).unwrap();
+    assert_eq!(
+        explained["matched"], true,
+        "the DNS variant explains a DNS event: {explained}"
+    );
+    engine.put_events(vec![
+        sysmon_network_event(3, "SourceIp", "128.232.110.120", 1),
+        dns,
+    ]);
+    engine.process_events();
+    let alerts = engine.get_alerts();
+    assert_eq!(alerts.len(), 2, "EID 3 and EID 22 both match");
+    assert!(alerts.iter().all(|a| a.rule_id == rule_id));
+}
+
+/// #306: with a global filter, the strict load still compiles a service-less
+/// generic network rule as its two routed variants.
+#[test]
+fn serviceless_generic_network_rule_is_routed_with_a_global_filter() {
+    let rules = rules_from(&[
+        ("generic_network.yml", SERVICELESS_NETWORK_RULE_YAML),
+        ("filter.yml", ANY_FILTER_YAML),
+    ]);
+    assert_eq!(rules.filters().len(), 1, "the filter document is loaded");
+    let mut engine = DetectionEngine::new(&rules).unwrap();
+    assert_serviceless_network_matches_both_services(&mut engine);
+}
+
+/// #306: the same through the lenient load and through `reload_rules`.
+#[test]
+fn serviceless_generic_network_rule_is_routed_with_a_global_filter_lenient_and_on_reload() {
+    let rules = rules_from(&[
+        ("generic_network.yml", SERVICELESS_NETWORK_RULE_YAML),
+        ("filter.yml", ANY_FILTER_YAML),
+    ]);
+    let (mut engine, failed) =
+        DetectionEngine::new_lenient_with_options(&rules, None, &BTreeMap::new()).unwrap();
+    assert!(failed.is_empty(), "{failed:?}");
+    assert_serviceless_network_matches_both_services(&mut engine);
+
+    let plain = rules_from(&[("generic_network.yml", SERVICELESS_NETWORK_RULE_YAML)]);
+    let mut engine = DetectionEngine::new(&plain).unwrap();
+    engine.reload_rules(&rules).unwrap();
+    assert_serviceless_network_matches_both_services(&mut engine);
+}
+
+/// #306: with a global filter, one base rule that does not compile costs that
+/// rule and its correlations only, not every correlation.
+#[test]
+fn correlation_keeps_the_other_correlations_when_a_base_rule_fails_with_filters() {
+    let corr_on_bad = r#"title: Burst on the bad rule
+id: 44444444-4444-4444-8444-444444444444
+status: experimental
+correlation:
+  type: event_count
+  rules:
+    - bbbbbbbb-bbbb-4bbb-9bbb-bbbbbbbbbbbb
+  timespan: 5m
+  condition:
+    gte: 2
+"#;
+    let rules = rules_with_correlations(
+        &[
+            ("bad.yml", BAD_RULE_YAML),
+            ("a.yml", RULE_A_YAML),
+            ("corr_bad.yml", corr_on_bad),
+            ("corr.yml", EVENT_COUNT_CORRELATION),
+            ("filter.yml", ANY_WINDOWS_FILTER_YAML),
+        ],
+        900,
+        100,
+    );
+    assert_eq!(rules.filters().len(), 1);
+    // Built directly: the strict main load cannot hold a rule that does not
+    // compile, so the correlation state is what is under test here.
+    let pipelines = crate::pipelines::Pipelines::parse(&BTreeMap::new()).unwrap();
+    let template = crate::correlation::CorrelationTemplate::from_rules(&rules)
+        .expect("the rule set holds correlations");
+    let mut state = crate::correlation::CorrelationState::build(
+        &template,
+        &pipelines,
+        CorrelationOptions {
+            max_timespan_secs: 900,
+            event_count_max: 100,
+            ..CorrelationOptions::default()
+        },
+    )
+    .expect("the good correlation survives the base rule that does not compile");
+    let rule_a = Uuid::parse_str("11111111-1111-1111-1111-111111111111").unwrap();
+    let correlation = Uuid::parse_str("55555555-5555-5555-5555-555555555555").unwrap();
+    assert!(
+        state.locked_rule_ids().contains(&rule_a),
+        "the base rule of the kept correlation is locked by it"
+    );
+    state.mark_captured(&correlation);
+    assert!(
+        !state.locked_rule_ids().contains(&rule_a),
+        "captured, the correlation releases its base rule"
+    );
+}
