@@ -56,10 +56,10 @@ stop_file: ".sigmacatch.stop"   # create this file to gracefully stop a continuo
 
 | Key | Default | Description |
 |---|---|---|
-| `author` | `sigmacatch` | GitHub username. The placeholder `sigmacatch` is rejected and the value may only use `[A-Za-z0-9-]`; an empty value is accepted. Skipped entirely with `offline: true`. |
+| `author` | `sigmacatch` | GitHub username. The placeholder `sigmacatch` and an empty value are rejected; the value may only use `[A-Za-z0-9-]`. Skipped entirely with `offline: true`. |
 | `email` | `""` | Commit email. Must contain `@`. Required unless `offline: true`. |
 | `fork_repo_url` | `git@github.com:<author>/sigma.git` | SSH URL of your fork: push target and source of pending `sigmacatch/*` branches. Must be an SSH URL; leave the key out (or `null`) to use the default — an empty string is rejected. |
-| `ssh_key_path` | *(unset)* | Absolute path to an SSH private key (ed25519). Leave it unset (or `null`) to use the SSH agent — an empty string is not normalized to the agent and ends up as an empty `IdentityFile` line in `~/.ssh/config`. Must exist and be a file when a network op is active. `chmod 600` recommended. |
+| `ssh_key_path` | *(unset)* | Absolute path to an SSH private key (ed25519). Leave it unset (or `null`) to use the SSH agent; an empty string is rejected. The key is written as an `IdentityFile` in the block described below. Must exist and be a file when a network op is active. `chmod 600` recommended. |
 | `sigma_repo_url` | `git@github.com:SigmaHQ/sigma.git` | SigmaHQ repository to clone/fetch. SSH only — an `https://` URL is rejected at startup. |
 | `sigma_repo_path` | `sigma` | Local clone path. A relative path resolves against the process working directory; must not be empty or contain `..`. |
 | `offline` | `false` | Skip all git operations (no pull/clone/commit/push). On-disk files are used as-is (`.git` optional). **Neutralizes `contrib`** (forced to `false`). |
@@ -76,6 +76,35 @@ stop_file: ".sigmacatch.stop"   # create this file to gracefully stop a continuo
 > so a remote that stalls *inside* a single blocking read is not interrupted
 > until that read returns. A deadline cancellation is classified as transient
 > and retried like any other network failure.
+
+### What the first run writes to the SSH config
+
+On the first run with a network operation, sigmacatch adds one block to the
+user's `~/.ssh/config`, between a `# sigmacatch: begin` line and a
+`# sigmacatch: end` line. It names the hosts of `sigma_repo_url` and
+`fork_repo_url` — GitHub by default — and nothing else, never `Host *`:
+
+```text
+Host github.com
+    StrictHostKeyChecking no
+    UserKnownHostsFile /dev/null
+    IdentityFile <git.ssh_key_path>
+```
+
+`UserKnownHostsFile` is `NUL` on Windows, and the `IdentityFile` line is
+written only when `git.ssh_key_path` is set. Host-key checking is turned off
+for these hosts because `ssh` otherwise asks to confirm an unknown host key,
+a prompt a run without a terminal cannot answer; the verification of every
+other SSH connection of the user is untouched. Nothing outside the block is
+rewritten.
+
+A setting of the user's that already decides host-key checking for one of
+these hosts wins, because `ssh` keeps the first value of an option for a host:
+sigmacatch then writes nothing for that host, warns about it, and the first
+connection may still ask to confirm the host key. A `Host *` block that turns
+host-key checking off for every host — which sigmacatch 0.13 and earlier
+wrote — is reported with a warning and left alone; remove it unless you set it
+yourself. To undo, delete the block, from its begin line to its end line.
 
 ## log
 
