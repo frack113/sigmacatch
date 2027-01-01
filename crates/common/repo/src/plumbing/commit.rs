@@ -24,9 +24,8 @@ fn unix_now() -> Result<i64> {
     i64::try_from(secs).map_err(|e| RepoError::State(format!("system clock out of range: {e}")))
 }
 
-/// Write a new commit object pointing at `tree_oid` with HEAD as its parent,
-/// then advance the ref currently pointed to by HEAD (or detach HEAD if it is
-/// detached). Uses grit-lib's `refs` module for ref/HEAD writes.
+/// Write a commit object for `tree_oid` with explicit `parents`, and return
+/// its id. The refs are left alone.
 ///
 /// When `signing_key` is `Some`, the commit is signed with that ed25519
 /// OpenSSH key and the `gpgsig` header is inserted, exactly like
@@ -35,24 +34,27 @@ fn unix_now() -> Result<i64> {
 /// shows the commit as "Verified". The unsigned path produces byte-identical
 /// output to `grit_lib::objects::serialize_commit` (headers, blank line,
 /// message).
-pub(crate) fn commit_tree(
-    git_dir: &Path,
+pub(crate) fn write_commit(
     odb: &Odb,
     tree_oid: ObjectId,
+    parents: &[ObjectId],
     message: &str,
     author: &str,
     email: &str,
     signing_key: Option<&Path>,
-) -> Result<()> {
-    let parent_oid = resolve_head(git_dir)?;
+) -> Result<ObjectId> {
     let now = unix_now()?;
     let author_line = format!("{} <{}> {} +0000", author, email, now);
     let committer_line = author_line.clone();
     let message = format!("{}\n", message.trim_end_matches('\n'));
 
-    let mut raw = Vec::with_capacity(64 + author_line.len() + committer_line.len() + message.len());
+    let mut raw = Vec::with_capacity(
+        64 + parents.len() * 48 + author_line.len() + committer_line.len() + message.len(),
+    );
     raw.extend_from_slice(format!("tree {}\n", tree_oid).as_bytes());
-    raw.extend_from_slice(format!("parent {}\n", parent_oid).as_bytes());
+    for parent in parents {
+        raw.extend_from_slice(format!("parent {}\n", parent).as_bytes());
+    }
     raw.extend_from_slice(format!("author {}\n", author_line).as_bytes());
     raw.extend_from_slice(format!("committer {}\n", committer_line).as_bytes());
     raw.push(b'\n');
@@ -63,9 +65,33 @@ pub(crate) fn commit_tree(
         None => raw,
     };
 
-    let commit_oid = odb
-        .write(ObjectKind::Commit, &raw)
-        .map_err(|e| RepoError::Grit(format!("Failed to write commit object: {}", e)))?;
+    odb.write(ObjectKind::Commit, &raw)
+        .map_err(|e| RepoError::Grit(format!("Failed to write commit object: {}", e)))
+}
+
+/// Write a new commit object pointing at `tree_oid` with HEAD as its parent,
+/// then advance the ref currently pointed to by HEAD (or detach HEAD if it is
+/// detached). Uses grit-lib's `refs` module for ref/HEAD writes. The commit
+/// itself is written by [`write_commit`].
+pub(crate) fn commit_tree(
+    git_dir: &Path,
+    odb: &Odb,
+    tree_oid: ObjectId,
+    message: &str,
+    author: &str,
+    email: &str,
+    signing_key: Option<&Path>,
+) -> Result<()> {
+    let parent_oid = resolve_head(git_dir)?;
+    let commit_oid = write_commit(
+        odb,
+        tree_oid,
+        &[parent_oid],
+        message,
+        author,
+        email,
+        signing_key,
+    )?;
 
     match symbolic_ref_target(git_dir, "HEAD")? {
         Some(ref_name) => {

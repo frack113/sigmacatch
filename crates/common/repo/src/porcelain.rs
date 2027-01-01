@@ -10,7 +10,7 @@ use tracing::{info, warn};
 
 use crate::plumbing::{
     PatchTreeError, add_directory_to_index, add_file_to_index, add_tree_to_index,
-    checkout_main_branch, commit_tree, discover_and_fetch, fast_forward_branch,
+    checkout_main_branch, commit_tree, discover_and_fetch, fast_forward_local_branch,
     fetch_options_for_branches, fetch_options_for_shallow_clone, fetch_options_for_unshallow,
     fetch_remote, init_repo, open_odb, patch_tree, read_remote_url_from_config, resolve_head,
     set_head_after_fetch, setup_sparse_checkout, symbolic_ref_target, write_index_for_tree,
@@ -165,21 +165,22 @@ pub(crate) fn git_unshallow(git_dir: &Path, timeout: Duration) -> Result<()> {
     Ok(())
 }
 
-/// Fetch from origin over SSH and fast-forward the current branch.
-///
-/// Only the current branch is fetched (narrow refspec) — the default branch
-/// after `switch_to_tracking_branch`, never the wildcard `+refs/heads/*`.
+/// Fetch one branch of origin over SSH and fast-forward the local branch of
+/// the same name, whether or not HEAD is on it: the default branch, after
+/// `switch_to_tracking_branch` or when HEAD stays on the working branch — a
+/// narrow refspec, never the wildcard `+refs/heads/*`. The branch under HEAD
+/// is never requested from origin: the working branch lives on the fork or
+/// nowhere, and a fetch whose refspec names a branch the remote does not
+/// have fails as a whole.
 ///
 /// `timeout` bounds the fetch phase (`git.fetch_timeout_secs`).
-pub(crate) fn git_pull(git_dir: &Path, timeout: Duration) -> Result<()> {
+pub(crate) fn git_pull(git_dir: &Path, timeout: Duration, branch: &str) -> Result<()> {
     let remote_url = read_remote_url_from_config(git_dir, "origin")?;
     let ssh_url = https_to_ssh_url(&remote_url).unwrap_or(remote_url);
-    let branch = current_branch_name(git_dir)?
-        .ok_or_else(|| RepoError::State("Cannot pull — HEAD is detached".to_string()))?;
-    let opts = fetch_options_for_branches(&[branch.as_str()]);
+    let opts = fetch_options_for_branches(&[branch]);
 
     fetch_remote(git_dir, &ssh_url, &opts, timeout)?;
-    fast_forward_branch(git_dir)?;
+    fast_forward_local_branch(git_dir, branch)?;
 
     crate::plumbing::pack_loose_objects(git_dir)?;
 
@@ -327,22 +328,64 @@ mod tests {
         std::fs::create_dir_all(&git_dir).unwrap();
         std::fs::write(git_dir.join("HEAD"), b"ref: refs/heads/main\n").unwrap();
 
-        let err = git_pull(&git_dir, Duration::from_secs(300))
+        let err = git_pull(&git_dir, Duration::from_secs(300), "main")
             .unwrap_err()
             .to_string();
         assert!(err.contains("origin"), "unexpected error: {err}");
     }
 
+    /// The pull fetches the branch it is named and fast-forwards the local
+    /// branch of that name, wherever HEAD points: the default branch is
+    /// pulled by name, also when HEAD stays on the working branch. A
+    /// `file://` remote stands in for origin, so the fetch is real.
     #[test]
-    fn git_pull_detached_head_is_rejected() {
+    fn git_pull_fast_forwards_the_named_branch_wherever_head_points() {
         let tmp = tempfile::tempdir().unwrap();
+        let remote = tmp.path().join("remote.git");
+        let remote_url = format!("file://{}", remote.display());
+        init_repo(&remote, tmp.path(), &remote_url).unwrap();
         let (git_dir, _, oid) = setup_repo(tmp.path());
+        // HEAD detached: the pull does not depend on it.
         std::fs::write(git_dir.join("HEAD"), format!("{oid}\n")).unwrap();
+        std::fs::write(
+            git_dir.join("config"),
+            format!("[remote \"origin\"]\n\turl = {remote_url}\n"),
+        )
+        .unwrap();
 
-        let err = git_pull(&git_dir, Duration::from_secs(300))
-            .unwrap_err()
-            .to_string();
-        assert!(err.contains("detached"), "unexpected error: {err}");
+        // The remote gains a commit on top of the local one.
+        let local_odb = open_odb(&git_dir);
+        let local = grit_lib::objects::ObjectId::from_hex(&oid).unwrap();
+        let odb = open_odb(&remote);
+        odb.write(
+            grit_lib::objects::ObjectKind::Commit,
+            &local_odb.read(&local).unwrap().data,
+        )
+        .unwrap();
+        let rule = tmp.path().join("a.yml");
+        std::fs::write(&rule, "a\n").unwrap();
+        let mut index = grit_lib::index::Index::new();
+        add_file_to_index(&remote, &rule, tmp.path(), &mut index).unwrap();
+        let tree = grit_lib::index::write_tree::write_tree_from_index(&odb, &index, "").unwrap();
+        let remote_tip =
+            crate::plumbing::write_commit(&odb, tree, &[local], "remote\n", "t", "t@e", None)
+                .unwrap();
+        std::fs::create_dir_all(remote.join("refs/heads")).unwrap();
+        std::fs::write(remote.join("refs/heads/main"), format!("{remote_tip}\n")).unwrap();
+
+        git_pull(&git_dir, Duration::from_secs(30), "main").unwrap();
+
+        let expected = remote_tip.to_string();
+        assert_eq!(
+            crate::plumbing::read_loose_or_packed_ref(&git_dir, "refs/heads/main").as_deref(),
+            Some(expected.as_str()),
+            "the local default branch follows the remote"
+        );
+        assert_eq!(
+            crate::plumbing::resolve_head(&git_dir).unwrap(),
+            grit_lib::objects::ObjectId::from_hex(&oid).unwrap(),
+            "a detached HEAD is left alone"
+        );
     }
 
     /// A pre-existing `.git` short-circuits the SSH clone without touching ssh.

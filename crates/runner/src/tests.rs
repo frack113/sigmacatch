@@ -133,6 +133,31 @@ fn collector_kind_defaults() {
     assert!(!kind.propagate_final_flush_error());
 }
 
+/// Issue #322: without contrib the default working branch is one branch
+/// from one day to the next, so the local commits accumulate on it; with
+/// contrib it stays one dated branch per pull request, and a configured name
+/// always wins.
+#[test]
+fn working_branch_name_is_stable_without_contrib() {
+    let mut config = Config::default();
+    assert_eq!(working_branch_name(&config), "sigmacatch/local");
+
+    config.git.contrib = Some(true);
+    let dated = working_branch_name(&config);
+    assert!(
+        dated.starts_with("sigmacatch/")
+            && dated.len() == "sigmacatch/".len() + 8
+            && dated["sigmacatch/".len()..]
+                .chars()
+                .all(|c| c.is_ascii_digit()),
+        "a dated branch with contrib: {dated}"
+    );
+
+    config.git.contrib = None;
+    config.git.working_branch = Some(" feature/x ".to_string());
+    assert_eq!(working_branch_name(&config), "feature/x");
+}
+
 #[test]
 fn upload_regression_empty_batches_is_noop() {
     let mut pushed = false;

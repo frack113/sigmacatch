@@ -8,6 +8,7 @@
 //! directly under `objects/pack/` — so this keeps the object store tidy
 //! across runs and speeds up subsequent push pack-building.
 
+use crate::plumbing::StagedFile;
 use crate::{RepoError, Result};
 use grit_lib::objects::odb::Odb;
 use grit_lib::objects::{HashAlgo, Object, ObjectId, ObjectKind};
@@ -19,6 +20,11 @@ use tracing::{debug, info};
 const PACK_MAGIC: &[u8; 4] = b"PACK";
 const IDX_MAGIC: &[u8; 4] = b"\xfftOc";
 const IDX_VERSION: u32 = 2;
+
+/// A byte slice as lowercase hexadecimal.
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
 
 /// A loose object discovered on disk: its OID and the file path.
 struct LooseEntry {
@@ -195,7 +201,7 @@ fn build_pack_data(odb: &Odb, objects: &[LooseEntry]) -> Result<(Vec<u8>, Vec<Pa
     Ok((buf, offsets))
 }
 
-/// Write a V2 pack index (.idx) file from sorted offsets.
+/// Encode a V2 pack index (.idx) for the sorted `offsets` into `idx`.
 ///
 /// V2 layout (git pack-format spec v2):
 ///   - `\xfftOc` magic + version u32 (4 + 4 = 8 bytes)
@@ -213,13 +219,8 @@ fn build_pack_data(odb: &Odb, objects: &[LooseEntry]) -> Result<(Vec<u8>, Vec<Pa
 /// as their references appear in the offset table. The index into the large-offset
 /// table is `large_offsets.len()` at push time — never derived from `idx.len()`
 /// which can drift if the index format changes.
-fn write_v2_index(idx_path: &Path, offsets: &[PackOffset], pack_checksum: &[u8]) -> Result<()> {
-    use std::io::Write;
-
-    let _n = offsets.len();
+fn encode_v2_index(idx: &mut Vec<u8>, offsets: &[PackOffset], pack_checksum: &[u8]) -> Result<()> {
     let oid_len = 20; // SHA-1
-
-    let mut idx = Vec::new();
 
     idx.extend_from_slice(IDX_MAGIC);
     idx.extend_from_slice(&IDX_VERSION.to_be_bytes());
@@ -263,11 +264,8 @@ fn write_v2_index(idx_path: &Path, offsets: &[PackOffset], pack_checksum: &[u8])
     idx.extend_from_slice(&pack_checksum[..oid_len]);
 
     let mut hasher = Sha1::new();
-    hasher.update(&idx);
+    hasher.update(&*idx);
     idx.extend_from_slice(&hasher.finalize());
-
-    let mut file = std::fs::File::create(idx_path)?;
-    file.write_all(&idx)?;
     Ok(())
 }
 
@@ -300,16 +298,17 @@ pub(crate) fn pack_loose_objects(git_dir: &Path) -> Result<()> {
     let pack_dir = objects_dir.join("pack");
     std::fs::create_dir_all(&pack_dir)?;
 
-    let timestamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let stem = format!("pack-{}", timestamp);
+    // Named after the pack's checksum, like git does: two packs never share
+    // a name, so one cannot replace another. A name made of the clock (the
+    // seconds of the day) made two packs written within one second collide,
+    // and the second replaced the first with only its own objects.
+    let stem = format!("pack-{}", hex(pack_checksum));
     let pack_path = pack_dir.join(format!("{}.pack", stem));
-    let idx_path = pack_dir.join(format!("{}.idx", stem));
 
-    std::fs::write(&pack_path, &pack_data)?;
-    write_v2_index(&idx_path, &offsets, pack_checksum)?;
+    // Both files are in place, under their final names, before any loose
+    // object goes (issue #322): until then a crash leaves a temporary file,
+    // which no reader opens.
+    install_pack_files(&pack_dir, &stem, &pack_data, &offsets, pack_checksum)?;
 
     let mut deleted = 0usize;
     for entry in &loose {
@@ -335,6 +334,41 @@ pub(crate) fn pack_loose_objects(git_dir: &Path) -> Result<()> {
         pack_size as f64 / 1_048_576.0
     );
 
+    Ok(())
+}
+
+/// Write the pack and its index under `pack_dir` as `<stem>.pack` and
+/// `<stem>.idx`: each to a temporary name, flushed, then renamed over its
+/// final name. The pack is renamed first and the index last, since the index
+/// is what makes a pack readable. A failure after the pack was renamed removes
+/// it again, so no pack is left without its index; the loose objects are
+/// deleted by the caller only once both are in place.
+fn install_pack_files(
+    pack_dir: &Path,
+    stem: &str,
+    pack_data: &[u8],
+    offsets: &[PackOffset],
+    pack_checksum: &[u8],
+) -> Result<()> {
+    let pack_path = pack_dir.join(format!("{stem}.pack"));
+    let idx_path = pack_dir.join(format!("{stem}.idx"));
+    let mut idx = Vec::new();
+    encode_v2_index(&mut idx, offsets, pack_checksum)?;
+
+    let mut pack = StagedFile::new(&pack_path)?;
+    let mut index = StagedFile::new(&idx_path)?;
+    pack.write_all(pack_data)?;
+    index.write_all(&idx)?;
+    pack.commit()?;
+    if let Err(e) = index.commit() {
+        let _ = std::fs::remove_file(&pack_path);
+        return Err(e);
+    }
+    // Make the two renames durable before the caller deletes the loose
+    // objects they replace.
+    if let Ok(dir) = std::fs::File::open(pack_dir) {
+        let _ = dir.sync_all();
+    }
     Ok(())
 }
 
@@ -444,6 +478,96 @@ mod tests {
             odb.read(&head_oid).is_ok(),
             "objects should still be readable from pack"
         );
+    }
+
+    /// Issue #322: a pack written right after another one gets a name of its
+    /// own. With a name made of the clock's seconds the second pack replaced
+    /// the first, and every object of the first was lost.
+    #[test]
+    fn test_two_packs_written_at_once_keep_their_objects() {
+        let tmp = tempdir().unwrap();
+        let (git_dir, odb) = make_committed_repo(&tmp);
+        pack_loose_objects(&git_dir).unwrap();
+        let first_tip = crate::plumbing::resolve_head(&git_dir).unwrap();
+
+        let file = tmp.path().join("b.txt");
+        std::fs::write(&file, "b\n").unwrap();
+        let staged = crate::porcelain::git_add(&git_dir, tmp.path(), &["b.txt"]).unwrap();
+        crate::porcelain::git_commit(&git_dir, &staged, "b", "a", "e@example.com", None).unwrap();
+        pack_loose_objects(&git_dir).unwrap();
+
+        let pack_dir = git_dir.join("objects").join("pack");
+        let packs: Vec<String> = std::fs::read_dir(&pack_dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.ends_with(".pack"))
+            .collect();
+        assert_eq!(packs.len(), 2, "each pack keeps its own file: {packs:?}");
+        assert!(
+            odb.read(&first_tip).is_ok()
+                && odb
+                    .read(&crate::plumbing::resolve_head(&git_dir).unwrap())
+                    .is_ok(),
+            "the objects of both packs are readable"
+        );
+    }
+
+    /// Issue #322: the pack and its index are written to temporary names and
+    /// renamed. When the index cannot be renamed, no pack is left without its
+    /// index and no temporary file remains.
+    #[test]
+    fn test_a_failed_index_install_leaves_no_pack_behind() {
+        let tmp = tempdir().unwrap();
+        let (git_dir, odb) = make_committed_repo(&tmp);
+        let loose = collect_loose_objects(&git_dir.join("objects")).unwrap();
+        let (pack_data, offsets) = build_pack_data(&odb, &loose).unwrap();
+        let checksum = &pack_data[pack_data.len() - 20..];
+        let pack_dir = git_dir.join("objects").join("pack");
+        std::fs::create_dir_all(pack_dir.join("taken.idx")).unwrap();
+
+        install_pack_files(&pack_dir, "taken", &pack_data, &offsets, checksum).unwrap_err();
+
+        assert!(
+            !pack_dir.join("taken.pack").exists(),
+            "the pack must not remain without its index"
+        );
+        let names: Vec<String> = std::fs::read_dir(&pack_dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["taken.idx"], "no temporary file remains");
+        assert!(
+            odb.read(&crate::plumbing::resolve_head(&git_dir).unwrap())
+                .is_ok()
+        );
+    }
+
+    /// A successful install leaves exactly the pack and its index, both
+    /// whole, under their final names.
+    #[test]
+    fn test_install_writes_both_files_whole() {
+        let tmp = tempdir().unwrap();
+        let (git_dir, odb) = make_committed_repo(&tmp);
+        let loose = collect_loose_objects(&git_dir.join("objects")).unwrap();
+        let (pack_data, offsets) = build_pack_data(&odb, &loose).unwrap();
+        let checksum = &pack_data[pack_data.len() - 20..];
+        let pack_dir = git_dir.join("objects").join("pack");
+
+        install_pack_files(&pack_dir, "whole", &pack_data, &offsets, checksum).unwrap();
+
+        assert_eq!(
+            std::fs::read(pack_dir.join("whole.pack")).unwrap(),
+            pack_data
+        );
+        let idx = std::fs::read(pack_dir.join("whole.idx")).unwrap();
+        assert_eq!(&idx[..4], IDX_MAGIC);
+        assert_eq!(&idx[idx.len() - 40..idx.len() - 20], checksum);
+        let mut names: Vec<String> = std::fs::read_dir(&pack_dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["whole.idx", "whole.pack"]);
     }
 
     /// The written pack index has a v2 header, a fanout table and room for the

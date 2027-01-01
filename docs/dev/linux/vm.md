@@ -77,10 +77,10 @@ history, push a known `config.yaml` and verify with a read-only
 run.
 
 For a validation run, force `contrib: false` in the pushed config: the log then
-reads `No-contrib mode: push disabled — commits will be local only`, so nothing
+reads `No-contrib mode: push disabled — the commits stay local`, so nothing
 reaches the remote fork. Do **not** force `offline: true` as well — offline
-skips the `fetch` that makes the run representative. Local commits and the
-`sigmacatch/<date>` branch are harmless on a fresh clone; the next reset wipes
+skips the `fetch` that makes the run representative. The local commits and the
+`sigmacatch/local` branch are harmless on a fresh clone; the next reset wipes
 them.
 
 ## A validation run

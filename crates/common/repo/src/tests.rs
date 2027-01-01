@@ -440,7 +440,7 @@ fn test_unpushed_local_commit_survives_the_next_start() {
     std::fs::write(&remote_ref, format!("{pushed_tip}\n")).unwrap();
 
     // The next start: the pull, then the working branch.
-    crate::plumbing::fast_forward_branch(&git_dir).unwrap();
+    crate::plumbing::fast_forward_local_branch(&git_dir, "sigmacatch/20260803").unwrap();
     crate::branch::create_branch(&git_dir, "sigmacatch/20260803").unwrap();
     crate::plumbing::checkout_main_branch(&git_dir, tmp.path()).unwrap();
 
@@ -941,4 +941,171 @@ fn test_a_stop_during_an_upload_pushes_what_was_committed() {
     assert!(outcome.uncommitted.is_empty());
     assert_eq!(fork_ref(), repo.working_branch_oid().unwrap().to_string());
     assert_eq!(git_in(&repo_path, &["status", "--porcelain"]), "");
+}
+
+/// A commit, child of `parent`, whose tree holds exactly the regression
+/// files `rel_files` (paths under `regression_data/`).
+fn commit_regression_files(
+    tmp: &tempfile::TempDir,
+    rel_files: &[(&str, &[u8])],
+    parent: ObjectId,
+) -> ObjectId {
+    let git_dir = tmp.path().join(".git");
+    let staging = tmp.path().join("staging");
+    for (rel, content) in rel_files {
+        let path = staging.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, content).unwrap();
+    }
+    let odb = crate::plumbing::open_odb(&git_dir);
+    let mut index = grit_lib::index::Index::new();
+    crate::plumbing::add_directory_to_index(
+        &git_dir,
+        &staging.join("regression_data"),
+        &staging,
+        &mut index,
+    )
+    .unwrap();
+    let tree = write_tree_from_index(&odb, &index, "").unwrap();
+    crate::plumbing::write_commit(&odb, tree, &[parent], "pending\n", "t", "t@e", None).unwrap()
+}
+
+/// Issue #322: a rule whose data one pending branch holds validly is skipped,
+/// although another pending branch holds a broken copy of it. The old scan
+/// took the difference over all branches and captured the rule a third time.
+#[test]
+fn test_pending_regression_rule_ids_one_valid_branch_is_enough() {
+    let tmp = tempfile::tempdir().unwrap();
+    let id = Uuid::new_v4();
+    let repo = setup_pending_branch(
+        &tmp,
+        &[
+            (
+                &format!("regression_data/rules/win/a/{id}.evtx"),
+                include_bytes!("../../../common/core/tests/fixtures/valid-single.evtx").as_slice(),
+            ),
+            (
+                "regression_data/rules/win/a/info.yml",
+                b"test: x\n".as_slice(),
+            ),
+        ],
+    );
+    let git_dir = tmp.path().join(".git");
+    let main = crate::plumbing::resolve_head(&git_dir).unwrap();
+    let broken = commit_regression_files(
+        &tmp,
+        &[
+            (
+                &format!("regression_data/rules/win/b/{id}.evtx"),
+                b"x".as_slice(),
+            ),
+            (
+                "regression_data/rules/win/b/info.yml",
+                b"test: x\n".as_slice(),
+            ),
+        ],
+        main,
+    );
+    let broken_ref = git_dir.join("refs/remotes/origin/sigmacatch/20260806");
+    std::fs::create_dir_all(broken_ref.parent().unwrap()).unwrap();
+    std::fs::write(&broken_ref, format!("{broken}\n")).unwrap();
+
+    let ids = repo.pending_regression_rule_ids(has_evtx_header).unwrap();
+    assert_eq!(ids, vec![id], "the valid copy on one branch skips the rule");
+}
+
+/// Issue #322: a pending branch that cannot be read is skipped and named,
+/// not fatal: the rules of the other branches are still skipped.
+#[test]
+fn test_pending_regression_rule_ids_skips_an_unreadable_branch() {
+    let tmp = tempfile::tempdir().unwrap();
+    let id = Uuid::new_v4();
+    let repo = setup_pending_branch(
+        &tmp,
+        &[
+            (
+                &format!("regression_data/rules/win/a/{id}.json"),
+                b"{}".as_slice(),
+            ),
+            ("regression_data/rules/win/a/info.yml", b"x".as_slice()),
+        ],
+    );
+    let git_dir = tmp.path().join(".git");
+    // A ref to a commit the object store does not have.
+    let dangling_ref = git_dir.join("refs/remotes/origin/sigmacatch/broken");
+    std::fs::create_dir_all(dangling_ref.parent().unwrap()).unwrap();
+    let dangling = ObjectId::from_hex("0123456789abcdef0123456789abcdef01234567").unwrap();
+    std::fs::write(&dangling_ref, format!("{dangling}\n")).unwrap();
+
+    let ids = std::cell::RefCell::new(Vec::new());
+    let warnings = crate::transport::tests::warnings_while(|| {
+        *ids.borrow_mut() = repo.pending_regression_rule_ids(has_evtx_header).unwrap();
+    });
+    assert_eq!(
+        ids.into_inner(),
+        vec![id],
+        "the readable branch still yields its rule"
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("sigmacatch/broken") && w.contains("skipped")),
+        "the unreadable branch is named: {warnings:?}"
+    );
+}
+
+/// Issue #322, end to end on a real clone: without contrib, the commits of
+/// the first day are still there after the next start — a new `SigmaRepo`, a
+/// start-up that pulls the default branch from a remote that moved on — and
+/// the rules of that remote are checked out.
+#[test]
+fn test_next_day_start_keeps_the_local_commits_on_a_clone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let remotes = LocalRemotes::new(&tmp);
+    let repo_path = tmp.path().join("sigma");
+    let start = || {
+        remotes
+            .start(&repo_path, "sigmacatch/local", false)
+            .unwrap()
+    };
+
+    // Day 1: clone, local branch, one regression commit.
+    let repo = start();
+    let day_1 = "regression_data/rules/win/day-1/info.yml";
+    std::fs::create_dir_all(repo_path.join(day_1).parent().unwrap()).unwrap();
+    std::fs::write(repo_path.join(day_1), "rules: []\n").unwrap();
+    repo.git_commit_files(vec![day_1.to_string()], "day 1\n".to_string())
+        .unwrap();
+    let day_1_tip = repo.working_branch_oid().unwrap();
+
+    // Overnight: upstream gains a rule.
+    std::fs::write(remotes.seed.join("rules/b.yml"), "title: b\n").unwrap();
+    let upstream_tip = ObjectId::from_hex(&remotes.push_to_upstream("b")).unwrap();
+
+    // Day 2: the next start.
+    let repo = start();
+
+    let merged = grit_lib::objects::parse_commit(
+        &crate::plumbing::open_odb(&repo_path.join(".git"))
+            .read(&repo.working_branch_oid().unwrap())
+            .unwrap()
+            .data,
+    )
+    .unwrap();
+    assert_eq!(
+        merged.parents,
+        vec![upstream_tip, day_1_tip],
+        "the working branch merges the current default branch and the local commit"
+    );
+    assert_eq!(
+        std::fs::read_to_string(repo_path.join("rules/b.yml")).unwrap(),
+        "title: b\n",
+        "the rule upstream gained is checked out"
+    );
+    assert!(
+        repo_path.join(day_1).exists(),
+        "the regression data of the previous day is still checked out"
+    );
+    assert_eq!(git_in(&repo_path, &["status", "--porcelain"]), "");
+    assert_eq!(git_in(&repo_path, &["fsck", "--no-dangling"]), "");
 }
