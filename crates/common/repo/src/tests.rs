@@ -293,8 +293,9 @@ fn test_upload_rule_batches_skips_empty_batches() {
 }
 
 /// A `should_abort` closure that fires must stop the batch loop after the
-/// first commit: the loop polls before each subsequent commit, keeps what
-/// landed, and returns Ok (the local branch is simply ahead of the remote).
+/// first commit. The rule that was not committed is handed back to the
+/// caller, which sends it again (issue #317: nothing waits for a "next
+/// cycle" that does not exist).
 #[test]
 fn test_upload_rule_batches_aborts_between_commits() {
     let tmp = tempfile::tempdir().unwrap();
@@ -305,7 +306,83 @@ fn test_upload_rule_batches_aborts_between_commits() {
     let mut repo = SigmaRepo::new();
     repo.repo_path = tmp.path().to_path_buf();
     repo.working_branch = Some("sigmacatch/20260803".to_string());
+    repo.set_info_user("testuser", "test@example.com");
     repo.contrib = false;
+
+    let file_a = tmp.path().join("a.txt");
+    std::fs::write(&file_a, b"a").unwrap();
+    let file_b = tmp.path().join("b.txt");
+    std::fs::write(&file_b, b"b").unwrap();
+    let file_c = tmp.path().join("c.txt");
+    std::fs::write(&file_c, b"c").unwrap();
+
+    let before = repo.working_branch_oid().unwrap();
+    let rule_a = Uuid::new_v4();
+    let rule_b = Uuid::new_v4();
+    let rule_c = Uuid::new_v4();
+    let batch_a = (rule_a, vec!["a.txt".to_string()]);
+    let batch_b = (rule_b, vec!["b.txt".to_string()]);
+    let batch_c = (rule_c, vec!["c.txt".to_string()]);
+
+    // Always-abort: the first rule still lands, the two others are handed back.
+    let outcome = repo
+        .upload_rule_batches(
+            vec![batch_a.clone(), batch_b.clone(), batch_c.clone()],
+            &|| true,
+        )
+        .unwrap();
+
+    let after = repo.working_branch_oid().unwrap();
+    assert_ne!(
+        before, after,
+        "the first commit must have landed before the stop"
+    );
+    assert_eq!(
+        outcome,
+        UploadOutcome {
+            pushed: false,
+            uncommitted: vec![batch_b, batch_c],
+        },
+        "the rules that were not committed go back to the caller; nothing was pushed"
+    );
+
+    // The next upload commits them, with no stop requested.
+    let outcome = repo
+        .upload_rule_batches(outcome.uncommitted, &|| false)
+        .unwrap();
+    assert!(
+        !outcome.pushed,
+        "contrib is disabled: the commits stay local"
+    );
+    assert!(outcome.uncommitted.is_empty());
+    let final_tip = repo.working_branch_oid().unwrap();
+    assert_ne!(
+        final_tip, after,
+        "the handed-back rules are committed later"
+    );
+}
+
+/// Issue #317: a stop requested during an upload ends it by pushing what was
+/// committed. With contrib enabled the push is attempted although a stop was
+/// requested; when it fails the batch is rolled back like any failed push,
+/// so no commit is left unpushed.
+#[test]
+fn test_upload_rule_batches_stop_still_pushes_or_rolls_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    make_committed_repo(&tmp);
+    let git_dir = tmp.path().join(".git");
+    crate::branch::create_branch(&git_dir, "sigmacatch/20260803").unwrap();
+
+    let mut repo = SigmaRepo::new();
+    repo.repo_path = tmp.path().to_path_buf();
+    repo.working_branch = Some("sigmacatch/20260803".to_string());
+    repo.set_info_user("testuser", "test@example.com");
+    repo.contrib = true;
+    // No retry delay and no unshallow: only the push of the stopped upload
+    // matters here.
+    repo.set_clone_optimizations(false, false, 1, 5, 0);
+    // A local port nothing listens on: the push fails at once, offline.
+    repo.set_fork_url("git://127.0.0.1:1/u/sigma.git".to_string());
 
     let file_a = tmp.path().join("a.txt");
     std::fs::write(&file_a, b"a").unwrap();
@@ -313,24 +390,68 @@ fn test_upload_rule_batches_aborts_between_commits() {
     std::fs::write(&file_b, b"b").unwrap();
 
     let before = repo.working_branch_oid().unwrap();
-    let rule_a = Uuid::new_v4();
-    let rule_b = Uuid::new_v4();
-
-    // Always-abort: guarded by `committed > 0`, so the first rule still
-    // lands and the second is skipped.
-    repo.upload_rule_batches(
+    let result = repo.upload_rule_batches(
         vec![
-            (rule_a, vec![file_a.to_string_lossy().into()]),
-            (rule_b, vec![file_b.to_string_lossy().into()]),
+            (Uuid::new_v4(), vec!["a.txt".to_string()]),
+            (Uuid::new_v4(), vec!["b.txt".to_string()]),
         ],
         &|| true,
-    )
-    .unwrap();
+    );
 
-    let after = repo.working_branch_oid().unwrap();
-    assert_ne!(
-        before, after,
-        "the first commit must have landed before the abort"
+    let err = result.unwrap_err().to_string();
+    assert!(
+        err.contains("refused"),
+        "the push of the committed rule must have been attempted: {err}"
+    );
+    assert_eq!(
+        repo.working_branch_oid().unwrap(),
+        before,
+        "a failed push rolls the batch back: no commit is left unpushed"
+    );
+}
+
+/// Issue #317: a local commit the fork never received survives the next
+/// start. The working branch is not recreated from the remote tracking ref,
+/// which would drop the commit, and the pull's fast-forward leaves the
+/// branch alone; the commit's file is still checked out.
+#[test]
+fn test_unpushed_local_commit_survives_the_next_start() {
+    let tmp = tempfile::tempdir().unwrap();
+    make_committed_repo(&tmp);
+    let git_dir = tmp.path().join(".git");
+    crate::branch::create_branch(&git_dir, "sigmacatch/20260803").unwrap();
+
+    let mut repo = SigmaRepo::new();
+    repo.repo_path = tmp.path().to_path_buf();
+    repo.working_branch = Some("sigmacatch/20260803".to_string());
+    repo.set_info_user("testuser", "test@example.com");
+
+    // The tip the fork holds: an earlier upload of the day, pushed.
+    let pushed_tip = repo.working_branch_oid().unwrap();
+    // A commit the run did not push (it stopped before the push).
+    std::fs::write(tmp.path().join("b.txt"), "b\n").unwrap();
+    repo.git_commit_files(vec!["b.txt".to_string()], "local\n".to_string())
+        .unwrap();
+    let unpushed = repo.working_branch_oid().unwrap();
+    assert_ne!(unpushed, pushed_tip);
+
+    let remote_ref = git_dir.join("refs/remotes/origin/sigmacatch/20260803");
+    std::fs::create_dir_all(remote_ref.parent().unwrap()).unwrap();
+    std::fs::write(&remote_ref, format!("{pushed_tip}\n")).unwrap();
+
+    // The next start: the pull, then the working branch.
+    crate::plumbing::fast_forward_branch(&git_dir).unwrap();
+    crate::branch::create_branch(&git_dir, "sigmacatch/20260803").unwrap();
+    crate::plumbing::checkout_main_branch(&git_dir, tmp.path()).unwrap();
+
+    assert_eq!(
+        repo.working_branch_oid().unwrap(),
+        unpushed,
+        "the commit that was never pushed must be the base of the next run"
+    );
+    assert!(
+        tmp.path().join("b.txt").exists(),
+        "the files of the unpushed commit must still be checked out"
     );
 }
 
@@ -653,4 +774,171 @@ fn test_pending_regression_rule_ids_dedupes_across_branches() {
         "shared rule id across branches must dedupe, got: {ids:?}"
     );
     assert!(ids.contains(&id));
+}
+
+/// Run real git in `dir` and return its stdout.
+fn git_in(dir: &Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("git must be available");
+    assert!(
+        out.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap()
+}
+
+/// Two bare repositories read through `file://`, which grit-lib serves from
+/// the file system: an upstream holding `master` with `rules/a.yml`, and an
+/// empty fork. They stand in for the SigmaHQ repository and the user's fork,
+/// so a clone, a pull or a push in a test is a real git transfer.
+struct LocalRemotes {
+    upstream: PathBuf,
+    fork: PathBuf,
+    seed: PathBuf,
+}
+
+impl LocalRemotes {
+    fn new(tmp: &tempfile::TempDir) -> Self {
+        let upstream = tmp.path().join("upstream.git");
+        let fork = tmp.path().join("fork.git");
+        let seed = tmp.path().join("seed");
+        git_in(
+            tmp.path(),
+            &["init", "-q", "--bare", upstream.to_str().unwrap()],
+        );
+        git_in(
+            tmp.path(),
+            &["init", "-q", "--bare", fork.to_str().unwrap()],
+        );
+        git_in(tmp.path(), &["init", "-q", seed.to_str().unwrap()]);
+        std::fs::create_dir_all(seed.join("rules")).unwrap();
+        std::fs::write(seed.join("rules/a.yml"), "title: a\n").unwrap();
+        let remotes = Self {
+            upstream,
+            fork,
+            seed,
+        };
+        remotes.push_to_upstream("a");
+        remotes
+    }
+
+    fn upstream_url(&self) -> String {
+        format!("file://{}", self.upstream.display())
+    }
+
+    fn fork_url(&self) -> String {
+        format!("file://{}", self.fork.display())
+    }
+
+    /// Commit the seed's working tree and push it to the upstream; returns
+    /// the upstream's new tip.
+    fn push_to_upstream(&self, message: &str) -> String {
+        git_in(&self.seed, &["add", "."]);
+        git_in(
+            &self.seed,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@e",
+                "commit",
+                "-q",
+                "-m",
+                message,
+            ],
+        );
+        git_in(
+            &self.seed,
+            &[
+                "push",
+                "-q",
+                self.upstream.to_str().unwrap(),
+                "master:master",
+            ],
+        );
+        git_in(&self.seed, &["rev-parse", "HEAD"])
+            .trim()
+            .to_string()
+    }
+
+    /// Start a run on a clone of the upstream at `repo_path`, as the runner
+    /// does: clone or pull, then the working branch. `fork_url` is the push
+    /// target.
+    fn start(
+        &self,
+        repo_path: &Path,
+        branch: &str,
+        contrib: bool,
+    ) -> std::result::Result<SigmaRepo, Box<dyn std::error::Error>> {
+        let mut repo = SigmaRepo::new();
+        repo.set_repo_path(repo_path.to_path_buf());
+        repo.set_info_user("testuser", "test@example.com");
+        repo.set_fork_url(self.fork_url());
+        repo.set_git_operations(false, contrib);
+        // Full clone, no retry delay: everything here is local.
+        repo.set_clone_optimizations(false, false, 5, 5, 0);
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(repo.set_remote_url(self.upstream_url()))?;
+        repo.set_working_branch(branch.to_string())?;
+        Ok(repo)
+    }
+}
+
+/// Issue #317, end to end with a real push: a stop requested during the
+/// upload of two rules still pushes the rule committed before the stop. The
+/// fork holds that commit, the other rule is handed back, and the next upload
+/// commits and pushes it.
+#[test]
+fn test_a_stop_during_an_upload_pushes_what_was_committed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let remotes = LocalRemotes::new(&tmp);
+    let repo_path = tmp.path().join("sigma");
+    let branch = "sigmacatch/20260102";
+    let repo = remotes.start(&repo_path, branch, true).unwrap();
+    let fork_ref = || {
+        git_in(
+            &remotes.fork,
+            &["rev-parse", &format!("refs/heads/{branch}")],
+        )
+        .trim()
+        .to_string()
+    };
+    assert!(
+        !remotes.fork.join("refs/heads").join(branch).exists(),
+        "the fork holds no working branch before the first push"
+    );
+    let before = repo.working_branch_oid().unwrap();
+
+    std::fs::write(repo_path.join("a.txt"), "a\n").unwrap();
+    std::fs::write(repo_path.join("b.txt"), "b\n").unwrap();
+    let rule_b = Uuid::new_v4();
+    let batch_a = (Uuid::new_v4(), vec!["a.txt".to_string()]);
+    let batch_b = (rule_b, vec!["b.txt".to_string()]);
+    let outcome = repo
+        .upload_rule_batches(vec![batch_a, batch_b.clone()], &|| true)
+        .unwrap();
+
+    assert!(
+        outcome.pushed,
+        "the commit made before the stop is pushed: {outcome:?}"
+    );
+    assert_eq!(outcome.uncommitted, vec![batch_b]);
+    let tip = repo.working_branch_oid().unwrap();
+    assert_ne!(tip, before);
+    assert_eq!(fork_ref(), tip.to_string(), "the fork holds the commit");
+
+    let outcome = repo
+        .upload_rule_batches(outcome.uncommitted, &|| false)
+        .unwrap();
+    assert!(outcome.pushed);
+    assert!(outcome.uncommitted.is_empty());
+    assert_eq!(fork_ref(), repo.working_branch_oid().unwrap().to_string());
+    assert_eq!(git_in(&repo_path, &["status", "--porcelain"]), "");
 }

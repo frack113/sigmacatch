@@ -7,13 +7,14 @@
 //! loose + reftable).
 
 use crate::{RepoError, Result};
+use grit_lib::objects::ObjectId;
 use grit_lib::refs::RawRefLookup;
 use std::path::Path;
-use tracing::info;
+use tracing::{info, warn};
 
 use crate::plumbing::refs::{
-    map_grit, read_loose_or_packed_ref, read_raw_ref_lookup, resolve_head, write_direct_ref,
-    write_symbolic_ref,
+    Divergence, map_grit, read_loose_or_packed_ref, read_raw_ref_lookup, resolve_head,
+    write_direct_ref, write_symbolic_ref,
 };
 use grit_lib::refs::store::{FilesRefStore, RefNameRef, RefStore};
 use std::sync::Arc;
@@ -67,12 +68,21 @@ fn validate_branch_name(name: &str) -> Result<()> {
 /// falling back to HEAD (master after pull) for a fresh branch. Basing on the
 /// remote ref makes a new commit a fast-forward; basing on HEAD would create a
 /// sibling commit and the push would be rejected with `RejectNonFastForward`.
-/// If the branch already exists locally, the ref is atomically replaced from the
-/// chosen base, so a stale/dirty local branch cannot diverge.
+///
+/// A local branch is never replaced by a ref that would drop its commits
+/// (issue #317): when the branch exists locally and holds commits the remote
+/// does not have — pushed by no run, or kept local because contrib is
+/// disabled — the local tip is the base and the commits survive the run. When
+/// no remote ref exists and the branch is local, its tip is the base too.
+/// When the two have diverged, the remote ref wins (its commits can be pushed,
+/// the local ones cannot) and the dropped tip is named in a warning.
 pub(crate) fn create_branch(git_dir: &Path, branch_name: &str) -> Result<()> {
     validate_branch_name(branch_name)?;
     let full_ref_name = format!("refs/heads/{}", branch_name);
     let remote_ref = format!("refs/remotes/origin/{}", branch_name);
+
+    let local_oid = read_loose_or_packed_ref(git_dir, &full_ref_name)
+        .and_then(|oid| ObjectId::from_hex(&oid).ok());
 
     let (base_oid, base_desc) = match read_raw_ref_lookup(git_dir, &remote_ref) {
         // The branch exists on the fork (same-day re-run): base on it so the
@@ -80,17 +90,52 @@ pub(crate) fn create_branch(git_dir: &Path, branch_name: &str) -> Result<()> {
         // fail loudly rather than silently fall back to HEAD.
         Ok(RawRefLookup::Exists) => {
             let store = open_store(git_dir)?;
-            let oid =
-                map_grit(store.resolve(RefNameRef::from_trusted(&remote_ref))).map_err(|e| {
+            let remote_oid = map_grit(store.resolve(RefNameRef::from_trusted(&remote_ref)))
+                .map_err(|e| {
                     RepoError::Grit(format!(
                         "Remote tracking ref '{}' exists but cannot be resolved: {}. \
                      Delete the branch on GitHub and re-run.",
                         remote_ref, e
                     ))
                 })?;
-            (oid, format!("remote tracking ref '{}'", remote_ref))
+            match local_oid {
+                None => (remote_oid, format!("remote tracking ref '{}'", remote_ref)),
+                Some(local_oid) => {
+                    match crate::plumbing::compare_tips(git_dir, local_oid, remote_oid)? {
+                        // The local branch holds commits the fork does not have.
+                        Divergence::LocalAhead => {
+                            info!(
+                                "Branch '{}' holds commits '{}' does not have (tip {}) — kept as \
+                                 the base",
+                                branch_name, remote_ref, local_oid
+                            );
+                            (local_oid, format!("local branch '{}'", branch_name))
+                        }
+                        Divergence::Diverged => {
+                            warn!(
+                                "Local branch '{}' and remote tracking ref '{}' have diverged — \
+                                 the branch is recreated from the remote ref, and the commits up \
+                                 to {} are left out of it (git log {} lists them)",
+                                branch_name, remote_ref, local_oid, local_oid
+                            );
+                            (remote_oid, format!("remote tracking ref '{}'", remote_ref))
+                        }
+                        Divergence::Equal | Divergence::LocalBehind => {
+                            (remote_oid, format!("remote tracking ref '{}'", remote_ref))
+                        }
+                    }
+                }
+            }
         }
-        Ok(_) => (resolve_head(git_dir)?, "HEAD".to_string()),
+        Ok(_) => match local_oid {
+            // No remote branch and a local one: its commits are in no remote
+            // branch (contrib disabled, or never pushed), so they are kept.
+            Some(local_oid) => (
+                local_oid,
+                format!("local branch '{}' (no remote tracking ref)", branch_name),
+            ),
+            None => (resolve_head(git_dir)?, "HEAD".to_string()),
+        },
         Err(e) => {
             return Err(RepoError::Grit(format!(
                 "Failed to read remote tracking ref '{}': {}",

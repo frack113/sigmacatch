@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 use sigmacatch_core::config::{CliArgs, Config};
 use sigmacatch_core::regression::{RegressionSink, RegressionSinkFactory};
-use sigmacatch_core::repo::SigmaRepo;
+use sigmacatch_core::repo::{SigmaRepo, UploadOutcome};
 use sigmacatch_core::rule::{LoadStats, SigmahqRules};
 use sigmacatch_core::types::CollectorKind;
 use sigmacatch_detection::{CorrelationOptions, DetectionEngine};
@@ -635,32 +635,49 @@ enum PushStatus {
     CommittedOnly,
 }
 
+/// What an upload attempt reports: the status to log and the batches it did
+/// not commit (a stop was requested after the first commit).
+pub(crate) type UploadReport = (PushStatus, Vec<(Uuid, Vec<String>)>);
+
 /// Commit + push regression data rule by rule. On push failure the local branch
 /// is rolled back to its pre-batch tip so an orphaned local commit cannot
 /// diverge from the remote (which would cause `RejectNonFastForward` on the
 /// next run). The generated files remain on disk and are regenerated at next
 /// startup; without contrib the commits stay local.
+///
+/// The "pushed" line, and the `Pushed` status, follow a push that succeeded,
+/// never an upload that merely returned.
 fn upload_regression(
     sigma_repo: &SigmaRepo,
     batches: Vec<(Uuid, Vec<String>)>,
     branch_pushed: &mut bool,
     push_branch: &str,
     should_abort: &dyn Fn() -> bool,
-) -> Result<PushStatus> {
+) -> Result<UploadReport> {
     if batches.is_empty() {
-        return Ok(PushStatus::CommittedOnly);
+        return Ok((PushStatus::CommittedOnly, Vec::new()));
     }
 
-    sigma_repo.upload_rule_batches(batches, should_abort)?;
-    if sigma_repo.contrib_enabled() && !*branch_pushed {
+    let UploadOutcome {
+        pushed,
+        uncommitted,
+    } = sigma_repo.upload_rule_batches(batches, should_abort)?;
+    if !uncommitted.is_empty() {
+        warn!(
+            "{} rule(s) of this upload were not committed: they are sent again with the next \
+             upload",
+            uncommitted.len()
+        );
+    }
+    if pushed && !*branch_pushed {
         *branch_pushed = true;
         info!(
             "Branch '{}' pushed to origin. Next step: create PR at https://github.com/SigmaHQ/sigma/pulls",
             push_branch
         );
-        Ok(PushStatus::Pushed)
+        Ok((PushStatus::Pushed, uncommitted))
     } else {
-        Ok(PushStatus::CommittedOnly)
+        Ok((PushStatus::CommittedOnly, uncommitted))
     }
 }
 

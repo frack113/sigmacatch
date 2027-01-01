@@ -18,7 +18,7 @@ use tracing::{error, info, warn};
 use uuid::Uuid;
 
 use crate::diagnostics::{CycleSample, Monitor};
-use crate::{Pipeline, PushStatus, process_and_generate, upload_regression};
+use crate::{Pipeline, PushStatus, UploadReport, process_and_generate, upload_regression};
 
 /// Generation interval, in both modes.
 pub(crate) const CYCLE: Duration = Duration::from_secs(30);
@@ -174,12 +174,14 @@ impl Upload<'_> {
 }
 
 /// Send `batches` and the batches a previous upload could not send (`unsent`),
-/// through `upload`. A failed upload leaves every batch in `unsent`, so
-/// nothing is lost between two attempts.
+/// through `upload`, which reports through [`UploadReport`]. A failed upload
+/// leaves every batch in `unsent`; a stop requested during an upload leaves
+/// the batches it did not commit there, so nothing is lost between two
+/// attempts.
 pub(crate) fn send_with(
     unsent: &mut Vec<(Uuid, Vec<String>)>,
     batches: Vec<(Uuid, Vec<String>)>,
-    upload: impl FnOnce(&[(Uuid, Vec<String>)]) -> Result<PushStatus>,
+    upload: impl FnOnce(&[(Uuid, Vec<String>)]) -> Result<UploadReport>,
 ) -> Result<PushStatus> {
     let mut pending = std::mem::take(unsent);
     pending.extend(batches);
@@ -187,7 +189,10 @@ pub(crate) fn send_with(
         return Ok(PushStatus::CommittedOnly);
     }
     match upload(&pending) {
-        Ok(status) => Ok(status),
+        Ok((status, uncommitted)) => {
+            *unsent = uncommitted;
+            Ok(status)
+        }
         Err(e) => {
             *unsent = pending;
             Err(e)
