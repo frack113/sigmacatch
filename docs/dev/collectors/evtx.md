@@ -20,7 +20,10 @@ skipped and counted: the records around it are still read, and a warning gives
 the count with the first failure. A file fails — and is skipped with a
 warning — only when none of its records can be read. A file copied while in
 use typically ends with an incomplete chunk, which the parser stops at
-without an error; the records before it are read in full.
+without an error; the records before it are read in full. The file is read
+in steps of 2048 records on a blocking thread and the events of a step are
+sent as soon as it is read: memory holds one step, whatever the size of the
+file, and stop is honoured between two events.
 
 The user-facing semantics (flags, commit/push, dry-run) are in
 [CLI — `--evtx`](../../user/cli.md#-evtx-one-shot-evtx-input-single-run).
