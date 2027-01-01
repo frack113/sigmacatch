@@ -23,7 +23,7 @@ fail() {
 }
 
 [[ "${OC_VERSION}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]] ||
-    fail "version must be a release tag such as v0.12.0, got '${OC_VERSION}'"
+    fail "version must be a release tag such as v0.13.0, got '${OC_VERSION}'"
 
 expected=""
 if [ -n "${OC_SHA256:-}" ]; then

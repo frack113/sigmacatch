@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.13.0] - 202X-XX-XX
+## [0.13.0] - 2027-01-01
 
 ### Added
 
@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `list-rules --coverage` counts committed local regression data in every sample format (`.evtx`, `.log`, `.raw`, `.json`/NDJSON), resolved through `test_cases[].path`, instead of `.evtx` only, so a Linux, eBPF or macOS machine no longer reports covered rules as uncovered; the missing-entry audit stays `list-rules --coverage` (`coverage.rules_without_data`). (#261)
-- Release cycle: the workspace version is 0.13.0; the `regression-check` and `overlap-check` action defaults stay on the latest published release, `v0.12.0`, until 0.13.0 is tagged.
+- Release cycle: the workspace version is 0.13.0, tagged `v0.13.0`; the `regression-check` and `overlap-check` action defaults move to `v0.13.0` with this release.
 - CI: the macOS, Windows, MSRV and stable coverage jobs use a `rust-cache` `shared-key` like the Linux job instead of hashing `Cargo.lock` into the key, so a manifest or lockfile edit restores the previous cache and Cargo rebuilds only the changed crates instead of running cold; the macOS clippy step runs once on arm64; the release workflow builds each Linux and Windows flavour in its own job so the uncached builds run in parallel. (#269)
 
 ### Fixed

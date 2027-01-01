@@ -273,7 +273,7 @@ release that commit belongs to. Inputs:
 Releases up to `v0.10.2` predate the default `::error` annotations and step
 summary (`--github` was opt-in then): with such a tag the action still gates on
 the exit code, but prints the legacy console stream and writes no summary. The
-action's default version is `v0.12.0` and upwards.
+action's default version is `v0.13.0` and upwards.
 
 There is no unverified mode: a binary that fails its check is deleted and the
 step fails.
@@ -303,7 +303,7 @@ chmod +x regressiondata-check
 ./regressiondata-check --path .
 ```
 
-Release tags carry the `v` prefix (`v0.12.0`). Take the digest from the
+Release tags carry the `v` prefix (`v0.13.0`). Take the digest from the
 release's `regressiondata-check.sha256` once, when you pin the version.
 
 ## Performance
