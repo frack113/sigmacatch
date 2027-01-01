@@ -80,7 +80,10 @@ are written as SigmaHQ regression data (pure-Rust EVTX writer — never
 per rule, and pushed to the configured working branch (default
 `sigmacatch/<YYYYMMDD>`) on the configured fork. The run ends when the last
 file is drained: one pass — read, detect, generate, commit/push — with no
-collection loop. A failed final upload exits with a non-zero status.
+collection loop. A failed final upload exits with a non-zero status. A commit or push that fails during a cycle is retried with the
+next upload and by the final flush; data that cannot be sent at all leaves the
+run with a non-zero status and an error naming its rules, the files staying
+on disk.
 
 **Usage:**
 
