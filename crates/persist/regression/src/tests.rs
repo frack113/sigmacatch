@@ -1423,3 +1423,47 @@ fn test_load_all_sorted_and_skips_unusable_info() {
     let reg = SigmahqRegression::new_from_path(tmp.path()).unwrap();
     assert_eq!(reg.len(), 2);
 }
+
+/// The runner's skip set asks the same question as the coverage report, in
+/// the format of its host: an entry with usable data in that format skips
+/// every rule it names, one whose data is only in another format skips none.
+#[test]
+fn test_get_sigma_id_follows_the_host_format_and_counts_every_rule() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = tmp.path().join("regression_data");
+    let dir = base.join("rules/linux/multi");
+    std::fs::create_dir_all(&dir).unwrap();
+    let first = Uuid::new_v4();
+    let second = Uuid::new_v4();
+    let mut info = InfoYml::new(
+        &first,
+        1,
+        "regression_data/rules/linux/multi/audit.log",
+        "tester",
+        "N/A",
+        &TestConfig {
+            test_type: "log".to_string(),
+            provider: "linux-auditd".to_string(),
+        },
+    );
+    info.rules.push(sigma_regression::info::RuleRef {
+        id: second,
+        title: None,
+    });
+    info.save(&dir.join("info.yml")).unwrap();
+    std::fs::write(dir.join("audit.log"), b"audit line\n").unwrap();
+
+    let mut reg = SigmahqRegression::new_from_path(&base).unwrap();
+    reg.set_format(DataFormat::Log);
+    let mut skipped = reg.get_sigma_id();
+    skipped.sort();
+    assert_eq!(skipped, {
+        let mut expected = vec![first, second];
+        expected.sort();
+        expected
+    });
+
+    // On a host that captures EVTX, the same entry is no data to skip on.
+    reg.set_format(DataFormat::Evtx);
+    assert!(reg.get_sigma_id().is_empty());
+}

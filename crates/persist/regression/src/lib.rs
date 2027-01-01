@@ -18,8 +18,8 @@
 
 use sigma_regression::info::InfoYml;
 use sigmacatch_core::regression::{
-    RegressionSink, RegressionSinkFactory, Result, clean_path, data_file_present, load_all,
-    parse_json_stream, resolve_entry_data_file, resolve_entry_data_files,
+    RegressionSink, RegressionSinkFactory, Result, clean_path, entry_has_usable_data, load_all,
+    parse_json_stream, resolve_entry_data_file,
 };
 use sigmacatch_core::types::{Alert, RegressionHeader};
 use std::collections::{HashMap, HashSet};
@@ -194,23 +194,18 @@ impl SigmahqRegression {
         self.entries.get(index).map(|(path, _, _)| path.as_path())
     }
 
-    /// Rule ids with committed regression data (skippable). We only check
-    /// existence and non-empty — deep structural validation is left to
+    /// Rule ids with regression data the runner can skip: every rule an entry
+    /// names when the entry holds usable data in the configured format. The
+    /// same question decides the coverage report, with any format. Only
+    /// existence is checked — deep structural validation is left to
     /// `regressiondata-check`.
     pub fn get_sigma_id(&self) -> Vec<Uuid> {
         self.entries
             .iter()
-            .filter_map(|(info_path, info, _)| {
-                let rule_id = info.rules.first().map(|m| m.id)?;
-                let files = resolve_entry_data_files(info_path, info)?;
-                let usable = !files.is_empty()
-                    && files.iter().all(|data| {
-                        data.extension()
-                            .is_some_and(|ext| ext.eq_ignore_ascii_case(self.format.ext()))
-                            && data_file_present(data)
-                    });
-                usable.then_some(rule_id)
+            .filter(|(info_path, info, _)| {
+                entry_has_usable_data(info_path, info, Some(self.format))
             })
+            .flat_map(|(_, info, _)| info.rules.iter().map(|rule| rule.id).collect::<Vec<Uuid>>())
             .collect()
     }
 

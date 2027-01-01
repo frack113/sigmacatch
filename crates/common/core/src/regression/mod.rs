@@ -69,33 +69,47 @@ pub fn data_file_present(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|m| m.len() > 0)
 }
 
-/// Rule ids with committed, non-empty regression data under `dir`, whatever
-/// the sample format (`.evtx`, `.log`, `.raw`, `.json`/NDJSON).
+/// Whether the entry described by `info` at `info_path` holds usable data.
 ///
-/// The sample is resolved through `test_cases[].path`, exactly as the runner's
-/// skip set does: a committed entry may name it anything, so the `<rule_id>.<ext>`
-/// convention cannot decide coverage. Every rule an entry names counts — the
-/// document may list several.
-pub fn committed_rule_ids(dir: &Path) -> Vec<Uuid> {
-    list_all(dir)
-        .into_iter()
-        .flat_map(|path| {
-            let Some(info) = InfoYml::load(&path).ok() else {
-                return Vec::new();
+/// Every sample the entry declares must be present and non-empty: a
+/// half-written entry is not data. `format` also requires each sample to be
+/// in that format; `None` accepts any format sigmacatch recognises. The sample
+/// is resolved through `test_cases[].path`; an older entry that names its
+/// data only by rule id has the file of the format next to `info.yml`.
+///
+/// The coverage report and the runner's skip set both ask this question:
+/// the report with any format, the runner with the format of its host.
+pub fn entry_has_usable_data(info_path: &Path, info: &InfoYml, format: Option<DataFormat>) -> bool {
+    let Some(samples) = entry_samples(info_path, info, format) else {
+        return false;
+    };
+    !samples.is_empty()
+        && samples.iter().all(|sample| {
+            let in_format = match format {
+                None => is_data_file(sample),
+                Some(format) => sample
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case(format.ext())),
             };
-            let Some(samples) = resolve_entry_data_files(&path, &info) else {
-                return Vec::new();
-            };
-            let usable = !samples.is_empty()
-                && samples
-                    .iter()
-                    .all(|sample| is_data_file(sample) && data_file_present(sample));
-            if !usable {
-                return Vec::new();
-            }
-            info.rules.iter().map(|rule| rule.id).collect()
+            in_format && data_file_present(sample)
         })
+}
+
+/// The rule ids with usable regression data under `dir`: every rule an entry
+/// names when the entry has usable data in `format` (`None`: any format).
+pub fn covered_rule_ids(dir: &Path, format: Option<DataFormat>) -> Vec<Uuid> {
+    load_all(dir)
+        .into_iter()
+        .filter(|(path, info)| entry_has_usable_data(path, info, format))
+        .flat_map(|(_, info)| info.rules.iter().map(|rule| rule.id).collect::<Vec<Uuid>>())
         .collect()
+}
+
+/// Rule ids with committed, non-empty regression data under `dir`, whatever
+/// the sample format (`.evtx`, `.log`, `.raw`, `.json`/NDJSON): what the
+/// coverage report counts. See [`entry_has_usable_data`].
+pub fn committed_rule_ids(dir: &Path) -> Vec<Uuid> {
+    covered_rule_ids(dir, None)
 }
 
 /// True when `path` carries one of the recognised data-file extensions.
@@ -160,11 +174,22 @@ pub fn resolve_declared_path(base: &Path, declared: &str) -> Option<PathBuf> {
 
 /// Every data file of one `info.yml`: the paths declared by its first test case
 /// that resolves all of them, else `<rule_id>.<ext>` next to `info.yml` for a
-/// pre-6471 entry that names its data file only by rule id.
+/// pre-6471 entry that names its data file only by rule id — the file of
+/// `format` when one is asked for, else the first one found.
 ///
 /// A test case with a `path` list yields one entry per declared path; the entry
 /// only counts as present when every file of the list is there.
 pub fn resolve_entry_data_files(info_path: &Path, info: &InfoYml) -> Option<Vec<PathBuf>> {
+    entry_samples(info_path, info, None)
+}
+
+/// The samples of an entry for [`entry_has_usable_data`]; see
+/// [`resolve_entry_data_files`] for how they are resolved.
+fn entry_samples(
+    info_path: &Path,
+    info: &InfoYml,
+    format: Option<DataFormat>,
+) -> Option<Vec<PathBuf>> {
     let dir = info_path.parent()?;
     if let Some(declared) = info.test_cases.iter().find_map(|case| {
         case.path
@@ -175,7 +200,13 @@ pub fn resolve_entry_data_files(info_path: &Path, info: &InfoYml) -> Option<Vec<
     }) {
         return Some(declared);
     }
-    resolve_data_file(dir, &info.rules.first()?.id).map(|path| vec![path])
+    let rule_id = info.rules.first()?.id;
+    match format {
+        Some(format) => Some(vec![
+            dir.join(format!("{rule_id}.{ext}", ext = format.ext())),
+        ]),
+        None => resolve_data_file(dir, &rule_id).map(|path| vec![path]),
+    }
 }
 
 /// First data file of one `info.yml` (see [`resolve_entry_data_files`]).
@@ -351,9 +382,9 @@ fn clean_recursive(dir: &Path, depth: u32) {
 mod tests {
     use super::*;
 
-    /// Coverage follows the declared sample: an entry whose `path` names a file
-    /// other than `<rule_id>.<ext>` still counts, and so does every rule it
-    /// lists. Only a sample of the asked-for format counts.
+    /// Coverage follows the declared sample: an entry whose `path` names files
+    /// other than `<rule_id>.<ext>` counts only once every file of the list is
+    /// there.
     #[test]
     fn committed_ids_need_every_file_of_a_path_list() {
         let tmp = tempfile::tempdir().unwrap();
@@ -474,5 +505,59 @@ mod tests {
         ids.sort();
         assert_eq!(ids.len(), 3, "one id per recognised format: {ids:?}");
         assert!(!ids.contains(&ignored), "a .txt sample is not data");
+    }
+
+    /// One answer per entry for the coverage report (any format) and for the
+    /// runner's skip set (the format of its host): a `.log`-only entry is
+    /// usable data on a Linux host, an `.evtx`-only one on a Windows host, and
+    /// the coverage report counts both.
+    #[test]
+    fn usable_data_follows_the_format_asked_for() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().join("regression_data");
+        let mut ids = Vec::new();
+        for (ext, test_type, provider) in [
+            ("log", "log", "linux-auditd"),
+            ("evtx", "evtx", "Microsoft-Windows-Sysmon"),
+        ] {
+            let dir = base.join("rules").join(ext);
+            std::fs::create_dir_all(&dir).unwrap();
+            let id = Uuid::new_v4();
+            ids.push(id);
+            let info = InfoYml::new(
+                &id,
+                1,
+                &format!("regression_data/rules/{ext}/capture.{ext}"),
+                "tester",
+                "N/A",
+                &sigma_regression::info::TestConfig {
+                    test_type: test_type.to_string(),
+                    provider: provider.to_string(),
+                },
+            );
+            info.save(&dir.join("info.yml")).unwrap();
+            std::fs::write(dir.join(format!("capture.{ext}")), b"data").unwrap();
+        }
+        let [log, evtx] = [ids[0], ids[1]];
+        // Entries are walked in path order: `rules/evtx` before `rules/log`.
+        assert_eq!(committed_rule_ids(&base), vec![evtx, log]);
+        assert_eq!(covered_rule_ids(&base, Some(DataFormat::Log)), vec![log]);
+        assert_eq!(covered_rule_ids(&base, Some(DataFormat::Evtx)), vec![evtx]);
+        assert!(covered_rule_ids(&base, Some(DataFormat::Json)).is_empty());
+
+        // A sample of another format is no data for the host, even present.
+        let dir = base.join("rules").join("evtx");
+        std::fs::copy(dir.join("capture.evtx"), dir.join(format!("{log}.evtx"))).unwrap();
+        let log_dir = base.join("rules").join("log");
+        let log_info = InfoYml::load(&log_dir.join("info.yml")).unwrap();
+        assert!(
+            !entry_has_usable_data(&log_dir.join("info.yml"), &log_info, Some(DataFormat::Evtx)),
+            "a pre-6471 entry is asked for the file of its host format"
+        );
+        assert!(entry_has_usable_data(
+            &log_dir.join("info.yml"),
+            &log_info,
+            None
+        ));
     }
 }
