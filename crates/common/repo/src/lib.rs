@@ -110,6 +110,19 @@ pub enum RepoError {
 /// Crate-local result alias over [`RepoError`].
 pub type Result<T> = std::result::Result<T, RepoError>;
 
+/// What [`SigmaRepo::upload_rule_batches`] did with the batches it was given.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct UploadOutcome {
+    /// The commits of the upload were pushed to the fork by the call: contrib
+    /// is enabled, at least one commit was made and the push succeeded. Only
+    /// then is the branch on the remote.
+    pub pushed: bool,
+    /// The batches that were not committed, because a stop was requested once
+    /// the first commit was made. Their files are on disk; the caller sends
+    /// them again, with or without a new stop request.
+    pub uncommitted: Vec<(Uuid, Vec<String>)>,
+}
+
 /// High-level Sigma repository manager — the single entry point.
 #[derive(Debug)]
 pub struct SigmaRepo {
@@ -863,26 +876,29 @@ impl SigmaRepo {
     ///
     /// `should_abort` is polled before each rule commit after the first (Ctrl+C
     /// during a large batch must not block shutdown behind a long commit/push
-    /// sequence; the first rule still lands). On
-    /// abort the already-made commits are kept — the local branch is strictly
-    /// ahead of the remote, so a later run can still push them — and the
-    /// remaining rules are left for the next cycle.
+    /// sequence; the first rule still lands). On a stop the rules that were not
+    /// committed are returned in [`UploadOutcome::uncommitted`] for the caller
+    /// to send again, and the upload still ends the way a complete one does:
+    /// the commits that were made are pushed when contrib is enabled. A stop
+    /// never leaves a commit unpushed behind an `Ok` return, and a push that
+    /// fails rolls the whole batch back like any other failure.
     pub fn upload_rule_batches(
         &self,
         batches: Vec<(Uuid, Vec<String>)>,
         should_abort: &dyn Fn() -> bool,
-    ) -> Result<()> {
+    ) -> Result<UploadOutcome> {
         if self.offline {
             info!(
                 "Offline mode — skipping {} rule commit(s) (data left on disk)",
                 batches.len()
             );
-            return Ok(());
+            return Ok(UploadOutcome::default());
         }
         let pre_oid = self.working_branch_oid()?;
         let mut committed = 0;
+        let mut uncommitted = Vec::new();
 
-        for (rule_id, files) in &batches {
+        for (index, (rule_id, files)) in batches.iter().enumerate() {
             if files.is_empty() {
                 info!("Skipping empty batch for rule {}", rule_id);
                 continue;
@@ -890,10 +906,16 @@ impl SigmaRepo {
             if committed > 0 && should_abort() {
                 warn!(
                     "Shutdown requested — stopping after {committed}/{} rule commit(s); \
-                     remaining rules and push are deferred to the next cycle",
+                     the remaining rules are not committed and are sent again by the caller",
                     batches.len()
                 );
-                return Ok(());
+                uncommitted.extend(
+                    batches[index..]
+                        .iter()
+                        .filter(|(_, files)| !files.is_empty())
+                        .cloned(),
+                );
+                break;
             }
             let message = format!("🧪 test: add regression data for rule {}", rule_id);
             if let Err(e) = self.git_commit_files(files.clone(), message) {
@@ -910,7 +932,10 @@ impl SigmaRepo {
 
         if committed == 0 {
             info!("Nothing to commit — skipping push");
-            return Ok(());
+            return Ok(UploadOutcome {
+                pushed: false,
+                uncommitted,
+            });
         }
 
         if !self.contrib {
@@ -918,7 +943,10 @@ impl SigmaRepo {
                 "Contrib disabled — {} commit(s) kept local (no push)",
                 committed
             );
-            return Ok(());
+            return Ok(UploadOutcome {
+                pushed: false,
+                uncommitted,
+            });
         }
 
         if let Err(e) = self.push() {
@@ -935,7 +963,10 @@ impl SigmaRepo {
             committed,
             batches.len()
         );
-        Ok(())
+        Ok(UploadOutcome {
+            pushed: true,
+            uncommitted,
+        })
     }
 
     /// Push the working branch to the fork remote (falling back to `origin`).
