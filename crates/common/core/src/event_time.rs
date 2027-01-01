@@ -10,7 +10,8 @@
 //! [`Event::event_time_or_fallback`] for sources whose line carries no readable
 //! date (RFC3164 syslog).
 
-use std::sync::OnceLock;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::Value;
 use time::format_description::well_known::Rfc3339;
@@ -44,10 +45,14 @@ impl Event {
     /// If the reconstructed time would be more than one day ahead of the
     /// reference, the previous year is used (the Dec 31 → Jan 1 rollover).
     ///
+    /// The local offset is the one in force at `reference_secs`, so a run
+    /// that crosses a daylight-saving change reads the lines on each side of
+    /// it with the offset of their own time.
+    ///
     /// When even that fails, the reference time itself is returned, so the
     /// engine always receives a timestamp.
     pub fn event_time_or_fallback(&self, reference_secs: i64) -> i64 {
-        self.event_time_or_fallback_at(reference_secs, local_offset())
+        self.event_time_or_fallback_at(reference_secs, local_offset_at(reference_secs))
     }
 
     /// Replay variant of [`Self::event_time_or_fallback`]: a dateless line is
@@ -249,28 +254,120 @@ fn reconstruct_syslog_time_at(raw: &[u8], reference_secs: i64, offset: UtcOffset
     }
 }
 
-static LOCAL_OFFSET: OnceLock<UtcOffset> = OnceLock::new();
+/// Seconds in the UTC hour an [`OffsetCache`] entry covers.
+const SECS_PER_HOUR: i64 = 3_600;
 
-/// Resolve the host's local UTC offset once and keep it for the process.
+/// The host's offset at an instant, in Unix seconds.
+fn system_local_offset(unix_secs: i64) -> Option<UtcOffset> {
+    let instant = OffsetDateTime::from_unix_timestamp(unix_secs).ok()?;
+    UtcOffset::local_offset_at(instant).ok()
+}
+
+static LOCAL_OFFSET: OffsetCache<fn(i64) -> Option<UtcOffset>> =
+    OffsetCache::new(system_local_offset);
+
+/// Resolve the host's local UTC offset at start-up and warm the cache.
 ///
-/// Call it from `main` before any thread starts: on Unix the `time` crate
-/// refuses to read the local offset from a multi-threaded process, and the
-/// UTC fallback would shift every dateless syslog line by the host offset.
+/// The lookup is repeated per event afterwards (see [`local_offset_at`]), so
+/// the value returned here is the one in force now and nothing more: call it
+/// from `main` to have an unavailable offset reported at start rather than
+/// at the first dateless syslog line.
 pub fn init_local_offset() -> UtcOffset {
     local_offset()
 }
 
-/// The host's local UTC offset, resolved once (see [`init_local_offset`]).
+/// The host's local UTC offset at the current instant (see [`local_offset_at`]).
 pub fn local_offset() -> UtcOffset {
-    *LOCAL_OFFSET.get_or_init(|| {
-        UtcOffset::current_local_offset().unwrap_or_else(|_| {
-            tracing::warn!(
-                "local UTC offset unavailable (process already multi-threaded?) — dateless \
-                 syslog lines are read as UTC"
-            );
-            UtcOffset::UTC
-        })
-    })
+    local_offset_at(OffsetDateTime::now_utc().unix_timestamp())
+}
+
+/// The host's local UTC offset in force at `unix_secs` (Unix seconds).
+///
+/// A daylight-saving change alters the offset mid-run, so a dateless RFC3164
+/// syslog line is read with the offset of the reference instant it is
+/// reconstructed against, never with one remembered from start-up. The
+/// system lookup is memoised per UTC hour and only for an hour of constant
+/// offset ([`OffsetCache`]). `UtcOffset::UTC` when the host cannot tell.
+pub fn local_offset_at(unix_secs: i64) -> UtcOffset {
+    LOCAL_OFFSET.at(unix_secs)
+}
+
+/// A UTC hour in which the lookup answered the same offset at both ends.
+struct SteadyHour {
+    /// First second of the hour.
+    start_secs: i64,
+    offset: UtcOffset,
+}
+
+/// Offset lookup of a time zone, memoised per UTC hour.
+///
+/// A host offset changes at a clock change (daylight saving), so an entry
+/// never outlives the hour it was probed for. Within one hour the offset is
+/// constant when the lookup agrees on both of its end seconds: a change
+/// between two consecutive UTC hours is thus caught at the next hour, and an
+/// hour that holds the change gives two different answers and is never
+/// memoised — each instant of it is looked up on its own. This keeps the
+/// hot path off the system lookup and stays exact at every whole second: a
+/// zone changes its offset at most once within a UTC hour (the transitions of
+/// a time zone are whole seconds apart by days at the least).
+///
+/// A failed lookup is not memoised either: the UTC fallback is returned and
+/// warned about once, and the next instant asks the system again.
+struct OffsetCache<P: Fn(i64) -> Option<UtcOffset>> {
+    lookup: P,
+    steady_hour: Mutex<Option<SteadyHour>>,
+    warned: AtomicBool,
+}
+
+impl<P: Fn(i64) -> Option<UtcOffset>> OffsetCache<P> {
+    const fn new(lookup: P) -> Self {
+        Self {
+            lookup,
+            steady_hour: Mutex::new(None),
+            warned: AtomicBool::new(false),
+        }
+    }
+
+    /// The offset in force at `unix_secs`.
+    fn at(&self, unix_secs: i64) -> UtcOffset {
+        let hour = unix_secs.div_euclid(SECS_PER_HOUR) * SECS_PER_HOUR;
+        if let Some(offset) = self.cached_offset(hour) {
+            return offset;
+        }
+        let offset = self.lookup_or_utc(unix_secs);
+        if let Some(last) = hour.checked_add(SECS_PER_HOUR - 1)
+            && let Some(start) = (self.lookup)(hour)
+            && let Some(end) = (self.lookup)(last)
+            && start == end
+            && let Ok(mut steady) = self.steady_hour.lock()
+        {
+            *steady = Some(SteadyHour {
+                start_secs: hour,
+                offset: start,
+            });
+        }
+        offset
+    }
+
+    /// The memoised offset of `hour`, when it is the probed hour.
+    fn cached_offset(&self, hour: i64) -> Option<UtcOffset> {
+        let steady = self.steady_hour.lock().ok()?;
+        steady
+            .as_ref()
+            .filter(|steady| steady.start_secs == hour)
+            .map(|steady| steady.offset)
+    }
+
+    fn lookup_or_utc(&self, unix_secs: i64) -> UtcOffset {
+        (self.lookup)(unix_secs).unwrap_or_else(|| self.utc_fallback())
+    }
+
+    fn utc_fallback(&self) -> UtcOffset {
+        if !self.warned.swap(true, Ordering::Relaxed) {
+            tracing::warn!("local UTC offset unavailable — dateless syslog lines are read as UTC");
+        }
+        UtcOffset::UTC
+    }
 }
 
 fn month_from_abbrev(abbrev: &str) -> Option<Month> {
@@ -295,6 +392,7 @@ fn month_from_abbrev(abbrev: &str) -> Option<Month> {
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn event(raw: Value, raw_bytes: Vec<u8>) -> Event {
         Event::new(raw.clone(), raw, raw_bytes)
@@ -378,9 +476,8 @@ mod tests {
         let e = event(json!({ "program": "sshd" }), raw_line);
         assert_eq!(e.event_time(), None);
 
-        let offset = local_offset();
-        // Reference is 2026-12-19 12:00:00 UTC: after the line's 10:30:16.
         let reference = OffsetDateTime::from_unix_timestamp(1_797_678_000).unwrap();
+        let offset = local_offset_at(reference.unix_timestamp());
         let got = e.event_time_or_fallback(reference.unix_timestamp());
         let expected = PrimitiveDateTime::new(
             Date::from_calendar_date(reference.to_offset(offset).year(), Month::December, 19)
@@ -397,7 +494,13 @@ mod tests {
     fn syslog_rollover_uses_the_previous_year() {
         let raw_line = b"Dec 31 23:59:59 host sshd[1]: hello\n".to_vec();
         let e = event(json!({}), raw_line);
-        let offset = local_offset();
+        let reference = PrimitiveDateTime::new(
+            Date::from_calendar_date(2027, Month::January, 2).unwrap(),
+            Time::from_hms(0, 0, 0).unwrap(),
+        )
+        .assume_utc()
+        .unix_timestamp();
+        let offset = local_offset_at(reference);
         let jan_ref = PrimitiveDateTime::new(
             Date::from_calendar_date(2027, Month::January, 2).unwrap(),
             Time::from_hms(0, 0, 0).unwrap(),
@@ -420,13 +523,13 @@ mod tests {
     fn syslog_feb_29_in_a_non_leap_reference_year_uses_the_previous_year() {
         let raw_line = b"Feb 29 12:00:00 host sshd[1]: hello\n".to_vec();
         let e = event(json!({}), raw_line);
-        let offset = local_offset();
         let reference = PrimitiveDateTime::new(
             Date::from_calendar_date(2029, Month::January, 10).unwrap(),
             Time::from_hms(0, 0, 0).unwrap(),
         )
-        .assume_offset(offset)
+        .assume_utc()
         .unix_timestamp();
+        let offset = local_offset_at(reference);
         let expected = PrimitiveDateTime::new(
             Date::from_calendar_date(2028, Month::February, 29).unwrap(),
             Time::from_hms(12, 0, 0).unwrap(),
@@ -466,5 +569,146 @@ mod tests {
     fn non_ascii_timestamp_string_does_not_panic() {
         assert_eq!(parse_time_str("éaaaaa"), None);
         assert_eq!(parse_time_str("2026-11-21 10:00:00 éé"), None);
+    }
+    fn winter() -> UtcOffset {
+        UtcOffset::from_hms(1, 0, 0).unwrap()
+    }
+
+    fn summer() -> UtcOffset {
+        UtcOffset::from_hms(2, 0, 0).unwrap()
+    }
+
+    /// A zone on UTC+1 that moves to UTC+2 at `change_secs`, like a zone at
+    /// a daylight-saving start; every lookup is counted in `lookups`.
+    fn summer_time_zone(
+        change_secs: i64,
+        lookups: &'static AtomicUsize,
+    ) -> impl Fn(i64) -> Option<UtcOffset> {
+        move |secs| {
+            lookups.fetch_add(1, Ordering::Relaxed);
+            Some(if secs < change_secs {
+                winter()
+            } else {
+                summer()
+            })
+        }
+    }
+
+    fn lookups(counter: &AtomicUsize) -> usize {
+        counter.load(Ordering::Relaxed)
+    }
+
+    /// 2027-03-28 `hour`:`minute` UTC, in Unix seconds.
+    fn that_day(hour: u8, minute: u8) -> i64 {
+        PrimitiveDateTime::new(
+            Date::from_calendar_date(2027, Month::March, 28).unwrap(),
+            Time::from_hms(hour, minute, 0).unwrap(),
+        )
+        .assume_utc()
+        .unix_timestamp()
+    }
+
+    /// A run that crosses a clock change reads each instant with the offset
+    /// in force at that instant: an offset found before the change is not
+    /// reused afterwards, and one found after it does not leak to the past.
+    #[test]
+    fn offset_follows_a_clock_change() {
+        static LOOKUPS: AtomicUsize = AtomicUsize::new(0);
+        let change = that_day(1, 0);
+        let cache = OffsetCache::new(summer_time_zone(change, &LOOKUPS));
+        // The reference of a live run is the wall clock: it only moves on.
+        assert_eq!(cache.at(change - 3_600 * 20), winter());
+        assert_eq!(cache.at(change - 60), winter());
+        assert_eq!(cache.at(change - 1), winter());
+        assert_eq!(cache.at(change), summer());
+        assert_eq!(cache.at(change + 60), summer());
+        assert_eq!(cache.at(change + 3_600 * 5), summer());
+        // Four memoised hours cost three lookups each (the event's instant
+        // and the two ends of its hour); the two repeats cost none.
+        assert_eq!(lookups(&LOOKUPS), 4 * 3);
+    }
+
+    /// A change that falls inside a UTC hour (a zone on a half-hour offset
+    /// changes at a half-hour UTC): the instants on each side of it, inside
+    /// that hour, keep their own offset whichever order they come in.
+    #[test]
+    fn clock_change_inside_an_hour_is_not_memoised() {
+        static LOOKUPS: AtomicUsize = AtomicUsize::new(0);
+        let change = that_day(1, 30);
+        let cache = OffsetCache::new(summer_time_zone(change, &LOOKUPS));
+        assert_eq!(cache.at(change - 1), winter());
+        assert_eq!(cache.at(change), summer());
+        assert_eq!(cache.at(change - 1), winter());
+        assert_eq!(cache.at(change + 1), summer());
+        // The hour of the change gives two different answers at its ends:
+        // nothing of it is memoised, so each of its instants costs three
+        // lookups again.
+        assert_eq!(lookups(&LOOKUPS), 4 * 3);
+    }
+
+    /// The system lookup runs for the end seconds of an hour, not for every
+    /// event of that hour.
+    #[test]
+    fn steady_hour_is_looked_up_at_its_ends_only() {
+        static LOOKUPS: AtomicUsize = AtomicUsize::new(0);
+        let cache = OffsetCache::new(summer_time_zone(i64::MAX, &LOOKUPS));
+        let hour = that_day(12, 0);
+        for secs in (hour..hour + 3_600).step_by(7) {
+            assert_eq!(cache.at(secs), winter());
+        }
+        // The first event's instant, then both ends of its hour; nothing more.
+        assert_eq!(lookups(&LOOKUPS), 3);
+    }
+
+    /// An offset the host could not tell is not remembered: the fallback is
+    /// UTC, and a later instant asks the system again.
+    #[test]
+    fn unavailable_offset_is_not_memoised() {
+        static LOOKUPS: AtomicUsize = AtomicUsize::new(0);
+        let zone = |secs: i64| {
+            LOOKUPS.fetch_add(1, Ordering::Relaxed);
+            (secs > 0).then(winter)
+        };
+        let cache = OffsetCache::new(zone);
+        assert_eq!(cache.at(0), UtcOffset::UTC);
+        assert_eq!(cache.at(0), UtcOffset::UTC);
+        assert_eq!(cache.at(1), winter());
+        // An hour whose first second has no offset is not memoised: the
+        // second after is asked for again.
+        assert_eq!(cache.at(2), winter());
+        // Second 0 never has an offset, so no hour is memoised: every call
+        // asks again (the event's instant, then the first second of the hour).
+        assert_eq!(lookups(&LOOKUPS), 2 + 2 + 2 + 2);
+    }
+
+    /// The system lookup answers from a worker thread: the live runner
+    /// resolves the offset per event, after its collector threads started.
+    #[test]
+    fn system_offset_is_resolved_after_threads_started() {
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    let now = OffsetDateTime::now_utc().unix_timestamp();
+                    assert!(system_local_offset(now).is_some());
+                });
+            }
+        });
+    }
+
+    /// A syslog line read before a clock change and the same line read after
+    /// it are placed with the offset of their own reference time.
+    #[test]
+    fn syslog_line_follows_the_offset_of_its_reference() {
+        static LOOKUPS: AtomicUsize = AtomicUsize::new(0);
+        let change = that_day(1, 0);
+        let cache = OffsetCache::new(summer_time_zone(change, &LOOKUPS));
+        // Local 04:30:16 on the day of the change.
+        let e = event(json!({}), b"Mar 28 04:30:16 host sshd[1]: hello\n".to_vec());
+        // An hour before the change the line is at 03:30:16 UTC (UTC+1); an
+        // hour after it, at 02:30:16 UTC (UTC+2).
+        let before = e.event_time_or_fallback_at(change - 3_600, cache.at(change - 3_600));
+        let after = e.event_time_or_fallback_at(change + 3_600, cache.at(change + 3_600));
+        assert_eq!(before, that_day(3, 30) + 16);
+        assert_eq!(after, that_day(2, 30) + 16);
     }
 }
