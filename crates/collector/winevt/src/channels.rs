@@ -215,22 +215,18 @@ impl EventCollector {
                         let _ = EvtClose(h);
                     }
                 }
-                query_wide = new_query;
-                match Self::evt_query(&channel_wide, &query_wide) {
-                    Ok(h) => {
-                        query_handle = Some(h);
+                if let Err(e) = bind_query(&mut query_wide, &mut query_handle, new_query, |q| {
+                    Self::evt_query(&channel_wide, q)
+                }) {
+                    if Self::is_channel_not_found(&e) {
+                        tracing::error!(
+                            "Channel '{channel}' not found — excluding permanently (role/service not installed)"
+                        );
+                        return Err("channel not found".to_string());
                     }
-                    Err(e) => {
-                        if Self::is_channel_not_found(&e) {
-                            tracing::error!(
-                                "Channel '{channel}' not found — excluding permanently (role/service not installed)"
-                            );
-                            return Err("channel not found".to_string());
-                        }
-                        tracing::warn!("EvtQuery failed for channel '{channel}': {e}");
-                        std::thread::sleep(std::time::Duration::from_millis(ERROR_BACKOFF_MS));
-                        continue;
-                    }
+                    tracing::warn!("EvtQuery failed for channel '{channel}': {e}");
+                    std::thread::sleep(std::time::Duration::from_millis(ERROR_BACKOFF_MS));
+                    continue;
                 }
             }
 
@@ -458,7 +454,7 @@ impl EventCollector {
     /// Extract the event record id directly from the raw rendered XML as a
     /// fallback when the structured parse did not carry it (avoids re-fetching
     /// duplicates on the next incremental query).
-    #[cfg(windows)]
+    #[cfg_attr(not(windows), allow(dead_code))]
     fn extract_record_id_from_raw(raw: &[u8]) -> Option<u64> {
         const MARKER: &str = "<EventRecordID>";
         const END: &str = "</EventRecordID>";
@@ -636,8 +632,8 @@ impl EventCollector {
 
         // Fast path: render succeeded in one pass.
         if result.is_ok() && bytes_used > 0 {
-            let rid = Self::record_id_in_xml(&buffer, bytes_used);
-            return Some((Self::parse_rendered_xml(&buffer, bytes_used), rid));
+            let xml = Self::rendered_text(&buffer, bytes_used);
+            return Some(Self::read_rendered_xml(&xml));
         }
 
         // Slow path: buffer too small — reallocate to the exact size the API
@@ -673,8 +669,8 @@ impl EventCollector {
             return None;
         }
 
-        let rid = Self::record_id_in_xml(&buffer, bytes_used);
-        Some((Self::parse_rendered_xml(&buffer, bytes_used), rid))
+        let xml = Self::rendered_text(&buffer, bytes_used);
+        Some(Self::read_rendered_xml(&xml))
     }
 
     /// The UTF-16LE buffer produced by `EvtRender` as text.
@@ -692,19 +688,12 @@ impl EventCollector {
         String::from_utf16_lossy(&units)
     }
 
-    /// Parse the UTF-16LE buffer produced by `EvtRender` into an `Event`.
-    #[cfg(windows)]
-    fn parse_rendered_xml(buffer: &[u8], bytes_used: u32) -> Option<Event> {
-        let xml_str = Self::rendered_text(buffer, bytes_used);
-        Event::from_xml_injected(&xml_str, "windows", None).ok()
-    }
-
-    /// The record id of a rendered event, read from the XML whatever the
-    /// parse of the rest gives.
-    #[cfg(windows)]
-    fn record_id_in_xml(buffer: &[u8], bytes_used: u32) -> Option<u64> {
-        let xml_str = Self::rendered_text(buffer, bytes_used);
-        Self::extract_record_id_from_raw(xml_str.as_bytes())
+    /// The parsed event and the record id of one rendered XML text.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    fn read_rendered_xml(xml: &str) -> (Option<Event>, Option<u64>) {
+        let record_id = Self::extract_record_id_from_raw(xml.as_bytes());
+        let event = Event::from_xml_injected(xml, "windows", None).ok();
+        (event, record_id)
     }
 
     /// Non-Windows stub: continuous collection is a no-op.
@@ -738,6 +727,27 @@ fn str_to_wide(s: &str) -> Vec<u16> {
     let mut v: Vec<u16> = s.encode_utf16().collect();
     v.push(0);
     v
+}
+
+/// Bind a fresh query to a channel: `open` issues `new_query`, and the
+/// XPath and its handle are recorded only when it succeeds (#304).
+///
+/// The collector re-queries when the XPath it wants differs from the one
+/// recorded here. Recording the XPath of a failed query would make the next
+/// cycle believe the query is already bound, and the channel would deliver
+/// nothing more for the rest of the run. On failure the previous pair stays,
+/// so the next cycle issues the new query again.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn bind_query<T, E>(
+    bound_query: &mut Vec<u16>,
+    handle: &mut Option<T>,
+    new_query: Vec<u16>,
+    open: impl FnOnce(&[u16]) -> Result<T, E>,
+) -> Result<(), E> {
+    let new_handle = open(&new_query)?;
+    *handle = Some(new_handle);
+    *bound_query = new_query;
+    Ok(())
 }
 
 /// Decide whether an idle channel needs its record-id cursor reset.
@@ -792,5 +802,63 @@ mod tests {
         assert!(all_channels_failed(2, vec!["a: gone".to_string()]).is_none());
         assert!(all_channels_failed(2, Vec::new()).is_none());
         assert!(all_channels_failed(0, Vec::new()).is_none());
+    }
+
+    #[test]
+    fn test_a_failed_query_is_issued_again_on_the_next_cycle() {
+        let mut bound_query = Vec::new();
+        let mut handle = None;
+        let xpath: Vec<u16> = "*".encode_utf16().chain([0]).collect();
+
+        // The first query fails: nothing is recorded, so the collector
+        // still sees a query to issue on the next cycle.
+        let failure = bind_query(&mut bound_query, &mut handle, xpath.clone(), |_| {
+            Err::<u32, _>("service busy")
+        });
+        assert_eq!(failure, Err("service busy"));
+        assert!(bound_query.is_empty());
+        assert!(handle.is_none());
+        assert_ne!(xpath, bound_query, "the next cycle must issue the query");
+
+        // The second one succeeds and is recorded: the same query is not
+        // issued again.
+        bind_query(&mut bound_query, &mut handle, xpath.clone(), |_| {
+            Ok::<u32, ()>(7)
+        })
+        .expect("the query succeeds");
+        assert_eq!(bound_query, xpath);
+        assert_eq!(handle, Some(7));
+    }
+
+    #[test]
+    fn test_a_failed_rebind_keeps_the_previous_binding() {
+        let first: Vec<u16> = "*".encode_utf16().chain([0]).collect();
+        let next: Vec<u16> = "*[System[EventRecordID > 5]]"
+            .encode_utf16()
+            .chain([0])
+            .collect();
+        let mut bound_query = Vec::new();
+        let mut handle = None;
+        bind_query(&mut bound_query, &mut handle, first.clone(), |_| {
+            Ok::<u32, ()>(1)
+        })
+        .expect("the first query succeeds");
+
+        // The rebind fails: the wanted query is not the recorded one, so
+        // it is issued again.
+        let failure = bind_query(&mut bound_query, &mut handle, next.clone(), |_| {
+            Err::<u32, _>("service busy")
+        });
+        assert_eq!(failure, Err("service busy"));
+        assert_eq!(bound_query, first);
+        assert_ne!(next, bound_query);
+    }
+
+    #[test]
+    fn test_the_record_id_is_read_from_an_unparsable_event() {
+        let xml = "<Event><System><EventRecordID>41</EventRecordID></System><broken>";
+        let (event, record_id) = EventCollector::read_rendered_xml(xml);
+        assert_eq!(record_id, Some(41));
+        assert!(event.is_none(), "the event does not parse");
     }
 }
