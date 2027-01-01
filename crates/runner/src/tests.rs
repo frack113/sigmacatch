@@ -524,8 +524,9 @@ fn zero_rules_loaded_names_the_real_cause() {
         ..LoadStats::default()
     };
     assert!(ensure_rules_loaded(&config, &loaded, 0).is_ok());
-/// A batch whose upload failed is sent again with the next upload, together
+}
 
+/// A batch whose upload failed is sent again with the next upload, together
 /// with the new batches; a second failure keeps everything, and a successful
 /// upload clears it.
 #[test]
