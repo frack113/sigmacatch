@@ -305,6 +305,12 @@ correlation:
         batches.is_empty(),
         "correlation files must be excluded from the PR batches"
     );
+    assert_eq!(
+        generation.local_files,
+        ["info.yml".to_string()],
+        "the correlation files are handed out to be kept on disk (issue #316)"
+    );
+    assert_eq!(generation.outcome.files_written, 1);
     assert!(pipeline.rules.correlations().is_empty());
     assert!(!pipeline.engine.is_locked_rule(&base_id));
     assert!(!pipeline.engine.is_locked_rule(&corr_id));
