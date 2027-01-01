@@ -317,6 +317,7 @@ pub async fn run_with_cli<C: CollectorKind>(
         &mut upload,
         kind.propagate_final_flush_error(),
         &mut monitor,
+        driven.failure.as_deref(),
     )
     .await?;
     if let Some(error) = driven.collector_error {
@@ -412,24 +413,50 @@ fn load_rules(
         stats.network_rules_out_of_scope,
     );
 
-    ensure_rules_loaded(config, stats)?;
+    ensure_rules_loaded(config, stats, existing.len())?;
     let stats = stats.clone();
     Ok((rules, stats))
 }
 
-/// Fail when the filters left no rule to capture.
-fn ensure_rules_loaded(config: &Config, stats: &LoadStats) -> Result<()> {
-    if stats.rules_loaded == 0 {
+/// Fail when no rule is left to capture, naming the real cause: the rules
+/// that already have regression data (`skipped_existing`), the filters, or
+/// both.
+fn ensure_rules_loaded(config: &Config, stats: &LoadStats, skipped_existing: usize) -> Result<()> {
+    if stats.rules_loaded > 0 {
+        return Ok(());
+    }
+    let filters = format!(
+        "filter config (product={}, min_status={:?}, min_level={:?}, author={:?})",
+        config.filter.product,
+        config.filter.min_status,
+        config.filter.min_level,
+        config.filter.author,
+    );
+    let candidates = stats.rules_total_candidate;
+    if candidates == 0 {
+        if skipped_existing == 0 {
+            anyhow::bail!(
+                "0 rules loaded — no rule was found under git.sigma_repo_path {}. \
+                 Check the path, or run without --offline to clone the SigmaHQ repository.",
+                config.git.sigma_repo_path,
+            );
+        }
         anyhow::bail!(
-            "0 rules loaded — the filter config (product={}, min_status={:?}, min_level={:?}, author={:?}) is too restrictive. \
-             Adjust filter.* filters in config.yaml or load rules with matching metadata.",
-            config.filter.product,
-            config.filter.min_status,
-            config.filter.min_level,
-            config.filter.author,
+            "0 rules loaded — all {skipped_existing} rule(s) were skipped because they already have \
+             regression data. Run with --all-rules to capture them again."
         );
     }
-    Ok(())
+    if skipped_existing == 0 {
+        anyhow::bail!(
+            "0 rules loaded — the {filters} is too restrictive: all {candidates} rule(s) were \
+             filtered out. Adjust filter.* in config.yaml or load rules with matching metadata."
+        );
+    }
+    anyhow::bail!(
+        "0 rules loaded — {skipped_existing} rule(s) were skipped because they already have regression \
+         data, and the {filters} rejected the {candidates} other(s). Run with --all-rules for the \
+         former, adjust filter.* in config.yaml for the latter."
+    );
 }
 
 /// Correlation-loading limits derived from the `regression` config section.
@@ -469,7 +496,7 @@ fn run_dry(config: &Config) -> Result<()> {
     )?;
     let rules = rules.filter(config.filter.clone());
     let stats = rules.stats();
-    ensure_rules_loaded(config, stats)?;
+    ensure_rules_loaded(config, stats, 0)?;
 
     // Honour the HIR cache like the real run path does, so a dry-run exercises
     // the cache instead of always recompiling. A cache that loads cleanly is

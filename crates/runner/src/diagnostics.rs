@@ -76,7 +76,9 @@ pub struct CycleOutcome {
     pub files_written: usize,
 }
 
-/// Numbers of one generation cycle, handed to [`Monitor::record`].
+/// Numbers of one generation cycle, handed to [`Monitor::record`]; all zero
+/// for a run that never completed one.
+#[derive(Debug, Default, Clone, Copy)]
 pub(crate) struct CycleSample {
     /// Wall time the generation task took, in milliseconds.
     pub generation_ms: u64,
@@ -196,8 +198,15 @@ impl Monitor {
     }
 
     /// Write one `cycle` object, or the `final` one after the final flush, and
-    /// warn about a source that starts reporting losses.
-    pub(crate) fn record(&mut self, final_record: bool, sample: &CycleSample) -> Result<()> {
+    /// warn about a source that starts reporting losses. `failure`, when
+    /// given, is reported by the record: the run ends with an error and what it
+    /// holds is incomplete.
+    pub(crate) fn record(
+        &mut self,
+        final_record: bool,
+        sample: &CycleSample,
+        failure: Option<&str>,
+    ) -> Result<()> {
         self.records += 1;
         let record = self.records;
         let cost = process_cost();
@@ -207,7 +216,7 @@ impl Monitor {
             .map(|source| source_json(source.name, source.counters.as_deref()))
             .collect();
         if let Some(file) = self.file.as_mut() {
-            let object = json!({
+            let mut object = json!({
                 "schema": SCHEMA,
                 "kind": if final_record { "final" } else { "cycle" },
                 "cycle": record,
@@ -235,6 +244,9 @@ impl Monitor {
                 },
                 "sources": sources,
             });
+            if let Some(failure) = failure {
+                object["failure"] = json!(failure);
+            }
             write_record(file, &object)?;
         }
         for message in self.take_loss_warnings() {
@@ -446,8 +458,8 @@ mod tests {
         monitor.event_received();
         monitor.event_received();
         monitor.event_dropped();
-        monitor.record(false, &sample()).unwrap();
-        monitor.record(true, &sample()).unwrap();
+        monitor.record(false, &sample(), None).unwrap();
+        monitor.record(true, &sample(), None).unwrap();
 
         let content = std::fs::read_to_string(&path).unwrap();
         let lines: Vec<Value> = content

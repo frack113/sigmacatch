@@ -158,6 +158,9 @@ pub(crate) struct Driven {
     pub(crate) pipeline: Option<Pipeline>,
     /// The collector's error when it ended mid-run.
     pub(crate) collector_error: Option<ProducerError>,
+    /// Why a generation task failed, when one panicked: the pipeline is
+    /// then gone, and the run ends with an error.
+    pub(crate) failure: Option<String>,
 }
 
 /// Loop options: capture mode and optional cycle bound.
@@ -173,7 +176,7 @@ pub(crate) struct LoopOptions {
 /// shutdown, the end of a one-shot input, `max_runs` cycles, a generation
 /// panic or, in live mode, a collector failure. Every cycle is recorded in
 /// `monitor` (counters, source losses) and one more record is written by
-/// [`final_flush`] — unless a generation panic left no pipeline for it.
+/// [`final_flush`], which reports a generation failure in it when there was one.
 pub(crate) async fn drive(
     options: LoopOptions,
     pipeline: Pipeline,
@@ -200,6 +203,7 @@ pub(crate) async fn drive(
     let mut runs: u32 = 0;
     let mut dropped_while_generating = 0u64;
     let mut collector_error = None;
+    let mut failure = None;
     loop {
         tokio::select! {
             _ = shutdown_rx.changed() => {
@@ -214,11 +218,20 @@ pub(crate) async fn drive(
                 }
             }, if collector_done.is_some() => {
                 collector_done = None;
-                if let Some(Err(e)) = result {
-                    error!("Collector failed: {}", e);
-                    collector_error = Some(e);
-                    break;
+                match result {
+                    Some(Err(e)) => {
+                        error!("Collector failed: {}", e);
+                        collector_error = Some(e);
+                    }
+                    // A live collector that returns has nothing more to produce:
+                    // the loop would otherwise idle on the channel the caller
+                    // keeps open, cycle after cycle.
+                    Some(Ok(())) => {
+                        warn!("Collector finished — no source is left to produce events");
+                    }
+                    None => continue,
                 }
+                break;
             }
             event = collection.rx.recv() => {
                 // `None`: the one-shot collector finished (channel closed);
@@ -274,7 +287,7 @@ pub(crate) async fn drive(
                                 active: pipeline.engine.rule_count(),
                                 files_written: generation.outcome.files_written,
                             };
-                            if let Err(e) = monitor.record(false, &sample) {
+                            if let Err(e) = monitor.record(false, &sample, None) {
                                 warn!("Diagnostics record not written: {e:#}");
                             }
                         }
@@ -290,6 +303,7 @@ pub(crate) async fn drive(
                     }
                     Err(e) => {
                         error!("Generation task failed (panicked): {}", e);
+                        failure = Some(format!("generation task panicked: {e}"));
                         let _ = shutdown_tx.send(true);
                         break;
                     }
@@ -307,6 +321,7 @@ pub(crate) async fn drive(
     Driven {
         pipeline: slot,
         collector_error,
+        failure,
     }
 }
 
@@ -323,6 +338,8 @@ pub(crate) async fn final_flush(
     upload: &mut Upload<'_>,
     propagate: bool,
     monitor: &mut Monitor,
+    // Why a generation task failed before the flush, when one panicked.
+    failure: Option<&str>,
 ) -> Result<()> {
     info!("Final flush — draining remaining events");
     let Collection {
@@ -355,9 +372,16 @@ pub(crate) async fn final_flush(
         }
     }
 
+    // A generation task took the pipeline down: nothing is left to flush.
     let Some(mut pipeline) = pipeline else {
-        warn!("Generation state lost — skipping final flush");
-        return Ok(());
+        let failure = failure.unwrap_or("generation state lost");
+        error!(
+            "{failure} — skipping the final flush: the buffered events and the pending regression data are lost"
+        );
+        if let Err(e) = monitor.record(true, &CycleSample::default(), Some(failure)) {
+            warn!("Diagnostics final record not written: {e:#}");
+        }
+        anyhow::bail!("{failure}: the run ends with an error");
     };
 
     if tokio::time::timeout(DRAIN_STOP, async {
@@ -390,14 +414,18 @@ pub(crate) async fn final_flush(
                 active: pipeline.engine.rule_count(),
                 files_written: generation.outcome.files_written,
             };
-            if let Err(e) = monitor.record(true, &sample) {
+            if let Err(e) = monitor.record(true, &sample, None) {
                 warn!("Diagnostics final record not written: {e:#}");
             }
             generation.batches
         }
         Err(e) => {
-            error!("Final generation task failed (panicked): {}", e);
-            Vec::new()
+            let failure = format!("final generation task panicked: {e}");
+            error!("{failure}");
+            if let Err(e) = monitor.record(true, &CycleSample::default(), Some(&failure)) {
+                warn!("Diagnostics final record not written: {e:#}");
+            }
+            anyhow::bail!("{failure}: the run ends with an error");
         }
     };
     if batches.is_empty() {

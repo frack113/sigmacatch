@@ -12,7 +12,7 @@
 #![cfg(target_os = "linux")]
 
 mod common;
-use common::{FakeKind, sink_factory, sshd_data_file, sshd_event, write_sigma_root};
+use common::{FakeKind, Finish, sink_factory, sshd_data_file, sshd_event, write_sigma_root};
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -29,7 +29,11 @@ async fn diagnostics_file_records_session_cycle_and_final() {
 
     std::env::set_current_dir(tmp.path()).expect("chdir tempdir");
 
-    let kind = FakeKind::new("diag-run").with_event(sshd_event());
+    // A live input that holds its channel until the runner asks it to stop: one
+    // that returns ends the run at once.
+    let kind = FakeKind::new("diag-run")
+        .with_event(sshd_event())
+        .finishing(Finish::AwaitStop);
     let cli = CliArgs {
         max_runs: Some(1),
         diagnostics: true,

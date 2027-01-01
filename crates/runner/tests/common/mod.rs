@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use sigmacatch_core::regression::{DataFormat, RegressionSinkFactory};
+use sigmacatch_core::regression::{DataFormat, RegressionSink, RegressionSinkFactory};
 use sigmacatch_core::types::{ChannelResolver, CollectorKind, Event, EventProducer, ProducerError};
 use sigmacatch_output_regression::SinkFactory;
 use tokio::sync::{mpsc, watch};
@@ -228,5 +228,61 @@ impl EventProducer for FakeProducer {
                 Ok(())
             }
         }
+    }
+}
+
+/// A regression sink that behaves like the real one, except that opening a
+/// cycle panics: the generation task then fails inside `process_and_generate`.
+struct PanickingSink(Box<dyn RegressionSink>);
+
+impl RegressionSink for PanickingSink {
+    fn set_author(&mut self, author: String) {
+        self.0.set_author(author);
+    }
+
+    fn set_max_failed_cycles(&mut self, cycles: u32) {
+        self.0.set_max_failed_cycles(cycles);
+    }
+
+    fn set_format(&mut self, format: DataFormat) {
+        self.0.set_format(format);
+    }
+
+    fn set_add_json_output(&mut self, enabled: bool) {
+        self.0.set_add_json_output(enabled);
+    }
+
+    fn active_rule_ids(&self) -> Vec<uuid::Uuid> {
+        self.0.active_rule_ids()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    fn begin_cycle(&mut self) {
+        panic!("the generation was asked to fail");
+    }
+
+    fn add(&mut self, alert: &sigmacatch_core::types::Alert) -> Option<Vec<String>> {
+        self.0.add(alert)
+    }
+
+    fn take_blocked(&mut self) -> Vec<uuid::Uuid> {
+        self.0.take_blocked()
+    }
+}
+
+/// A factory whose sink panics when a generation opens a cycle.
+pub fn panicking_sink_factory() -> &'static dyn RegressionSinkFactory {
+    static FACTORY: PanickingFactory = PanickingFactory;
+    &FACTORY
+}
+
+struct PanickingFactory;
+
+impl RegressionSinkFactory for PanickingFactory {
+    fn build(&self, path: &Path) -> anyhow::Result<Box<dyn RegressionSink>> {
+        Ok(Box::new(PanickingSink(sink_factory().build(path)?)))
     }
 }
