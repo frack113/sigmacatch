@@ -150,7 +150,7 @@ warnings stay out of the step log; the report's own warnings (see
 changes no rule file only gets a notice and passes.
 
 Pin the action by the commit of a release tag: its default `version` is the
-latest published release (`v0.12.0` and upwards carry `overlapdata-check`).
+latest published release (`v0.13.0` and upwards carry `overlapdata-check`).
 Inputs:
 
 | Input | Default | Meaning |
