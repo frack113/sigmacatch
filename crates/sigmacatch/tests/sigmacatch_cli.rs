@@ -207,6 +207,100 @@ fn evtx_missing_value_is_a_parse_error() {
     assert!(out.contains("requires a value"), "{out}");
 }
 
+/// `run_in` with arguments that need not be valid UTF-8.
+#[cfg(unix)]
+fn run_in_os(cwd: &Path, args: &[std::ffi::OsString]) -> (i32, String) {
+    let output = Command::new(env!("CARGO_BIN_EXE_sigmacatch"))
+        .args(args)
+        .current_dir(cwd)
+        .output()
+        .expect("binary must run");
+    let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+    text.push_str(&String::from_utf8_lossy(&output.stderr));
+    (output.status.code().unwrap_or(-1), text)
+}
+
+#[cfg(unix)]
+fn argv(list: &[&str]) -> Vec<std::ffi::OsString> {
+    list.iter().map(std::ffi::OsString::from).collect()
+}
+
+/// A non-UTF-8 argument is reported like a rejected one, not by a panic
+/// (which would exit 101) before any parsing.
+#[cfg(unix)]
+#[test]
+fn non_utf8_argument_is_an_error_not_a_panic() {
+    use std::os::unix::ffi::OsStringExt;
+    let non_utf8_path = std::ffi::OsString::from_vec(vec![b'/', 0xff, b'x']);
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let mut args = argv(&["--verbose"]);
+    args.push(non_utf8_path.clone());
+    let (code, out) = run_in_os(tmp.path(), &args);
+    assert_eq!(code, 1, "non-UTF-8 argument must exit 1: {out}");
+    assert!(!out.contains("panicked"), "{out}");
+    assert!(out.contains("is not valid UTF-8"), "{out}");
+
+    // As the argument of a subcommand it is unknown, not a panic either.
+    let mut args = argv(&["list-rules"]);
+    args.push(non_utf8_path.clone());
+    let (code, out) = run_in_os(tmp.path(), &args);
+    assert_eq!(code, 1, "unknown subcommand argument must exit 1: {out}");
+    assert!(!out.contains("panicked"), "{out}");
+    assert!(out.contains("Unknown argument"), "{out}");
+}
+
+/// A non-UTF-8 path is a valid `--evtx` value.
+#[cfg(all(unix, feature = "evtx"))]
+#[test]
+fn non_utf8_evtx_path_is_forwarded() {
+    use std::os::unix::ffi::OsStringExt;
+    let tmp = fixture();
+    let evtx_dir = tmp
+        .path()
+        .join("logs")
+        .join(std::ffi::OsString::from_vec(vec![0xff]));
+    std::fs::create_dir_all(&evtx_dir).expect("mkdir logs");
+    let sample =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../common/core/tests/fixtures/sample.evtx");
+    std::fs::copy(&sample, evtx_dir.join("sample.evtx")).expect("copy sample.evtx");
+
+    let mut args = argv(&["--evtx"]);
+    args.push(evtx_dir.into_os_string());
+    args.push(std::ffi::OsString::from("--dry-run"));
+    let (code, out) = run_in_os(tmp.path(), &args);
+    assert_eq!(code, 0, "evtx dry-run must pass: {out}");
+    assert!(out.contains("Found 1 EVTX file(s)"), "{out}");
+    assert!(out.contains("Dry-run OK"), "{out}");
+}
+
+/// A value flag given twice is rejected instead of keeping the last value.
+#[test]
+fn repeated_value_flag_is_rejected() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (code, out) = run_in(tmp.path(), &["--evtx", "a", "--evtx", "b"]);
+    assert_eq!(code, 1, "repeated --evtx must exit 1: {out}");
+    assert!(out.contains("`--evtx` is given more than once"), "{out}");
+}
+
+/// An empty author in `config.yaml` is refused with the message that asks
+/// for a GitHub username. `list-rules` loads the config with the full
+/// validation of a run, whatever the inputs compiled in or the privileges
+/// of the host, unlike a bare collector run.
+#[test]
+fn empty_author_is_rejected_with_the_username_message() {
+    let tmp = fixture();
+    std::fs::write(
+        tmp.path().join("config.yaml"),
+        "git:\n  author: \"\"\n  email: user@example.com\n  sigma_repo_path: sigma\n",
+    )
+    .expect("write config.yaml");
+
+    let (code, out) = run_in(tmp.path(), &["list-rules"]);
+    assert_eq!(code, 1, "empty author must fail: {out}");
+    assert!(out.contains("'git.author' is required"), "{out}");
+    assert!(out.contains("GitHub username"), "{out}");
+}
+
 /// With the `evtx` input compiled in, `--evtx <dir>` reaches the collector:
 /// the path is scanned (the file count names that directory) and `--dry-run`
 /// validates the rules without building the collector.
