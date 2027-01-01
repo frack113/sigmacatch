@@ -11,6 +11,7 @@ use grit_lib::refs::store::{
     Expected, FilesRefStore, RawRef, RefName, RefNameRef, RefStore, RefUpdate, RefUpdateFlags,
 };
 use grit_lib::refs::{self, RawRefLookup};
+use grit_lib::repo::Repository;
 use std::ops::ControlFlow;
 use std::path::Path;
 use std::sync::Arc;
@@ -122,7 +123,7 @@ pub(crate) fn read_remote_url_from_config(git_dir: &Path, remote: &str) -> Resul
         if trimmed.starts_with('[') {
             in_remote = trimmed == target;
         } else if in_remote && let Some(url) = trimmed.strip_prefix("url = ") {
-            return Ok(url.to_string());
+            return Ok(crate::plumbing::init::git_config_unescape(url));
         }
     }
     Err(RepoError::Grit(format!(
@@ -169,19 +170,56 @@ pub(crate) fn set_head_after_fetch(git_dir: &Path, default_branch: Option<&str>)
     }
 }
 
-/// After a fetch, fast-forward the local branch under HEAD to its remote
-/// tracking ref (`refs/remotes/origin/<branch>`).
-pub(crate) fn fast_forward_branch(git_dir: &Path) -> Result<()> {
-    let remote_branch = match symbolic_ref_target(git_dir, "HEAD")? {
-        Some(target) => {
-            let stripped = target.strip_prefix("refs/heads/").unwrap_or(&target);
-            stripped.to_string()
-        }
-        None => {
-            warn!("Detached HEAD — cannot fast-forward");
-            return Ok(());
-        }
-    };
+/// Where a local branch tip stands relative to its remote tracking ref.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Divergence {
+    /// Both point at the same commit.
+    Equal,
+    /// The local branch holds commits the remote does not have: commits that
+    /// were never pushed, or that stay local (contrib disabled).
+    LocalAhead,
+    /// The remote moved on and the local branch is one of its ancestors: a
+    /// fast-forward is possible.
+    LocalBehind,
+    /// Neither history contains the other.
+    Diverged,
+}
+
+/// Compare the tips of a local branch and of a ref it tracks.
+///
+/// The answer decides whether replacing the local branch with the remote ref
+/// would drop a commit (issue #317: a commit the fork never received). The
+/// histories are walked through grit-lib; a parent missing from the object
+/// store ends its line of history, so two tips that cannot be connected are
+/// `Diverged`.
+pub(crate) fn compare_tips(
+    git_dir: &Path,
+    local: ObjectId,
+    remote: ObjectId,
+) -> Result<Divergence> {
+    if local == remote {
+        return Ok(Divergence::Equal);
+    }
+    let repo = map_grit(Repository::open(git_dir, &crate::plumbing::repo_options()))?;
+    let walk = repo.revwalk();
+    if map_grit(walk.is_ancestor(remote, local))? {
+        return Ok(Divergence::LocalAhead);
+    }
+    if map_grit(walk.is_ancestor(local, remote))? {
+        return Ok(Divergence::LocalBehind);
+    }
+    Ok(Divergence::Diverged)
+}
+
+/// After a fetch, fast-forward the local branch `local_branch` to its remote
+/// tracking ref (`refs/remotes/origin/<local_branch>`), whether or not HEAD
+/// is on it.
+///
+/// The local ref moves only when the remote ref is one of its descendants or
+/// the same commit. A local branch ahead of the remote keeps its commits (they
+/// were never pushed, or stay local), and a branch that diverged is left
+/// alone with a warning: replacing either would drop commits.
+pub(crate) fn fast_forward_local_branch(git_dir: &Path, remote_branch: &str) -> Result<()> {
     let remote_ref = format!("refs/remotes/origin/{}", remote_branch);
     let Some(remote_oid) = read_loose_or_packed_ref(git_dir, &remote_ref) else {
         warn!(
@@ -191,14 +229,46 @@ pub(crate) fn fast_forward_branch(git_dir: &Path) -> Result<()> {
         return Ok(());
     };
     let local_ref = format!("refs/heads/{}", remote_branch);
-    let oid = ObjectId::from_hex(&remote_oid)
+    let remote_oid = ObjectId::from_hex(&remote_oid)
         .map_err(|e| RepoError::InvalidRef(format!("Invalid OID for '{}': {}", remote_ref, e)))?;
-    write_direct_ref(git_dir, &local_ref, &oid)?;
-    info!(
-        "Fast-forwarded '{}' to {}",
-        remote_branch,
-        &remote_oid[..12.min(remote_oid.len())]
-    );
+    let local_oid = read_loose_or_packed_ref(git_dir, &local_ref);
+    let local_oid = local_oid
+        .as_deref()
+        .and_then(|oid| match ObjectId::from_hex(oid) {
+            Ok(oid) => Some(oid),
+            Err(e) => {
+                warn!(
+                    "Invalid OID for local ref '{}' ({}) — it is replaced with the remote ref",
+                    local_ref, e
+                );
+                None
+            }
+        });
+    if let Some(local_oid) = local_oid {
+        match compare_tips(git_dir, local_oid, remote_oid)? {
+            Divergence::Equal => return Ok(()),
+            Divergence::LocalAhead => {
+                info!(
+                    "Branch '{}' has commits its remote tracking ref does not have (tip {}) — \
+                     kept",
+                    remote_branch, local_oid
+                );
+                return Ok(());
+            }
+            Divergence::Diverged => {
+                warn!(
+                    "Branch '{}' and its remote tracking ref '{}' have diverged — the local \
+                     branch is kept (tip {}). To take the remote version: \
+                     git reset --hard {}",
+                    remote_branch, remote_ref, local_oid, remote_ref
+                );
+                return Ok(());
+            }
+            Divergence::LocalBehind => {}
+        }
+    }
+    write_direct_ref(git_dir, &local_ref, &remote_oid)?;
+    info!("Fast-forwarded '{}' to {}", remote_branch, remote_oid);
     Ok(())
 }
 
@@ -257,6 +327,27 @@ mod tests {
         odb.write(ObjectKind::Commit, &raw).unwrap().to_string()
     }
 
+    /// Write a child of `parent` into the repo and return its oid as a hex
+    /// string: the commit a remote branch gains.
+    fn write_child_commit(git_dir: &std::path::Path, parent: &str, message: &str) -> String {
+        let commit = CommitData {
+            tree: grit_lib::objects::ObjectId::from_hex("4b825dc642cb6eb9a060e54bf8d69288fbee4904")
+                .unwrap(),
+            parents: vec![grit_lib::objects::ObjectId::from_hex(parent).unwrap()],
+            author: "test <t@example.com> 0 +0000".to_string(),
+            committer: "test <t@example.com> 0 +0000".to_string(),
+            message: message.to_string(),
+            encoding: None,
+            author_raw: Vec::new(),
+            committer_raw: Vec::new(),
+            raw_message: None,
+            extra_headers: Vec::new(),
+        };
+        let odb = crate::plumbing::checkout::open_odb(git_dir);
+        let raw = grit_lib::objects::serialize_commit(&commit);
+        odb.write(ObjectKind::Commit, &raw).unwrap().to_string()
+    }
+
     fn write_loose_ref(git_dir: &std::path::Path, name: &str, oid: &str) {
         let path = git_dir.join(name);
         if let Some(parent) = path.parent() {
@@ -291,6 +382,31 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("upstream"), "unexpected error: {err}");
+    }
+
+    /// Windows paths carry backslashes, so `init_repo` writes the remote URL
+    /// quoted and escaped (`git_config_escape`). The reader must hand back the
+    /// plain URL — grit-lib rejects the quoted form with
+    /// "unsupported remote URL scheme".
+    #[test]
+    fn read_remote_url_unquotes_escaped_windows_paths() {
+        let tmp = tempfile::tempdir().unwrap();
+        let git_dir = tmp.path().join(".git");
+        std::fs::create_dir_all(&git_dir).unwrap();
+        let url = format!("file://{}", r"C:\Users\runner\AppData\Local\Temp\sigma");
+        std::fs::write(
+            git_dir.join("config"),
+            format!(
+                "[core]\n\tbare = false\n[remote \"origin\"]\n\turl = {}\n",
+                crate::plumbing::init::git_config_escape(&url)
+            ),
+        )
+        .unwrap();
+
+        let read = read_remote_url_from_config(&git_dir, "origin").unwrap();
+        assert_eq!(read, url);
+        // The unquoted form is what grit-lib accepts.
+        grit_lib::remote::Remote::from_url(&read).unwrap();
     }
 
     #[test]
@@ -373,14 +489,14 @@ mod tests {
     }
 
     #[test]
-    fn fast_forward_branch_moves_local_ref_to_remote() {
+    fn fast_forward_local_branch_moves_the_branch_to_its_remote_ref() {
         let tmp = tempfile::tempdir().unwrap();
         let (git_dir, _, old_oid) = setup_repo(tmp.path());
-        let remote_oid = write_commit(&git_dir, "second\n");
+        let remote_oid = write_child_commit(&git_dir, &old_oid, "second\n");
         assert_ne!(old_oid, remote_oid);
         write_loose_ref(&git_dir, "refs/remotes/origin/main", &remote_oid);
 
-        fast_forward_branch(&git_dir).unwrap();
+        fast_forward_local_branch(&git_dir, "main").unwrap();
 
         assert_eq!(
             read_loose_or_packed_ref(&git_dir, "refs/heads/main").as_deref(),
@@ -388,31 +504,61 @@ mod tests {
         );
     }
 
+    /// Issue #317: a local commit the remote never received survives the pull
+    /// of the next start; the local branch is not reset on the remote ref.
     #[test]
-    fn fast_forward_branch_detached_head_is_noop() {
+    fn fast_forward_local_branch_keeps_a_local_branch_ahead() {
         let tmp = tempfile::tempdir().unwrap();
-        let (git_dir, _, oid) = setup_repo(tmp.path());
-        std::fs::write(git_dir.join("HEAD"), format!("{oid}\n")).unwrap();
-        write_loose_ref(
-            &git_dir,
-            "refs/remotes/origin/main",
-            "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
-        );
+        let (git_dir, _, remote_oid) = setup_repo(tmp.path());
+        let unpushed = write_child_commit(&git_dir, &remote_oid, "never pushed\n");
+        write_loose_ref(&git_dir, "refs/heads/main", &unpushed);
+        write_loose_ref(&git_dir, "refs/remotes/origin/main", &remote_oid);
 
-        fast_forward_branch(&git_dir).unwrap();
+        fast_forward_local_branch(&git_dir, "main").unwrap();
 
         assert_eq!(
             read_loose_or_packed_ref(&git_dir, "refs/heads/main").as_deref(),
-            Some(oid.as_str())
+            Some(unpushed.as_str()),
+            "a local branch ahead of its remote ref must keep its commits"
+        );
+    }
+
+    /// Two histories that do not contain each other are reported as diverged:
+    /// neither ref may be replaced by the other.
+    #[test]
+    fn compare_tips_reports_diverged_histories() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (git_dir, _, local_oid) = setup_repo(tmp.path());
+        let unrelated = write_commit(&git_dir, "unrelated\n");
+        let local = ObjectId::from_hex(&local_oid).unwrap();
+        let remote = ObjectId::from_hex(&unrelated).unwrap();
+
+        assert_eq!(
+            compare_tips(&git_dir, local, local).unwrap(),
+            Divergence::Equal
+        );
+        assert_eq!(
+            compare_tips(&git_dir, local, remote).unwrap(),
+            Divergence::Diverged
+        );
+        let child =
+            ObjectId::from_hex(&write_child_commit(&git_dir, &local_oid, "child\n")).unwrap();
+        assert_eq!(
+            compare_tips(&git_dir, child, local).unwrap(),
+            Divergence::LocalAhead
+        );
+        assert_eq!(
+            compare_tips(&git_dir, local, child).unwrap(),
+            Divergence::LocalBehind
         );
     }
 
     #[test]
-    fn fast_forward_branch_without_tracking_ref_is_noop() {
+    fn fast_forward_local_branch_without_tracking_ref_is_noop() {
         let tmp = tempfile::tempdir().unwrap();
         let (git_dir, _, oid) = setup_repo(tmp.path());
 
-        fast_forward_branch(&git_dir).unwrap();
+        fast_forward_local_branch(&git_dir, "main").unwrap();
 
         assert_eq!(
             read_loose_or_packed_ref(&git_dir, "refs/heads/main").as_deref(),

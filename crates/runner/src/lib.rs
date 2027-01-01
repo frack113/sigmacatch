@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 use sigmacatch_core::config::{CliArgs, Config};
 use sigmacatch_core::regression::{RegressionSink, RegressionSinkFactory};
-use sigmacatch_core::repo::SigmaRepo;
+use sigmacatch_core::repo::{SigmaRepo, UploadOutcome};
 use sigmacatch_core::rule::{LoadStats, SigmahqRules};
 use sigmacatch_core::types::CollectorKind;
 use sigmacatch_detection::{CorrelationOptions, DetectionEngine};
@@ -58,6 +58,34 @@ fn local_today_compact() -> String {
         today.day()
     )
 }
+
+/// The working branch of the run: `git.working_branch` (or `--branch`) when
+/// set; else `sigmacatch/<date>` with contrib, one branch per pull request;
+/// else [`LOCAL_BRANCH`].
+fn working_branch_name(config: &Config) -> String {
+    if let Some(name) = config
+        .git
+        .working_branch
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+    {
+        return name.to_string();
+    }
+    if config.git.is_contrib() {
+        format!("sigmacatch/{}", local_today_compact())
+    } else {
+        LOCAL_BRANCH.to_string()
+    }
+}
+
+/// The working branch of the runs whose commits stay local (contrib
+/// disabled), when no branch is configured. The dated `sigmacatch/<date>`
+/// name would make every day a new branch created from the default branch,
+/// leaving the commits of the previous days behind (issue #322); one branch
+/// keeps them, and the start-up merges the default branch into it so the
+/// rules stay current.
+const LOCAL_BRANCH: &str = "sigmacatch/local";
 
 /// Detection + generation state owned by the main loop. Moved as a whole into
 /// `spawn_blocking` for each generation cycle so a slow data write
@@ -121,6 +149,7 @@ pub async fn bootstrap_repo_regression(
         config.git.max_retries,
     );
 
+    let branch_name = working_branch_name(config);
     if config.git.is_offline() {
         info!(
             "Offline mode: all git operations skipped — on-disk files used as-is (no commit/push)"
@@ -129,13 +158,11 @@ pub async fn bootstrap_repo_regression(
     if config.git.is_contrib() {
         info!("Contrib mode: push enabled — will push to {fork_url}");
     } else {
-        info!("No-contrib mode: push disabled — commits will be local only");
+        info!(
+            "No-contrib mode: push disabled — the commits stay local, on '{branch_name}' \
+             unless git.working_branch or --branch names another branch"
+        );
     }
-
-    let branch_name = match config.git.working_branch.as_deref() {
-        Some(name) if !name.trim().is_empty() => name.trim().to_string(),
-        _ => format!("sigmacatch/{}", local_today_compact()),
-    };
     info!("Branch name: {branch_name}");
 
     sigma_repo
@@ -635,32 +662,49 @@ enum PushStatus {
     CommittedOnly,
 }
 
+/// What an upload attempt reports: the status to log and the batches it did
+/// not commit (a stop was requested after the first commit).
+pub(crate) type UploadReport = (PushStatus, Vec<(Uuid, Vec<String>)>);
+
 /// Commit + push regression data rule by rule. On push failure the local branch
 /// is rolled back to its pre-batch tip so an orphaned local commit cannot
 /// diverge from the remote (which would cause `RejectNonFastForward` on the
 /// next run). The generated files remain on disk and are regenerated at next
 /// startup; without contrib the commits stay local.
+///
+/// The "pushed" line, and the `Pushed` status, follow a push that succeeded,
+/// never an upload that merely returned.
 fn upload_regression(
     sigma_repo: &SigmaRepo,
     batches: Vec<(Uuid, Vec<String>)>,
     branch_pushed: &mut bool,
     push_branch: &str,
     should_abort: &dyn Fn() -> bool,
-) -> Result<PushStatus> {
+) -> Result<UploadReport> {
     if batches.is_empty() {
-        return Ok(PushStatus::CommittedOnly);
+        return Ok((PushStatus::CommittedOnly, Vec::new()));
     }
 
-    sigma_repo.upload_rule_batches(batches, should_abort)?;
-    if sigma_repo.contrib_enabled() && !*branch_pushed {
+    let UploadOutcome {
+        pushed,
+        uncommitted,
+    } = sigma_repo.upload_rule_batches(batches, should_abort)?;
+    if !uncommitted.is_empty() {
+        warn!(
+            "{} rule(s) of this upload were not committed: they are sent again with the next \
+             upload",
+            uncommitted.len()
+        );
+    }
+    if pushed && !*branch_pushed {
         *branch_pushed = true;
         info!(
             "Branch '{}' pushed to origin. Next step: create PR at https://github.com/SigmaHQ/sigma/pulls",
             push_branch
         );
-        Ok(PushStatus::Pushed)
+        Ok((PushStatus::Pushed, uncommitted))
     } else {
-        Ok(PushStatus::CommittedOnly)
+        Ok((PushStatus::CommittedOnly, uncommitted))
     }
 }
 
@@ -671,6 +715,10 @@ pub struct Generation {
     /// Per-rule batches to commit (rule id, generated files), empty when no
     /// alert produced new data.
     pub batches: Vec<(Uuid, Vec<String>)>,
+    /// Files of the correlation entries written in this cycle. They are never
+    /// committed (issue #196); `Upload::keep_local` records them so the next
+    /// start-up leaves them on disk (issue #316).
+    pub local_files: Vec<String>,
     /// Matching rules, retired rules and written files of this cycle.
     pub outcome: CycleOutcome,
 }
@@ -702,7 +750,7 @@ pub fn process_and_generate(mut pipeline: Pipeline) -> (Pipeline, Generation) {
     let mut batches: Vec<(Uuid, Vec<String>)> = Vec::new();
     // Files of the correlation entries written in this cycle. They are not
     // part of a batch, since they stay out of the automatic PRs.
-    let mut correlation_files: usize = 0;
+    let mut local_files: Vec<String> = Vec::new();
     let mut retired_ids: Vec<Uuid> = Vec::new();
     // Base rules unlocked by a captured/blocked correlation that can now be
     // retired: their own regression entry is already written, or they are
@@ -728,7 +776,7 @@ pub fn process_and_generate(mut pipeline: Pipeline) -> (Pipeline, Generation) {
                         alert.rule_id
                     );
                 } else {
-                    correlation_files += files.len();
+                    local_files.extend(files.iter().cloned());
                     info!(
                         "Generated correlation regression data for {} ({} files, excluded from the PR)",
                         alert.rule_id,
@@ -795,7 +843,7 @@ pub fn process_and_generate(mut pipeline: Pipeline) -> (Pipeline, Generation) {
     }
 
     let created_files: usize =
-        correlation_files + batches.iter().map(|(_, files)| files.len()).sum::<usize>();
+        local_files.len() + batches.iter().map(|(_, files)| files.len()).sum::<usize>();
     info!(
         regression_data_generated = created_files,
         rules_retired = retired_ids.len(),
@@ -805,6 +853,7 @@ pub fn process_and_generate(mut pipeline: Pipeline) -> (Pipeline, Generation) {
         pipeline,
         Generation {
             batches,
+            local_files,
             outcome: CycleOutcome {
                 matched: unique_match_count,
                 retired: retired_ids.len(),

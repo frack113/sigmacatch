@@ -111,7 +111,8 @@ Every other key has a working default. Re-run the same command.
 
 1. The sigma repo is cloned **shallow and sparse** (only `rules/`,
    `rules-emerging-threats/` and `regression_data/` materialize) under `./sigma`.
-2. A working branch `sigmacatch/<YYYYMMDD>` is created from it.
+2. A working branch is created from it: `sigmacatch/<YYYYMMDD>` with
+   `contrib: true`, the single branch `sigmacatch/local` otherwise.
 3. The collector starts — the live Winevt collector together with one process
    source on Windows (the `sigmacatch` kernel driver when it is loaded, native
    ETW otherwise), or the selected Linux inputs in parallel (every compiled and

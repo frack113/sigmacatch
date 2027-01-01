@@ -18,7 +18,7 @@ use tracing::{error, info, warn};
 use uuid::Uuid;
 
 use crate::diagnostics::{CycleSample, Monitor};
-use crate::{Pipeline, PushStatus, process_and_generate, upload_regression};
+use crate::{Pipeline, PushStatus, UploadReport, process_and_generate, upload_regression};
 
 /// Generation interval, in both modes.
 pub(crate) const CYCLE: Duration = Duration::from_secs(30);
@@ -152,6 +152,18 @@ impl Upload<'_> {
         send_with(unsent, batches, upload)
     }
 
+    /// Record the correlation files a cycle wrote, so the next start-up
+    /// keeps them on disk (issue #316). A failure is logged: the files are
+    /// already written, and the next capture writes them again.
+    fn keep_local(&mut self, files: &[String]) {
+        if let Err(e) = self.repo.keep_local_files(files) {
+            warn!(
+                "Failed to record {} local regression file(s): {e}",
+                files.len()
+            );
+        }
+    }
+
     /// The rule ids of the batches that could not be sent.
     pub(crate) fn unsent_rules(&self) -> Vec<Uuid> {
         let mut rules: Vec<Uuid> = self.unsent.iter().map(|(id, _)| *id).collect();
@@ -162,12 +174,14 @@ impl Upload<'_> {
 }
 
 /// Send `batches` and the batches a previous upload could not send (`unsent`),
-/// through `upload`. A failed upload leaves every batch in `unsent`, so
-/// nothing is lost between two attempts.
+/// through `upload`, which reports through [`UploadReport`]. A failed upload
+/// leaves every batch in `unsent`; a stop requested during an upload leaves
+/// the batches it did not commit there, so nothing is lost between two
+/// attempts.
 pub(crate) fn send_with(
     unsent: &mut Vec<(Uuid, Vec<String>)>,
     batches: Vec<(Uuid, Vec<String>)>,
-    upload: impl FnOnce(&[(Uuid, Vec<String>)]) -> Result<PushStatus>,
+    upload: impl FnOnce(&[(Uuid, Vec<String>)]) -> Result<UploadReport>,
 ) -> Result<PushStatus> {
     let mut pending = std::mem::take(unsent);
     pending.extend(batches);
@@ -175,7 +189,10 @@ pub(crate) fn send_with(
         return Ok(PushStatus::CommittedOnly);
     }
     match upload(&pending) {
-        Ok(status) => Ok(status),
+        Ok((status, uncommitted)) => {
+            *unsent = uncommitted;
+            Ok(status)
+        }
         Err(e) => {
             *unsent = pending;
             Err(e)
@@ -299,6 +316,7 @@ pub(crate) async fn drive(
                 match tokio::task::spawn_blocking(move || process_and_generate(taken)).await {
                     Ok((returned, generation)) => {
                         let generation_ms = started.elapsed().as_millis() as u64;
+                        upload.keep_local(&generation.local_files);
                         slot = Some(returned);
                         runs += 1;
                         if live {
@@ -448,6 +466,7 @@ pub(crate) async fn final_flush(
     let batches = match tokio::task::spawn_blocking(move || process_and_generate(pipeline)).await {
         Ok((pipeline, generation)) => {
             let generation_ms = started.elapsed().as_millis() as u64;
+            upload.keep_local(&generation.local_files);
             let stats = pipeline.engine.stats();
             let sample = CycleSample {
                 generation_ms,

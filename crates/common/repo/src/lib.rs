@@ -110,6 +110,19 @@ pub enum RepoError {
 /// Crate-local result alias over [`RepoError`].
 pub type Result<T> = std::result::Result<T, RepoError>;
 
+/// What [`SigmaRepo::upload_rule_batches`] did with the batches it was given.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct UploadOutcome {
+    /// The commits of the upload were pushed to the fork by the call: contrib
+    /// is enabled, at least one commit was made and the push succeeded. Only
+    /// then is the branch on the remote.
+    pub pushed: bool,
+    /// The batches that were not committed, because a stop was requested once
+    /// the first commit was made. Their files are on disk; the caller sends
+    /// them again, with or without a new stop request.
+    pub uncommitted: Vec<(Uuid, Vec<String>)>,
+}
+
 /// High-level Sigma repository manager — the single entry point.
 #[derive(Debug)]
 pub struct SigmaRepo {
@@ -257,15 +270,27 @@ impl SigmaRepo {
         }) || git_dir.exists();
 
         if repo_exists {
-            if !self.is_head_on_working_branch() {
-                self.switch_to_tracking_branch()?;
-            } else {
+            if self.is_head_on_working_branch() {
                 info!(
-                    "Already on working branch '{}' — skipping master switch",
+                    "Already on working branch '{}' — skipping master switch; the default branch \
+                     is pulled and merged into it when the working branch is switched to",
                     self.working_branch.as_deref().unwrap_or_default()
                 );
+            } else {
+                self.switch_to_tracking_branch()?;
             }
 
+            // The default branch is pulled by name, whatever branch HEAD is
+            // on: it is the branch that moves upstream, and a fetch whose
+            // refspec names a branch the remote does not have (the local
+            // working branch) fails as a whole.
+            let Some(default_branch) = default_branch_name(&git_dir).map(str::to_string) else {
+                warn!(
+                    "No default branch (master or main) found locally in {:?} — nothing pulled",
+                    git_dir
+                );
+                return Ok(());
+            };
             info!("Sigma repository exists, pulling latest...");
             let max_retries = self.max_retries;
 
@@ -274,10 +299,12 @@ impl SigmaRepo {
             for attempt in 0..=max_retries {
                 let git_dir_clone = git_dir.clone();
                 let fetch_timeout = Duration::from_secs(self.fetch_timeout_secs);
-                let outcome =
-                    tokio::task::spawn_blocking(move || git_pull(&git_dir_clone, fetch_timeout))
-                        .await
-                        .map_err(|e| RepoError::State(format!("Pull task panicked: {}", e)))?;
+                let branch = default_branch.clone();
+                let outcome = tokio::task::spawn_blocking(move || {
+                    git_pull(&git_dir_clone, fetch_timeout, &branch)
+                })
+                .await
+                .map_err(|e| RepoError::State(format!("Pull task panicked: {}", e)))?;
                 if let Err(ref e) = outcome {
                     warn!(
                         "SSH pull failed ({e}) — run will abort. Check that the `ssh` \
@@ -322,12 +349,13 @@ impl SigmaRepo {
 
     /// Switch to the contribution working branch.
     /// Creates it from the remote tracking ref (or HEAD for a fresh branch),
-    /// then materializes and reconciles the working tree so the on-disk state
-    /// is an exact mirror of the branch (files already pushed to the fork are
-    /// present; stale local files are removed). In offline mode the switch is
-    /// skipped entirely: no fetch, no branch creation, no checkout — the
-    /// on-disk files are left untouched, so an extracted sigma/ tree without
-    /// `.git` (or local edits made for testing) works as-is.
+    /// then materializes the working tree and reconciles it with the branch:
+    /// files already pushed to the fork are present, the files of a batch
+    /// that could not be committed are removed, and the untracked files that
+    /// are not regression data stay. In offline mode the switch is skipped
+    /// entirely: no fetch, no branch creation, no checkout — the on-disk files
+    /// are left untouched, so an extracted sigma/ tree without `.git` (or
+    /// local edits made for testing) works as-is.
     ///
     /// The whole `sigmacatch/*` namespace is fetched first (glob refspec, one
     /// fetch): the pull in `init()` only fetches the default branch now, so
@@ -362,8 +390,95 @@ impl SigmaRepo {
             self.fetch_working_branch(&git_dir, &branch_name)?;
         }
 
+        self.merge_default_branch_into_working_branch(&git_dir, &branch_name)?;
         create_branch(&git_dir, &branch_name)?;
         crate::plumbing::checkout_main_branch(&git_dir, &self.repo_path)?;
+        Ok(())
+    }
+
+    /// Bring the default branch (`master`/`main`) into the local working
+    /// branch, for the runs whose commits stay local (issue #322).
+    ///
+    /// The work tree mirrors the working branch's tree. A local branch left
+    /// on the commit it was created from would keep its regression data but
+    /// freeze the rules of that day; recreated from the default branch, as
+    /// contrib runs do, it would lose the data. So the default branch (pulled
+    /// by `init`) is merged into it: a merge commit with both tips as parents
+    /// whose tree is the default branch's tree with the files of the local
+    /// commits over it. The commits of the previous days stay in the history,
+    /// their data stays checked out, and the rules are current. A local
+    /// branch that already contains the default branch, or that holds no
+    /// commit of its own, is moved or left alone without a merge commit.
+    ///
+    /// A merge both sides would change outside `regression_data/`, or a merge
+    /// that fails, is not fatal: the branch is left as it is and the run
+    /// proceeds (with a warning naming the cause). With contrib enabled the
+    /// working branch is a pull-request branch: nothing is merged.
+    pub(crate) fn merge_default_branch_into_working_branch(
+        &self,
+        git_dir: &Path,
+        branch_name: &str,
+    ) -> Result<()> {
+        if self.contrib {
+            return Ok(());
+        }
+        let Some(local_tip) = local_branch_tip(git_dir, branch_name) else {
+            return Ok(());
+        };
+        let Some(default_branch) = default_branch_name(git_dir) else {
+            return Ok(());
+        };
+        let Some(default_tip) = local_branch_tip(git_dir, default_branch) else {
+            warn!(
+                "Local branch '{}' of the default branch not found — '{}' keeps the rules of \
+                 its base commit",
+                default_branch, branch_name
+            );
+            return Ok(());
+        };
+        if local_tip == default_tip {
+            return Ok(());
+        }
+        let odb = crate::plumbing::open_odb(git_dir);
+        let merged = crate::plumbing::merge::merge_default_branch(
+            git_dir,
+            &odb,
+            branch_name,
+            local_tip,
+            (default_branch, default_tip),
+            crate::plumbing::merge::Committer {
+                author: self.author.trim(),
+                email: self.email.trim(),
+                signing_key: self.signing_key.as_deref(),
+            },
+        );
+        match merged {
+            Ok(crate::plumbing::merge::Merge::Contains) => {
+                info!(
+                    "Local branch '{}' already contains '{}' — nothing to merge",
+                    branch_name, default_branch
+                );
+            }
+            Ok(crate::plumbing::merge::Merge::FastForwarded) => {
+                let local_ref = format!("refs/heads/{branch_name}");
+                crate::plumbing::refs::write_direct_ref(git_dir, &local_ref, &default_tip)?;
+                info!(
+                    "Local branch '{}' holds no commit of its own — moved to '{}' ({})",
+                    branch_name, default_branch, default_tip
+                );
+            }
+            Ok(crate::plumbing::merge::Merge::Merged { .. }) => {}
+            Ok(crate::plumbing::merge::Merge::Conflict(path)) => {
+                crate::plumbing::merge::warn_merge_refused(branch_name, default_branch, &path);
+            }
+            Err(e) => {
+                warn!(
+                    "The default branch '{}' could not be merged into local branch '{}': {e}. \
+                     The branch keeps its commits and the rules of its base commit.",
+                    default_branch, branch_name
+                );
+            }
+        }
         Ok(())
     }
 
@@ -480,12 +595,42 @@ impl SigmaRepo {
         Ok(())
     }
 
+    /// Record regression files that stay out of every commit, so the next
+    /// start-up keeps them on disk.
+    ///
+    /// The correlation entries are written and checked locally and never
+    /// pushed. Without a record, the reconcile of the next checkout takes an
+    /// untracked file under `regression_data/` for the file of a batch that
+    /// could not be committed, and removes it. The runner records the files
+    /// of a correlation entry as soon as the cycle that wrote them returns.
+    /// A no-op offline (no checkout reconciles) and with no file to record.
+    pub fn keep_local_files(&self, files: &[String]) -> Result<()> {
+        if files.is_empty() || self.offline {
+            return Ok(());
+        }
+        let git_dir = self.repo_path.join(".git");
+        if !git_dir.is_dir() {
+            return Ok(());
+        }
+        crate::plumbing::record_local_files(&git_dir, files)
+    }
+
     /// Collect the rule ids that already have regression data on any remote
     /// `sigmacatch/*` branch (pending PRs not yet merged into main), without
     /// touching the working tree. Walks each branch's `regression_data/` tree
     /// for files whose stem is a `Uuid` (the generator commits `<rule_id>.json`,
-    /// `<rule_id>.evtx` and `info.yml` in one atomic commit). Rules whose EVTX
-    /// is broken (empty export) are excluded so they get re-captured.
+    /// `<rule_id>.evtx` and `info.yml` in one atomic commit).
+    ///
+    /// A rule is in the set when one pending branch holds usable data for it:
+    /// the set is the union over the branches of what each branch validly
+    /// holds, so a broken entry on one branch does not make a rule whose data
+    /// another branch holds be captured again (issue #322). Within one
+    /// branch, a rule whose EVTX is broken (empty export) is not validly held:
+    /// it is captured again for that branch.
+    ///
+    /// A branch whose ref, commit, tree or blob cannot be read is skipped and
+    /// named in a warning: one damaged pending branch does not cost the skip
+    /// set of every other, which would capture all their rules again.
     ///
     /// Offline mode: the scan is skipped entirely (no local `.git` refs are
     /// read) — the skip set is built from the on-disk worktree only.
@@ -505,50 +650,43 @@ impl SigmaRepo {
             return Ok(Vec::new());
         }
         let odb = crate::plumbing::open_odb(&git_dir);
-        let mut valid: HashSet<Uuid> = HashSet::new();
-        let mut broken: HashSet<Uuid> = HashSet::new();
+        let mut skipped: HashSet<Uuid> = HashSet::new();
+        let mut broken_total = 0usize;
+        let mut unreadable = Vec::new();
         for (refname, oid) in branches {
             let branch_name = refname
                 .strip_prefix("refs/remotes/origin/")
                 .unwrap_or(&refname);
-            let before = valid.len();
-            let obj = odb.read(&oid).map_err(|e| {
-                RepoError::Grit(format!("Failed to read remote ref '{}': {}", refname, e))
-            })?;
-            let commit = grit_lib::objects::parse_commit(&obj.data).map_err(|e| {
-                RepoError::InvalidRef(format!("Failed to parse commit '{}': {}", refname, e))
-            })?;
-            let tree_obj = odb.read(&commit.tree).map_err(|e| {
-                RepoError::InvalidRef(format!("Failed to read tree of '{}': {}", refname, e))
-            })?;
-            let entries = grit_lib::objects::parse_tree(&tree_obj.data).map_err(|e| {
-                RepoError::InvalidRef(format!("Failed to parse tree of '{}': {}", refname, e))
-            })?;
-            for entry in entries {
-                if entry.mode == 0o040000 && entry.name.as_slice() == b"regression_data" {
-                    collect_tree_rule_ids(
-                        &odb,
-                        entry.oid,
-                        &mut valid,
-                        &mut broken,
-                        &validate_evtx,
-                    )?;
+            let mut broken: HashSet<Uuid> = HashSet::new();
+            match branch_rule_ids(&odb, oid, &validate_evtx, &mut broken) {
+                Ok(valid) => {
+                    let held = valid.difference(&broken).count();
+                    skipped.extend(valid.difference(&broken).copied());
+                    broken_total += broken.len();
+                    info!(
+                        "Found remote branch {}: {} regression rule(s)",
+                        branch_name, held
+                    );
+                }
+                Err(e) => {
+                    warn!(
+                        "Pending branch '{}' skipped, its regression data cannot be read: {e}. \
+                         Its rules are not in the skip set and may be captured again",
+                        branch_name
+                    );
+                    unreadable.push(branch_name.to_string());
                 }
             }
-            let found = valid.len() - before;
-            info!(
-                "Found remote branch {}: {} regression rule(s)",
-                branch_name, found
-            );
         }
-        // Broken data (e.g. empty EVTX) must not skip the rule: re-capture it.
-        let ids: HashSet<Uuid> = valid.difference(&broken).copied().collect();
         info!(
-            "{} rule ids found in pending sigmacatch/* branches ({} with broken data)",
-            ids.len(),
-            broken.len()
+            "{} rule ids found in pending sigmacatch/* branches ({} with broken data, {} \
+             branch(es) unreadable: {})",
+            skipped.len(),
+            broken_total,
+            unreadable.len(),
+            unreadable.join(", ")
         );
-        Ok(ids.into_iter().collect())
+        Ok(skipped.into_iter().collect())
     }
 
     /// Validate the remote tracking branch for the working branch, if present.
@@ -835,31 +973,36 @@ impl SigmaRepo {
     /// "Nothing to commit"). On a push failure the local branch is rolled back
     /// to its pre-batch tip so an orphaned local commit cannot diverge from the
     /// remote (which would cause `RejectNonFastForward` on the next run); the
-    /// generated files stay on disk and are reconciled by the next startup.
+    /// generated files stay on disk, and the next start-up removes them with
+    /// the other files of batches that were not committed, so the rules are
+    /// captured again.
     /// When contrib is disabled, commits stay local and no push is attempted.
     ///
     /// `should_abort` is polled before each rule commit after the first (Ctrl+C
     /// during a large batch must not block shutdown behind a long commit/push
-    /// sequence; the first rule still lands). On
-    /// abort the already-made commits are kept — the local branch is strictly
-    /// ahead of the remote, so a later run can still push them — and the
-    /// remaining rules are left for the next cycle.
+    /// sequence; the first rule still lands). On a stop the rules that were not
+    /// committed are returned in [`UploadOutcome::uncommitted`] for the caller
+    /// to send again, and the upload still ends the way a complete one does:
+    /// the commits that were made are pushed when contrib is enabled. A stop
+    /// never leaves a commit unpushed behind an `Ok` return, and a push that
+    /// fails rolls the whole batch back like any other failure.
     pub fn upload_rule_batches(
         &self,
         batches: Vec<(Uuid, Vec<String>)>,
         should_abort: &dyn Fn() -> bool,
-    ) -> Result<()> {
+    ) -> Result<UploadOutcome> {
         if self.offline {
             info!(
                 "Offline mode — skipping {} rule commit(s) (data left on disk)",
                 batches.len()
             );
-            return Ok(());
+            return Ok(UploadOutcome::default());
         }
         let pre_oid = self.working_branch_oid()?;
         let mut committed = 0;
+        let mut uncommitted = Vec::new();
 
-        for (rule_id, files) in &batches {
+        for (index, (rule_id, files)) in batches.iter().enumerate() {
             if files.is_empty() {
                 info!("Skipping empty batch for rule {}", rule_id);
                 continue;
@@ -867,10 +1010,16 @@ impl SigmaRepo {
             if committed > 0 && should_abort() {
                 warn!(
                     "Shutdown requested — stopping after {committed}/{} rule commit(s); \
-                     remaining rules and push are deferred to the next cycle",
+                     the remaining rules are not committed and are sent again by the caller",
                     batches.len()
                 );
-                return Ok(());
+                uncommitted.extend(
+                    batches[index..]
+                        .iter()
+                        .filter(|(_, files)| !files.is_empty())
+                        .cloned(),
+                );
+                break;
             }
             let message = format!("🧪 test: add regression data for rule {}", rule_id);
             if let Err(e) = self.git_commit_files(files.clone(), message) {
@@ -887,7 +1036,10 @@ impl SigmaRepo {
 
         if committed == 0 {
             info!("Nothing to commit — skipping push");
-            return Ok(());
+            return Ok(UploadOutcome {
+                pushed: false,
+                uncommitted,
+            });
         }
 
         if !self.contrib {
@@ -895,7 +1047,10 @@ impl SigmaRepo {
                 "Contrib disabled — {} commit(s) kept local (no push)",
                 committed
             );
-            return Ok(());
+            return Ok(UploadOutcome {
+                pushed: false,
+                uncommitted,
+            });
         }
 
         if let Err(e) = self.push() {
@@ -912,7 +1067,10 @@ impl SigmaRepo {
             committed,
             batches.len()
         );
-        Ok(())
+        Ok(UploadOutcome {
+            pushed: true,
+            uncommitted,
+        })
     }
 
     /// Push the working branch to the fork remote (falling back to `origin`).
@@ -1051,6 +1209,20 @@ impl Default for SigmaRepo {
     }
 }
 
+/// The default branch the clone has locally: `master` or `main`.
+fn default_branch_name(git_dir: &Path) -> Option<&'static str> {
+    ["master", "main"]
+        .into_iter()
+        .find(|candidate| local_branch_tip(git_dir, candidate).is_some())
+}
+
+/// The commit a local branch points at, or `None` when the branch does not
+/// exist locally or its ref does not hold a commit id.
+fn local_branch_tip(git_dir: &Path, branch: &str) -> Option<ObjectId> {
+    let oid = crate::plumbing::read_loose_or_packed_ref(git_dir, &format!("refs/heads/{branch}"))?;
+    ObjectId::from_hex(&oid).ok()
+}
+
 fn is_repo_complete(git_dir: &Path) -> bool {
     // A repository is usable when HEAD resolves to a commit object that is
     // readable in the ODB. This covers both real-git clones (packed refs +
@@ -1061,6 +1233,33 @@ fn is_repo_complete(git_dir: &Path) -> bool {
         return false;
     };
     crate::plumbing::open_odb(git_dir).read(&head).is_ok()
+}
+
+/// The rule ids one commit's tree validly holds regression data for, and the
+/// ones whose EVTX it holds broken.
+fn branch_rule_ids(
+    odb: &grit_lib::objects::odb::Odb,
+    commit_oid: ObjectId,
+    validate_evtx: &impl Fn(&[u8]) -> bool,
+    broken: &mut HashSet<Uuid>,
+) -> Result<HashSet<Uuid>> {
+    let obj = odb
+        .read(&commit_oid)
+        .map_err(|e| RepoError::Grit(format!("failed to read commit: {e}")))?;
+    let commit = grit_lib::objects::parse_commit(&obj.data)
+        .map_err(|e| RepoError::InvalidRef(format!("not a valid commit: {e}")))?;
+    let mut valid: HashSet<Uuid> = HashSet::new();
+    let tree_obj = odb
+        .read(&commit.tree)
+        .map_err(|e| RepoError::Grit(format!("failed to read the tree: {e}")))?;
+    let entries = grit_lib::objects::parse_tree(&tree_obj.data)
+        .map_err(|e| RepoError::InvalidRef(format!("not a valid tree: {e}")))?;
+    for entry in entries {
+        if entry.mode == 0o040000 && entry.name.as_slice() == b"regression_data" {
+            collect_tree_rule_ids(odb, entry.oid, &mut valid, broken, validate_evtx)?;
+        }
+    }
+    Ok(valid)
 }
 
 /// Recursively walk a git tree in memory and collect `<uuid>` data filenames

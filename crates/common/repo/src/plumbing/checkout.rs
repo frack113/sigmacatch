@@ -7,22 +7,35 @@ use crate::{RepoError, Result};
 use grit_lib::objects::ObjectId;
 use grit_lib::objects::odb::Odb;
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tracing::{info, warn};
 
 use crate::plumbing::refs::read_loose_or_packed_ref;
+
+/// Name of the file, in the git dir, that lists the regression files kept out
+/// of every commit (the correlation entries): one path per line, relative to
+/// the work tree and separated by `/`. The reconcile keeps exactly these
+/// untracked files.
+const LOCAL_FILES_FILE: &str = "sigmacatch-local-files";
+
+/// The directory the reconcile and the branch merge treat as sigmacatch's
+/// own output.
+pub(super) const REGRESSION_DATA_DIR: &str = "regression_data";
 
 pub(crate) fn open_odb(git_dir: &Path) -> Odb {
     Odb::new(&git_dir.join("objects")).with_config_git_dir(git_dir.to_path_buf())
 }
 
 /// Check out the HEAD commit's tree into `work_tree`, then reconcile the
-/// worktree so it is an exact mirror of the checked-out commit: any file
-/// present on disk but absent from the tree is removed. `.git` is never
-/// touched. Reconciliation makes the on-disk state deterministic across runs —
-/// stale files from a previous run whose push failed cannot accumulate and
-/// skew the skip-set (`existing info.yml` reads) on later runs. The index is
-/// rewritten to the same tree.
+/// worktree with the checked-out commit and rewrite the index to the same
+/// tree. `.git` is never touched.
+///
+/// The reconcile removes only what sigmacatch would otherwise mistake for
+/// committed data (see [`remove_untracked`]): a file of the previous tree
+/// that the new tree no longer has, and an untracked file under
+/// `regression_data/` that is not listed in [`record_local_files`]. A file
+/// the user keeps untracked, and a correlation entry kept out of the pull
+/// requests, stay on disk.
 pub(crate) fn checkout_main_branch(git_dir: &Path, work_tree: &Path) -> Result<()> {
     let head_path = git_dir.join("HEAD");
     let head_content = std::fs::read_to_string(&head_path)?;
@@ -51,7 +64,7 @@ pub(crate) fn checkout_main_branch(git_dir: &Path, work_tree: &Path) -> Result<(
         .map_err(|e| RepoError::Grit(format!("Failed to parse HEAD commit: {}", e)))?;
 
     checkout_tree(&odb, commit.tree, work_tree, "")?;
-    reconcile_worktree(&odb, commit.tree, work_tree)?;
+    reconcile_worktree(git_dir, &odb, commit.tree, work_tree)?;
     crate::plumbing::write_index_for_tree(git_dir, &odb, commit.tree)?;
     info!("Checked out working tree at {:?}", work_tree);
     Ok(())
@@ -151,17 +164,103 @@ pub(crate) fn collect_tree_paths(
     Ok(())
 }
 
-/// Remove files present in `work_tree` but absent from the commit tree, so the
-/// worktree mirrors the checked-out commit exactly. `.git` is skipped. Returns
-/// true when this directory still contains tracked content.
+/// A path the reconcile may act on: relative to the work tree, `/`-separated,
+/// without a NUL byte, a `..` component or a leading slash.
+fn is_safe_rel_path(path: &str) -> bool {
+    !path.is_empty()
+        && !path.contains('\0')
+        && !path.contains('\\')
+        && !path.starts_with('/')
+        && !path.split('/').any(|component| component == "..")
+}
+
+fn local_files_path(git_dir: &Path) -> PathBuf {
+    git_dir.join(LOCAL_FILES_FILE)
+}
+
+/// The paths listed in the local-files file of `git_dir`. A missing or
+/// unreadable file, or a line that is not a safe relative path, yields
+/// nothing for that line.
+fn load_local_files(git_dir: &Path) -> HashSet<String> {
+    let content = match std::fs::read_to_string(local_files_path(git_dir)) {
+        Ok(content) => content,
+        Err(_) => return HashSet::new(),
+    };
+    content
+        .lines()
+        .map(str::trim)
+        .filter(|line| is_safe_rel_path(line))
+        .map(String::from)
+        .collect()
+}
+
+/// Add `files` to the list of regression files the reconcile keeps on disk
+/// although they are in no commit. The runner records the correlation entries
+/// with it as soon as a cycle writes them; without the record the next
+/// start-up would take them for the files of a batch that could not be
+/// committed, and remove them. Paths that are not safe relative paths are
+/// skipped with a warning. The list is rewritten whole, through a temporary
+/// file, sorted and without duplicates.
+pub(crate) fn record_local_files(git_dir: &Path, files: &[String]) -> Result<()> {
+    let mut recorded = load_local_files(git_dir);
+    for file in files {
+        if is_safe_rel_path(file) {
+            recorded.insert(file.clone());
+        } else {
+            warn!("Not recorded as a local file, invalid path: {:?}", file);
+        }
+    }
+    let mut lines: Vec<String> = recorded.into_iter().collect();
+    lines.sort();
+    let mut content = lines.join("\n");
+    if !content.is_empty() {
+        content.push('\n');
+    }
+    crate::plumbing::replace_file(&local_files_path(git_dir), content.as_bytes())
+}
+
+/// Paths of the previous tree: the entries of the index as it was before this
+/// checkout (the index is rewritten to the tree after every checkout and
+/// commit). Empty when no index can be read, which keeps every untracked file
+/// outside `regression_data/`.
+fn previous_tree_paths(git_dir: &Path) -> HashSet<String> {
+    let index = match grit_lib::index::Index::load(&git_dir.join("index")) {
+        Ok(index) => index,
+        Err(_) => return HashSet::new(),
+    };
+    index
+        .entries()
+        .iter()
+        .filter(|entry| entry.stage() == 0)
+        .map(|entry| String::from_utf8_lossy(&entry.path).into_owned())
+        .collect()
+}
+
+/// Remove the files that would pass for committed regression data but are
+/// not in the checked-out tree:
+///
+/// - under `regression_data/`, every untracked file that is not in
+///   `local_files`: the files of a batch whose commit failed or whose branch
+///   was rolled back after a failed push. Left in place, their `info.yml`
+///   would make the next run skip rules whose data was never sent;
+/// - elsewhere, a file of the previous tree (`previous`) that the new tree
+///   does not have, so a rule file removed upstream does not outlive its
+///   removal.
+///
+/// Every other untracked file stays: the user's own files, and the
+/// correlation entries that are written and checked locally. `.git` is
+/// skipped, and a directory left empty is removed. Returns the numbers of
+/// files removed and of untracked files kept.
 fn remove_untracked(
     dir: &Path,
     prefix: &str,
+    under_regression_data: bool,
     tracked: &HashSet<String>,
-    removed: &mut usize,
-) -> Result<bool> {
-    let mut has_tracked = false;
-    let mut child_dirs = Vec::new();
+    previous: &HashSet<String>,
+    local_files: &HashSet<String>,
+) -> Result<(usize, usize)> {
+    let mut removed = 0usize;
+    let mut kept = 0usize;
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().to_string();
@@ -173,36 +272,75 @@ fn remove_untracked(
         } else {
             format!("{}/{}", prefix, name)
         };
-        let file_type = entry.file_type()?;
-        if file_type.is_dir() {
-            child_dirs.push((rel, entry.path()));
+        let under_regression_data =
+            under_regression_data || (prefix.is_empty() && name == REGRESSION_DATA_DIR);
+        let path = entry.path();
+        if entry.file_type()?.is_dir() {
+            let (dir_removed, dir_kept) = remove_untracked(
+                &path,
+                &rel,
+                under_regression_data,
+                tracked,
+                previous,
+                local_files,
+            )?;
+            removed += dir_removed;
+            kept += dir_kept;
+            // Only an empty directory goes: one that keeps untracked files stays.
+            if std::fs::read_dir(&path)?.next().is_none() {
+                std::fs::remove_dir(&path)?;
+            }
         } else if tracked.contains(&rel) {
-            has_tracked = true;
+            // Checked out by the tree walk: nothing to reconcile.
+        } else if under_regression_data {
+            if local_files.contains(&rel) {
+                kept += 1;
+            } else {
+                std::fs::remove_file(&path)?;
+                removed += 1;
+            }
+        } else if previous.contains(&rel) {
+            std::fs::remove_file(&path)?;
+            removed += 1;
         } else {
-            std::fs::remove_file(entry.path())?;
-            *removed += 1;
+            kept += 1;
         }
     }
-    for (rel, path) in child_dirs {
-        let keep = remove_untracked(&path, &rel, tracked, removed)?;
-        if keep {
-            has_tracked = true;
-        } else if std::fs::read_dir(&path)?.next().is_none() {
-            std::fs::remove_dir(&path)?;
-        }
-    }
-    Ok(has_tracked)
+    Ok((removed, kept))
 }
 
-fn reconcile_worktree(odb: &Odb, tree_oid: ObjectId, work_tree: &Path) -> Result<()> {
+fn reconcile_worktree(
+    git_dir: &Path,
+    odb: &Odb,
+    tree_oid: ObjectId,
+    work_tree: &Path,
+) -> Result<()> {
     let mut tracked = HashSet::new();
     collect_tree_paths(odb, tree_oid, "", &mut tracked)?;
-    let mut removed = 0usize;
-    remove_untracked(work_tree, "", &tracked, &mut removed)?;
-    if removed > 0 {
+    let previous = previous_tree_paths(git_dir);
+    let mut local_files = load_local_files(git_dir);
+    let (removed, kept) =
+        remove_untracked(work_tree, "", false, &tracked, &previous, &local_files)?;
+
+    // A listed file the user removed is forgotten, so the list does not grow
+    // with every capture.
+    let before = local_files.len();
+    local_files.retain(|path| work_tree.join(path).exists());
+    if local_files.len() != before {
+        let mut lines: Vec<String> = local_files.into_iter().collect();
+        lines.sort();
+        let mut content = lines.join("\n");
+        if !content.is_empty() {
+            content.push('\n');
+        }
+        crate::plumbing::replace_file(&local_files_path(git_dir), content.as_bytes())?;
+    }
+
+    if removed > 0 || kept > 0 {
         info!(
-            "Reconciled worktree at {:?}: removed {} file(s) not in the checked-out tree",
-            work_tree, removed
+            "Reconciled worktree at {:?}: removed {} file(s) not in the checked-out tree, \
+             kept {} untracked file(s)",
+            work_tree, removed, kept
         );
     }
     Ok(())
@@ -289,6 +427,47 @@ mod tests {
         std::fs::write(git_dir.join("HEAD"), b"ref: refs/heads/main\n").unwrap();
     }
 
+    /// Move `main` to a child commit whose tree holds `rules/a.yml` only:
+    /// `keep.txt` is gone from the tree, as a rule removed upstream would be.
+    fn commit_without_keep_txt(tmp: &tempfile::TempDir) {
+        let git_dir = tmp.path().join(".git");
+        let odb = open_odb(&git_dir);
+        let mut index = Index::new();
+        crate::plumbing::add_file_to_index(
+            &git_dir,
+            &tmp.path().join("rules/a.yml"),
+            tmp.path(),
+            &mut index,
+        )
+        .unwrap();
+        let tree = write_tree_from_index(&odb, &index, "").unwrap();
+        let parent = ObjectId::from_hex(
+            std::fs::read_to_string(git_dir.join("refs/heads/main"))
+                .unwrap()
+                .trim(),
+        )
+        .unwrap();
+        let commit = CommitData {
+            tree,
+            parents: vec![parent],
+            author: "t <t@example.com> 0 +0000".to_string(),
+            committer: "t <t@example.com> 0 +0000".to_string(),
+            message: "drop keep.txt\n".to_string(),
+            encoding: None,
+            author_raw: Vec::new(),
+            committer_raw: Vec::new(),
+            raw_message: None,
+            extra_headers: Vec::new(),
+        };
+        let cid = odb
+            .write(
+                ObjectKind::Commit,
+                &grit_lib::objects::serialize_commit(&commit),
+            )
+            .unwrap();
+        std::fs::write(git_dir.join("refs/heads/main"), format!("{cid}\n")).unwrap();
+    }
+
     /// The index is rewritten to the checked-out tree: real git sees a clean
     /// clone, whatever index was there before.
     #[test]
@@ -317,31 +496,116 @@ mod tests {
         assert_eq!(git(&["status", "--porcelain"]), "");
     }
 
-    /// The worktree must mirror the checked-out tree exactly: stale files from
-    /// a previous run (never pushed) are deleted, tracked files survive, and
-    /// `.git` is never touched.
+    /// Issue #316: a file the user keeps untracked is not sigmacatch's to
+    /// remove. It survives a checkout, with its directory, while the tracked
+    /// files are checked out and `.git` is never touched.
     #[test]
-    fn test_checkout_reconciles_stale_files() {
+    fn test_checkout_keeps_untracked_files() {
         let tmp = tempfile::tempdir().unwrap();
         build_committed_repo(&tmp);
         let git_dir = tmp.path().join(".git");
-        std::fs::write(tmp.path().join("stale.txt"), "stale\n").unwrap();
-        std::fs::create_dir_all(tmp.path().join("stale_dir")).unwrap();
-        std::fs::write(tmp.path().join("stale_dir/x.txt"), "x\n").unwrap();
+        std::fs::write(tmp.path().join("notes.txt"), "mine\n").unwrap();
+        std::fs::create_dir_all(tmp.path().join("my_dir")).unwrap();
+        std::fs::write(tmp.path().join("my_dir/x.txt"), "x\n").unwrap();
 
         checkout_main_branch(&git_dir, tmp.path()).unwrap();
 
         assert!(tmp.path().join("rules/a.yml").exists());
         assert!(tmp.path().join("keep.txt").exists());
-        assert!(
-            !tmp.path().join("stale.txt").exists(),
-            "stale file must be removed"
+        assert_eq!(
+            std::fs::read_to_string(tmp.path().join("notes.txt")).unwrap(),
+            "mine\n",
+            "an untracked file must be kept"
         );
         assert!(
-            !tmp.path().join("stale_dir").exists(),
-            "empty stale dir must be removed"
+            tmp.path().join("my_dir/x.txt").exists(),
+            "a directory holding only untracked files must be kept"
         );
         assert!(git_dir.exists(), ".git must never be touched");
+    }
+
+    /// A file of the previous tree that the new tree no longer has is
+    /// removed: the index of the previous checkout tells it apart from an
+    /// untracked file.
+    #[test]
+    fn test_checkout_removes_files_gone_from_the_tree() {
+        let tmp = tempfile::tempdir().unwrap();
+        build_committed_repo(&tmp);
+        let git_dir = tmp.path().join(".git");
+        checkout_main_branch(&git_dir, tmp.path()).unwrap();
+        std::fs::write(tmp.path().join("notes.txt"), "mine\n").unwrap();
+        commit_without_keep_txt(&tmp);
+
+        checkout_main_branch(&git_dir, tmp.path()).unwrap();
+
+        assert!(tmp.path().join("rules/a.yml").exists());
+        assert!(
+            !tmp.path().join("keep.txt").exists(),
+            "a file dropped from the tree must be removed"
+        );
+        assert!(
+            tmp.path().join("notes.txt").exists(),
+            "the untracked file must outlive the change of tree"
+        );
+    }
+
+    /// Issue #316: an untracked regression file that was not recorded as
+    /// local is the file of a batch sigmacatch could not commit; it is
+    /// removed, so its `info.yml` does not make the next run skip a rule whose
+    /// data was never sent.
+    #[test]
+    fn test_checkout_removes_untracked_regression_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        build_committed_repo(&tmp);
+        let git_dir = tmp.path().join(".git");
+        let entry = tmp.path().join("regression_data/rules/win/a");
+        std::fs::create_dir_all(&entry).unwrap();
+        std::fs::write(entry.join("info.yml"), "rules: []\n").unwrap();
+        std::fs::write(entry.join("0b0b0b0b-0b0b-4b0b-8b0b-0b0b0b0b0b0b.evtx"), "x").unwrap();
+
+        checkout_main_branch(&git_dir, tmp.path()).unwrap();
+
+        assert!(
+            !tmp.path().join("regression_data").exists(),
+            "the uncommitted batch files and their empty directory must be removed"
+        );
+    }
+
+    /// Issue #316: a correlation entry recorded as a local file survives a
+    /// checkout: it is written and checked locally and never committed.
+    #[test]
+    fn test_checkout_keeps_recorded_local_regression_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        build_committed_repo(&tmp);
+        let git_dir = tmp.path().join(".git");
+        let dir = "regression_data/rules/win/c";
+        let entry = tmp.path().join(dir);
+        std::fs::create_dir_all(&entry).unwrap();
+        std::fs::write(entry.join("info.yml"), "rules: []\n").unwrap();
+        std::fs::write(entry.join("Security.evtx"), "x").unwrap();
+        record_local_files(
+            &git_dir,
+            &[
+                format!("{dir}/info.yml"),
+                format!("{dir}/Security.evtx"),
+                "regression_data/rules/win/gone/info.yml".to_string(),
+                "../outside.yml".to_string(),
+            ],
+        )
+        .unwrap();
+
+        checkout_main_branch(&git_dir, tmp.path()).unwrap();
+        checkout_main_branch(&git_dir, tmp.path()).unwrap();
+
+        assert!(entry.join("info.yml").exists(), "a local file must be kept");
+        assert!(entry.join("Security.evtx").exists());
+        let recorded = std::fs::read_to_string(local_files_path(&git_dir)).unwrap();
+        assert_eq!(
+            recorded,
+            format!("{dir}/Security.evtx\n{dir}/info.yml\n"),
+            "the list is sorted, without duplicates or a path that is gone or unsafe"
+        );
+        assert!(!tmp.path().join("outside.yml").exists());
     }
 
     /// A re-checkout leaves an up-to-date file untouched (same inode content,
@@ -407,7 +671,8 @@ mod tests {
     }
 
     /// On a nested tree, a re-checkout over a dirty worktree (edited, deleted
-    /// and stray files) ends with exactly the committed bytes and paths.
+    /// and stray files) ends with exactly the committed bytes and paths; the
+    /// stray file, untracked, is the user's and stays.
     #[test]
     fn test_recheckout_mirrors_nested_tree_exactly() {
         let tmp = tempfile::tempdir().unwrap();
@@ -482,6 +747,7 @@ mod tests {
         }
         let mut on_disk = std::collections::BTreeMap::new();
         collect(tmp.path(), tmp.path(), &mut on_disk);
+        expected.insert("d0/stray.txt".to_string(), "stray".to_string());
         assert_eq!(on_disk, expected);
     }
 

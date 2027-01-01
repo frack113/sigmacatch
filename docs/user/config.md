@@ -19,7 +19,7 @@ git:
   sigma_repo_path: "sigma"      # local clone path; a relative path resolves against the working directory
   offline: false                # true = zero git operations (no pull/clone/commit/push)
   contrib: false                # true = push commits to your remote fork
-  working_branch: ""            # optional working branch; default sigmacatch/<YYYYMMDD>
+  working_branch: ""            # optional working branch; default sigmacatch/<YYYYMMDD> (contrib) or sigmacatch/local
   shallow_clone: true           # depth=1 initial clone; full history fetched at startup when contrib is on (default true)
   sparse_checkout: true         # cone-mode sparse checkout: rules/, rules-emerging-threats/, regression_data/ (default true)
   clone_timeout_secs: 600       # deadline for the clone fetch phase, seconds (0 < n ≤ 3600)
@@ -64,7 +64,7 @@ stop_file: ".sigmacatch.stop"   # create this file to gracefully stop a continuo
 | `sigma_repo_path` | `sigma` | Local clone path. A relative path resolves against the process working directory; must not be empty or contain `..`. |
 | `offline` | `false` | Skip all git operations (no pull/clone/commit/push). On-disk files are used as-is (`.git` optional). **Neutralizes `contrib`** (forced to `false`). |
 | `contrib` | `false` | Push commits to your remote fork. Neutralized by `offline: true`. |
-| `working_branch` | *(unset)* | Working branch name. When empty, the default `sigmacatch/<YYYYMMDD>` branch is used. |
+| `working_branch` | *(unset)* | Working branch name. When empty, the default is `sigmacatch/<YYYYMMDD>` (today's date) with contrib on, one branch per pull request, and the single branch `sigmacatch/local` when the commits stay local. |
 | `shallow_clone` | `true` | Initial clone uses depth=1 (fast); with `contrib` on, the full history is fetched at startup, before the capture. Set `false` for full history. |
 | `sparse_checkout` | `true` | Cone-mode sparse checkout: only `rules/`, `rules-emerging-threats/`, `regression_data/` materialize. Set `false` for full worktree. |
 | `clone_timeout_secs` | `600` | Deadline for the clone fetch phase (>0 and ≤3600). A watchdog cancels the transfer when it elapses; the retry loop re-attempts. Ref discovery has no deadline. |
