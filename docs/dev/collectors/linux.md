@@ -74,8 +74,9 @@ before a read:
   read offset: the read restarts at offset 0.
 
 `LineHandler::on_rotate` fires once between the last line of the old content
-and the first one of the new; the unterminated tail of a replaced file is
-dropped. An unterminated line is held up to 1 MiB; a longer one is dropped up
+and the first one of the new; just before it, `LineHandler::on_idle` fires at
+the end of the replaced (or truncated) file, so an audit event still grouped
+there is emitted. The unterminated tail of a replaced file is dropped. An unterminated line is held up to 1 MiB; a longer one is dropped up
 to its newline with a warning. Each `LineHandler` turns whole lines into
 events (`auditd` groups records by event id and flushes on sequence change or
 idle poll; `syslog` emits one event per RFC3164 line, excluding `sysmon` lines;
