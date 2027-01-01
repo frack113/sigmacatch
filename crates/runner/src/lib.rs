@@ -100,8 +100,10 @@ pub async fn bootstrap_repo_regression(
     sigma_repo.set_fork_url(fork_url.clone());
 
     if config.git.needs_network()
-        && let Err(e) =
-            sigmacatch_core::repo::ensure_ssh_host_config(config.git.ssh_key_path.as_deref())
+        && let Err(e) = sigmacatch_core::repo::ensure_ssh_host_config(
+            config.git.ssh_key_path.as_deref(),
+            &[config.git.sigma_repo_url.clone(), fork_url.clone()],
+        )
     {
         warn!("Failed to write SSH host-config: {e}");
     }
