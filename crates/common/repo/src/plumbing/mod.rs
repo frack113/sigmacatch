@@ -6,6 +6,7 @@
 //! Mirrors the architecture documented in the crate root:
 //!   Plumbing → Raw git ops: Odb, Index, commit, checkout, refs
 
+mod atomic;
 pub(crate) mod checkout;
 pub(crate) mod clone;
 pub(crate) mod commit;
@@ -32,7 +33,8 @@ pub(crate) fn repo_options() -> grit_lib::prelude::RepositoryOptions {
     RepositoryOptions::with_environment(environment)
 }
 
-pub(crate) use checkout::{checkout_main_branch, open_odb};
+pub(crate) use atomic::replace_file;
+pub(crate) use checkout::{checkout_main_branch, open_odb, record_local_files};
 pub(crate) use clone::setup_sparse_checkout;
 pub(crate) use commit::commit_tree;
 pub(crate) use fetch::{

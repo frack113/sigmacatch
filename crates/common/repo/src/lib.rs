@@ -322,12 +322,13 @@ impl SigmaRepo {
 
     /// Switch to the contribution working branch.
     /// Creates it from the remote tracking ref (or HEAD for a fresh branch),
-    /// then materializes and reconciles the working tree so the on-disk state
-    /// is an exact mirror of the branch (files already pushed to the fork are
-    /// present; stale local files are removed). In offline mode the switch is
-    /// skipped entirely: no fetch, no branch creation, no checkout — the
-    /// on-disk files are left untouched, so an extracted sigma/ tree without
-    /// `.git` (or local edits made for testing) works as-is.
+    /// then materializes the working tree and reconciles it with the branch:
+    /// files already pushed to the fork are present, the files of a batch
+    /// that could not be committed are removed, and the untracked files that
+    /// are not regression data stay. In offline mode the switch is skipped
+    /// entirely: no fetch, no branch creation, no checkout — the on-disk files
+    /// are left untouched, so an extracted sigma/ tree without `.git` (or
+    /// local edits made for testing) works as-is.
     ///
     /// The whole `sigmacatch/*` namespace is fetched first (glob refspec, one
     /// fetch): the pull in `init()` only fetches the default branch now, so
@@ -478,6 +479,26 @@ impl SigmaRepo {
             }
         }
         Ok(())
+    }
+
+    /// Record regression files that stay out of every commit, so the next
+    /// start-up keeps them on disk.
+    ///
+    /// The correlation entries are written and checked locally and never
+    /// pushed. Without a record, the reconcile of the next checkout takes an
+    /// untracked file under `regression_data/` for the file of a batch that
+    /// could not be committed, and removes it. The runner records the files
+    /// of a correlation entry as soon as the cycle that wrote them returns.
+    /// A no-op offline (no checkout reconciles) and with no file to record.
+    pub fn keep_local_files(&self, files: &[String]) -> Result<()> {
+        if files.is_empty() || self.offline {
+            return Ok(());
+        }
+        let git_dir = self.repo_path.join(".git");
+        if !git_dir.is_dir() {
+            return Ok(());
+        }
+        crate::plumbing::record_local_files(&git_dir, files)
     }
 
     /// Collect the rule ids that already have regression data on any remote
@@ -835,7 +856,9 @@ impl SigmaRepo {
     /// "Nothing to commit"). On a push failure the local branch is rolled back
     /// to its pre-batch tip so an orphaned local commit cannot diverge from the
     /// remote (which would cause `RejectNonFastForward` on the next run); the
-    /// generated files stay on disk and are reconciled by the next startup.
+    /// generated files stay on disk, and the next start-up removes them with
+    /// the other files of batches that were not committed, so the rules are
+    /// captured again.
     /// When contrib is disabled, commits stay local and no push is attempted.
     ///
     /// `should_abort` is polled before each rule commit after the first (Ctrl+C
