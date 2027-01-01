@@ -159,7 +159,10 @@ resolved:
 
 **Final object** — `kind: "final"`, written after the final flush, repeating the
 cycle object shape so a consumer knows the totals are final (its `cycle` number
-continues the sequence).
+continues the sequence). When a generation task failed, the final object also
+carries a `failure` string saying why, and the run exits with a non-zero
+status: what the run held is incomplete, and nothing was flushed. A consumer
+reads `failure` before trusting the totals.
 
 ### Sources
 

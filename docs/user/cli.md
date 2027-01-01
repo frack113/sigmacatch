@@ -41,7 +41,9 @@ sigmacatch [OPTIONS]
 
 A flag that takes a value (`--author`, `--branch`, `--evtx`, `--hir-cache`,
 `--inputs`, `-r/--max-runs`) is rejected when it is given twice, with the
-reason on stderr and exit 1 — the last value is never kept silently. An
+reason on stderr and exit 1 — the last value is never kept silently. A generation task that fails
+ends the run with a non-zero status, and the final diagnostics object names the
+failure. An
 argument that is not valid UTF-8 (a file name with such bytes) is accepted as
 the value of `--evtx` and `--hir-cache` only; anywhere else it is rejected the
 same way instead of crashing. An empty author — `author: ""` in
