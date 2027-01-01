@@ -52,6 +52,12 @@ total`, not a percentage). Committed local entries count in every format
 (`.evtx`, `.log`, `.raw`, `.json`/NDJSON), resolved through their
 `test_cases[].path`, as do the ids on pending remote `sigmacatch/*` branches
 (they join the skip set without being listed separately).
+
+An entry counts when every sample it declares is present and non-empty,
+and then for every rule it names. The runner asks the same question to skip
+the rules that already have data, in the format of its host: a rule whose only
+sample is in another format is covered for the report and still captured by
+the runner.
 `list-rules --json --coverage` exposes the rules without data as
 `coverage.rules_without_data` (rule titles) — the missing-entry audit of the
 corpus, which `regressiondata-check` does not do, and the working view of what
