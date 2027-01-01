@@ -56,7 +56,7 @@ stop_file: ".sigmacatch.stop"   # create this file to gracefully stop a continuo
 
 | Key | Default | Description |
 |---|---|---|
-| `author` | `sigmacatch` | GitHub username. The placeholder `sigmacatch` is rejected and the value may only use `[A-Za-z0-9-]`; an empty value is accepted. Skipped entirely with `offline: true`. |
+| `author` | `sigmacatch` | GitHub username. The placeholder `sigmacatch` and an empty value are rejected; the value may only use `[A-Za-z0-9-]`. Skipped entirely with `offline: true`. |
 | `email` | `""` | Commit email. Must contain `@`. Required unless `offline: true`. |
 | `fork_repo_url` | `git@github.com:<author>/sigma.git` | SSH URL of your fork: push target and source of pending `sigmacatch/*` branches. Must be an SSH URL; leave the key out (or `null`) to use the default — an empty string is rejected. |
 | `ssh_key_path` | *(unset)* | Absolute path to an SSH private key (ed25519). Leave it unset (or `null`) to use the SSH agent; an empty string is rejected. The key is written as an `IdentityFile` in the block described below. Must exist and be a file when a network op is active. `chmod 600` recommended. |
