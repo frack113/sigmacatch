@@ -129,6 +129,9 @@ pub(crate) struct Upload<'a> {
     pub(crate) branch: &'a str,
     /// Set once the working branch has been pushed.
     pub(crate) branch_pushed: bool,
+    /// Batches whose commit (or push) failed. Their files are on disk; the
+    /// batches are sent again with the next upload, and the final flush.
+    pub(crate) unsent: Vec<(Uuid, Vec<String>)>,
 }
 
 impl Upload<'_> {
@@ -137,13 +140,46 @@ impl Upload<'_> {
         batches: Vec<(Uuid, Vec<String>)>,
         should_abort: &dyn Fn() -> bool,
     ) -> Result<PushStatus> {
-        upload_regression(
-            self.repo,
-            batches,
-            &mut self.branch_pushed,
-            self.branch,
-            should_abort,
-        )
+        let Self {
+            repo,
+            branch,
+            branch_pushed,
+            unsent,
+        } = self;
+        let upload = |batches: &[(Uuid, Vec<String>)]| {
+            upload_regression(repo, batches.to_vec(), branch_pushed, branch, should_abort)
+        };
+        send_with(unsent, batches, upload)
+    }
+
+    /// The rule ids of the batches that could not be sent.
+    pub(crate) fn unsent_rules(&self) -> Vec<Uuid> {
+        let mut rules: Vec<Uuid> = self.unsent.iter().map(|(id, _)| *id).collect();
+        rules.sort();
+        rules.dedup();
+        rules
+    }
+}
+
+/// Send `batches` and the batches a previous upload could not send (`unsent`),
+/// through `upload`. A failed upload leaves every batch in `unsent`, so
+/// nothing is lost between two attempts.
+pub(crate) fn send_with(
+    unsent: &mut Vec<(Uuid, Vec<String>)>,
+    batches: Vec<(Uuid, Vec<String>)>,
+    upload: impl FnOnce(&[(Uuid, Vec<String>)]) -> Result<PushStatus>,
+) -> Result<PushStatus> {
+    let mut pending = std::mem::take(unsent);
+    pending.extend(batches);
+    if pending.is_empty() {
+        return Ok(PushStatus::CommittedOnly);
+    }
+    match upload(&pending) {
+        Ok(status) => Ok(status),
+        Err(e) => {
+            *unsent = pending;
+            Err(e)
+        }
     }
 }
 
@@ -293,12 +329,20 @@ pub(crate) async fn drive(
                         }
 
                         if !generation.batches.is_empty() {
-                            let _ = if live {
+                            let result = if live {
                                 let shutdown = shutdown_rx.clone();
                                 upload.send(generation.batches, &move || *shutdown.borrow())
                             } else {
                                 upload.send(generation.batches, &|| false)
                             };
+                            if let Err(e) = result {
+                                // The files are on disk and the batch is kept for
+                                // the next upload: nothing of this cycle is lost.
+                                warn!(
+                                    "The regression data of this cycle was not committed/pushed: {e}. \
+                                     It is sent again with the next upload"
+                                );
+                            }
                         }
                     }
                     Err(e) => {
@@ -428,7 +472,8 @@ pub(crate) async fn final_flush(
             anyhow::bail!("{failure}: the run ends with an error");
         }
     };
-    if batches.is_empty() {
+    // Nothing new to send, and nothing left by a cycle: done.
+    if batches.is_empty() && upload.unsent.is_empty() {
         return Ok(());
     }
     if propagate {

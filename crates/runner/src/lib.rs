@@ -293,6 +293,7 @@ pub async fn run_with_cli<C: CollectorKind>(
         repo: &sigma_repo,
         branch: &branch_name,
         branch_pushed: false,
+        unsent: Vec::new(),
     };
     let driven = drive::drive(
         drive::LoopOptions {
@@ -311,7 +312,7 @@ pub async fn run_with_cli<C: CollectorKind>(
         &mut monitor,
     )
     .await;
-    drive::final_flush(
+    let flushed = drive::final_flush(
         collection,
         driven.pipeline,
         &mut upload,
@@ -319,10 +320,26 @@ pub async fn run_with_cli<C: CollectorKind>(
         &mut monitor,
         driven.failure.as_deref(),
     )
-    .await?;
+    .await;
+    // Data that no upload could send ends the run with an error, naming its
+    // rules: the files are on disk, the next run sends them again.
+    let unsent = upload.unsent_rules();
+    if !unsent.is_empty() {
+        anyhow::bail!(
+            "{} rule(s) have regression data that was not committed or pushed: {}. \
+             The files are on disk; the next run sends them again",
+            unsent.len(),
+            unsent
+                .iter()
+                .map(Uuid::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
     if let Some(error) = driven.collector_error {
         return Err(error.into());
     }
+    flushed?;
 
     info!("{} finished", kind.name());
     Ok(())
