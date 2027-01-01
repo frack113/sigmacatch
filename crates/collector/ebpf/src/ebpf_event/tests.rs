@@ -4,15 +4,36 @@
 use super::*;
 use crate::ebpf_common::PATH_LEN;
 use crate::ebpf_common::{
-    ARG0_LEN, ARG1_LEN, ARG2_LEN, DnsEvent, DnsResponseEvent, EVENT_DNS, EVENT_DNS_RESPONSE,
-    EVENT_EXEC, EVENT_FILE_CHANGE, EVENT_FORK, EVENT_NET, ExecEvent, ExitEvent, FileChangeEvent,
-    IMAGE_LEN, NetEvent,
+    ARG0_LEN, ARG1_LEN, ARG2_LEN, AT_FDCWD, DnsEvent, DnsResponseEvent, EVENT_DNS,
+    EVENT_DNS_RESPONSE, EVENT_EXEC, EVENT_FILE_CHANGE, EVENT_FILE_TRUNCATE, EVENT_FORK, EVENT_NET,
+    ExecEvent, ExitEvent, FileChangeEvent, FileTruncateEvent, IMAGE_LEN, NetEvent,
+    TRUNCATE_FTRUNCATE, TRUNCATE_TRUNCATE,
 };
 use std::net::{TcpListener, TcpStream, UdpSocket};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 
 const FAKE_PID: u32 = u32::MAX;
+
+/// A truncate record as the probe fills it for a process of this test.
+fn sample_truncate(syscall: u32, fd: i32, path: &str, dirfd: i32) -> FileTruncateEvent {
+    let mut ev = FileTruncateEvent {
+        kind: EVENT_FILE_TRUNCATE,
+        pid: std::process::id(),
+        uid: 0,
+        gid: 0,
+        syscall,
+        fd,
+        length: 0,
+        result: 0,
+        path: [0; PATH_LEN],
+        dirfd,
+        _pad0: 0,
+        comm: [0; 16],
+    };
+    ev.path[..path.len()].copy_from_slice(path.as_bytes());
+    ev
+}
 
 fn sample_exec(pid: u32) -> ExecEvent {
     let mut ev = ExecEvent {
@@ -266,6 +287,80 @@ fn file_change_event_keeps_regular_files_only() {
         "/tmp/"
     );
     assert!(written([0; PATH_LEN]).is_none());
+}
+
+#[test]
+fn ftruncate_with_a_kept_relative_path_resolves_against_the_directory_descriptor() {
+    let dir = tempfile::tempdir().unwrap();
+    let directory = fs::File::open(dir.path()).unwrap();
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.path().join("passwd"))
+        .unwrap();
+
+    let mut b = EventBuilder::new();
+    let event = b.file_truncate_event(&sample_truncate(
+        TRUNCATE_FTRUNCATE,
+        file.as_raw_fd(),
+        "passwd",
+        directory.as_raw_fd(),
+    ));
+    let data = &event.event_json["Event"]["EventData"];
+    assert_eq!(data["Syscall"], "ftruncate");
+    assert_eq!(
+        data["TargetFilename"],
+        fs::canonicalize(dir.path())
+            .unwrap()
+            .join("passwd")
+            .to_string_lossy()
+            .as_ref()
+    );
+}
+
+#[test]
+fn truncate_with_a_path_never_resolves_against_a_zero_descriptor() {
+    let cwd = fs::canonicalize(".").unwrap();
+    let mut b = EventBuilder::new();
+    // A `truncate(path)` record carries the zero of the cleared record in
+    // its descriptor field, which is a valid descriptor number: the path is
+    // relative to the working directory, as the syscall has no descriptor.
+    let event = b.file_truncate_event(&sample_truncate(TRUNCATE_TRUNCATE, -1, "passwd", 0));
+    let data = &event.event_json["Event"]["EventData"];
+    assert_eq!(data["Syscall"], "truncate");
+    assert_eq!(
+        data["TargetFilename"],
+        cwd.join("passwd").to_string_lossy().as_ref()
+    );
+
+    let event = b.file_truncate_event(&sample_truncate(TRUNCATE_TRUNCATE, -1, "/etc/passwd", 0));
+    assert_eq!(
+        event.event_json["Event"]["EventData"]["TargetFilename"],
+        "/etc/passwd"
+    );
+    // An `ftruncate` whose open the probe did not keep names the descriptor,
+    // which is still open.
+    let file = tempfile::tempfile().unwrap();
+    let event = b.file_truncate_event(&sample_truncate(
+        TRUNCATE_FTRUNCATE,
+        file.as_raw_fd(),
+        "",
+        AT_FDCWD,
+    ));
+    let link = fs::read_link(format!(
+        "/proc/{}/fd/{}",
+        std::process::id(),
+        file.as_raw_fd()
+    ))
+    .unwrap()
+    .to_string_lossy()
+    .into_owned();
+    assert_eq!(
+        event.event_json["Event"]["EventData"]["TargetFilename"],
+        link.as_str()
+    );
 }
 
 #[test]

@@ -2260,6 +2260,10 @@ fn try_emit_truncate(ctx: &TracePointContext) -> Result<(), i64> {
             (*p).length = staged.length;
             (*p).result = ret;
             (*p).path = staged.path;
+            // A cleared record holds a zero here, which is a valid descriptor
+            // number: a path without a directory descriptor is relative to
+            // the working directory.
+            (*p).dirfd = AT_FDCWD;
             if (*p).path[0] == 0 && staged.fd >= 0 {
                 // An ftruncate: the path is the one of the open of the descriptor.
                 let key = ids & 0xffff_ffff_0000_0000 | staged.fd as u64;

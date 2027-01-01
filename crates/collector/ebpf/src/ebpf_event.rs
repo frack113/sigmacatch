@@ -22,16 +22,16 @@ use std::path::Path;
 use std::time::SystemTime;
 
 use crate::ebpf_common::{
-    CAP_CAPSET, CAP_PRCTL, CHMOD_CHMOD, CHMOD_FCHMOD, CHMOD_FCHMODAT, CHMOD_FCHMODAT2, CHOWN_CHOWN,
-    CHOWN_FCHOWN, CHOWN_FCHOWNAT, CHOWN_LCHOWN, CRED_SETEGID, CRED_SETEUID, CRED_SETFSGID,
-    CRED_SETFSUID, CRED_SETGID, CRED_SETGROUPS, CRED_SETREGID, CRED_SETRESGID, CRED_SETRESUID,
-    CRED_SETREUID, CRED_SETUID, CapabilityChangeEvent, CredentialChangeEvent, DnsEvent,
-    DnsResponseEvent, DriverLoadEvent, ExecEvent, ExitEvent, FileChangeEvent, FileChmodEvent,
-    FileChownEvent, FileCreateEvent, FileDeleteEvent, FileRenameEvent, FileTruncateEvent,
-    ForkEvent, ListenEvent, ModuleUnloadEvent, NetEvent, PipeCreateEvent, ProcessAccessEvent,
-    ProcessTamperingEvent, RENAME_RENAME, RENAME_RENAMEAT, RENAME_RENAMEAT2, RawAccessEvent,
-    TRUNCATE_FTRUNCATE, TRUNCATE_TRUNCATE, WRITE_PWRITE64, WRITE_PWRITEV, WRITE_PWRITEV2,
-    WRITE_WRITE, WRITE_WRITEV,
+    AT_FDCWD, CAP_CAPSET, CAP_PRCTL, CHMOD_CHMOD, CHMOD_FCHMOD, CHMOD_FCHMODAT, CHMOD_FCHMODAT2,
+    CHOWN_CHOWN, CHOWN_FCHOWN, CHOWN_FCHOWNAT, CHOWN_LCHOWN, CRED_SETEGID, CRED_SETEUID,
+    CRED_SETFSGID, CRED_SETFSUID, CRED_SETGID, CRED_SETGROUPS, CRED_SETREGID, CRED_SETRESGID,
+    CRED_SETRESUID, CRED_SETREUID, CRED_SETUID, CapabilityChangeEvent, CredentialChangeEvent,
+    DnsEvent, DnsResponseEvent, DriverLoadEvent, ExecEvent, ExitEvent, FileChangeEvent,
+    FileChmodEvent, FileChownEvent, FileCreateEvent, FileDeleteEvent, FileRenameEvent,
+    FileTruncateEvent, ForkEvent, ListenEvent, ModuleUnloadEvent, NetEvent, PipeCreateEvent,
+    ProcessAccessEvent, ProcessTamperingEvent, RENAME_RENAME, RENAME_RENAMEAT, RENAME_RENAMEAT2,
+    RawAccessEvent, TRUNCATE_FTRUNCATE, TRUNCATE_TRUNCATE, WRITE_PWRITE64, WRITE_PWRITEV,
+    WRITE_PWRITEV2, WRITE_WRITE, WRITE_WRITEV,
 };
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -603,7 +603,16 @@ impl EventBuilder {
             None => (NULL_GUID.to_string(), "-".to_string()),
         };
         let user = self.user_name(ev.uid);
-        let target = resolve_target_or_fd(ev.pid, -100, ev.path_str(), ev.fd);
+        // `truncate(path)` takes no directory descriptor: its path is relative
+        // to the working directory, whatever the record carries in the
+        // descriptor field (a probe of an earlier version leaves the zero of
+        // the cleared record there, which is a valid descriptor number).
+        let dirfd = if ev.syscall == TRUNCATE_FTRUNCATE {
+            ev.dirfd
+        } else {
+            AT_FDCWD
+        };
+        let target = resolve_target_or_fd(ev.pid, dirfd, ev.path_str(), ev.fd);
         let mut data = Map::new();
         insert_str(&mut data, "UtcTime", &sysmon_utc(now));
         insert_str(&mut data, "ProcessGuid", &guid);
