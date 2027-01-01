@@ -152,6 +152,18 @@ impl Upload<'_> {
         send_with(unsent, batches, upload)
     }
 
+    /// Record the correlation files a cycle wrote, so the next start-up
+    /// keeps them on disk (issue #316). A failure is logged: the files are
+    /// already written, and the next capture writes them again.
+    fn keep_local(&mut self, files: &[String]) {
+        if let Err(e) = self.repo.keep_local_files(files) {
+            warn!(
+                "Failed to record {} local regression file(s): {e}",
+                files.len()
+            );
+        }
+    }
+
     /// The rule ids of the batches that could not be sent.
     pub(crate) fn unsent_rules(&self) -> Vec<Uuid> {
         let mut rules: Vec<Uuid> = self.unsent.iter().map(|(id, _)| *id).collect();
@@ -299,6 +311,7 @@ pub(crate) async fn drive(
                 match tokio::task::spawn_blocking(move || process_and_generate(taken)).await {
                     Ok((returned, generation)) => {
                         let generation_ms = started.elapsed().as_millis() as u64;
+                        upload.keep_local(&generation.local_files);
                         slot = Some(returned);
                         runs += 1;
                         if live {
@@ -448,6 +461,7 @@ pub(crate) async fn final_flush(
     let batches = match tokio::task::spawn_blocking(move || process_and_generate(pipeline)).await {
         Ok((pipeline, generation)) => {
             let generation_ms = started.elapsed().as_millis() as u64;
+            upload.keep_local(&generation.local_files);
             let stats = pipeline.engine.stats();
             let sample = CycleSample {
                 generation_ms,

@@ -671,6 +671,10 @@ pub struct Generation {
     /// Per-rule batches to commit (rule id, generated files), empty when no
     /// alert produced new data.
     pub batches: Vec<(Uuid, Vec<String>)>,
+    /// Files of the correlation entries written in this cycle. They are never
+    /// committed (issue #196); `Upload::keep_local` records them so the next
+    /// start-up leaves them on disk (issue #316).
+    pub local_files: Vec<String>,
     /// Matching rules, retired rules and written files of this cycle.
     pub outcome: CycleOutcome,
 }
@@ -702,7 +706,7 @@ pub fn process_and_generate(mut pipeline: Pipeline) -> (Pipeline, Generation) {
     let mut batches: Vec<(Uuid, Vec<String>)> = Vec::new();
     // Files of the correlation entries written in this cycle. They are not
     // part of a batch, since they stay out of the automatic PRs.
-    let mut correlation_files: usize = 0;
+    let mut local_files: Vec<String> = Vec::new();
     let mut retired_ids: Vec<Uuid> = Vec::new();
     // Base rules unlocked by a captured/blocked correlation that can now be
     // retired: their own regression entry is already written, or they are
@@ -728,7 +732,7 @@ pub fn process_and_generate(mut pipeline: Pipeline) -> (Pipeline, Generation) {
                         alert.rule_id
                     );
                 } else {
-                    correlation_files += files.len();
+                    local_files.extend(files.iter().cloned());
                     info!(
                         "Generated correlation regression data for {} ({} files, excluded from the PR)",
                         alert.rule_id,
@@ -795,7 +799,7 @@ pub fn process_and_generate(mut pipeline: Pipeline) -> (Pipeline, Generation) {
     }
 
     let created_files: usize =
-        correlation_files + batches.iter().map(|(_, files)| files.len()).sum::<usize>();
+        local_files.len() + batches.iter().map(|(_, files)| files.len()).sum::<usize>();
     info!(
         regression_data_generated = created_files,
         rules_retired = retired_ids.len(),
@@ -805,6 +809,7 @@ pub fn process_and_generate(mut pipeline: Pipeline) -> (Pipeline, Generation) {
         pipeline,
         Generation {
             batches,
+            local_files,
             outcome: CycleOutcome {
                 matched: unique_match_count,
                 retired: retired_ids.len(),

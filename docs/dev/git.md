@@ -115,12 +115,24 @@ the `--branch` CLI flag; when absent, the default `sigmacatch/<YYYYMMDD>`
   working branch name is set after `init()`, so a same-day re-run on
   `sigmacatch/<date>` still takes the default-branch → working-branch
   round-trip.
-- At startup, the same-day remote branch is validated (readable commit,
-  ≥ 1 parent, tree with `rules/`); a missing branch is fine (fresh day).
+- With contrib, the remote branch of the day is validated at startup (readable
+  commit, ≥ 1 parent, tree with `rules/`); a missing branch is fine (fresh
+  day).
+- Without contrib, the default branch is merged into `sigmacatch/local` at
+  each start, so the rules stay current while the local commits are kept
+  (#322). A path changed by one side takes that side's version. A path
+  changed on both sides takes the default branch's version under
+  `regression_data/`; elsewhere the merge is refused with a warning and the
+  branch stays as it was.
 
-The worktree is an **exact mirror of the commit**: files absent from the
-tree are deleted at checkout (`.git` never touched), so leftovers from a
-failed push do not pollute the skip set at startup.
+The worktree mirrors the working branch's tree: a file of the previous tree
+that the new tree no longer has is deleted at checkout. Of the untracked
+files, only two kinds are removed (#316): a file gone from the previous
+tree, and a file under `regression_data/` that sigmacatch did not record as
+kept (the files of a batch that failed to commit). The correlation entries
+written and kept locally are recorded in `.git/sigmacatch-local-files` and
+stay, as does any other untracked file of the clone. `.git` itself is never
+touched.
 
 ## Commits and push
 

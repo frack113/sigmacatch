@@ -156,6 +156,52 @@ fn test_check_remote_working_branch_missing_rules_rejected() {
     );
 }
 
+/// Issue #316: a correlation entry is written and checked locally and never
+/// committed. The run records its files as local ones, and the checkout of the
+/// next non-offline start keeps them; an untracked regression file that was
+/// not recorded (the file of a batch that could not be committed) is removed
+/// by the same start.
+#[test]
+fn test_local_regression_entry_survives_the_next_start() {
+    let tmp = tempfile::tempdir().unwrap();
+    make_committed_repo(&tmp);
+    let git_dir = tmp.path().join(".git");
+
+    let mut repo = SigmaRepo::new();
+    repo.repo_path = tmp.path().to_path_buf();
+    repo.working_branch = Some("sigmacatch/20260101".to_string());
+    crate::branch::create_branch(&git_dir, "sigmacatch/20260101").unwrap();
+
+    let correlation = "regression_data/rules/win/c";
+    let batch = "regression_data/rules/win/d";
+    for (dir, sample) in [(correlation, "Security.evtx"), (batch, "info.yml")] {
+        std::fs::create_dir_all(tmp.path().join(dir)).unwrap();
+        std::fs::write(tmp.path().join(dir).join("info.yml"), "rules: []\n").unwrap();
+        if sample != "info.yml" {
+            std::fs::write(tmp.path().join(dir).join(sample), "sample").unwrap();
+        }
+    }
+    repo.keep_local_files(&[
+        format!("{correlation}/info.yml"),
+        format!("{correlation}/Security.evtx"),
+    ])
+    .unwrap();
+
+    // The next start: the working branch is created again and checked out.
+    crate::branch::create_branch(&git_dir, "sigmacatch/20260101").unwrap();
+    crate::plumbing::checkout_main_branch(&git_dir, tmp.path()).unwrap();
+
+    assert!(
+        tmp.path().join(correlation).join("info.yml").exists(),
+        "the correlation entry must survive the next start"
+    );
+    assert!(tmp.path().join(correlation).join("Security.evtx").exists());
+    assert!(
+        !tmp.path().join(batch).exists(),
+        "the files of a batch that was not committed are removed"
+    );
+}
+
 /// `working_branch_oid` must reflect the local branch tip and
 /// `reset_working_branch_to_commit` must move it (rollback after a failed
 /// push).
