@@ -311,7 +311,8 @@ struct FdPath {
 // Path of every descriptor a process opened for writing, keyed by
 // pid and descriptor. A write or a truncation that closes its descriptor at
 // once has no path left in /proc when userspace reads the event (#288,
-// #289); the path is kept here from the open to the close.
+// #289); the path is kept here from the open to the close, or to the exit
+// of the process.
 #[map(name = "FD_PATH")]
 static FD_PATH: LruHashMap<u64, FdPath> = LruHashMap::with_max_entries(FD_PATH_MAX, 0);
 
@@ -513,6 +514,11 @@ fn sched_process_exit(_ctx: TracePointContext) -> i32 {
             _pad0: 0,
         });
         entry.submit(0);
+    }
+    // A process keeps its paths under its group id; its exit is the exit of
+    // its group leader. The exit of a thread leaves them in place.
+    if ids >> 32 == ids as u32 as u64 {
+        forget_fd_paths((ids >> 32) as u32);
     }
     0
 }
@@ -812,27 +818,51 @@ fn stage_open_path(pathname: *const u8, dirfd: i32, flags: u64, check_create: bo
     }
 }
 
-/// After a successful open: remember the path of the descriptor, from the
-/// staged open of the same syscall.
+/// Key of a kept path in `FD_PATH`: the process and the descriptor.
+fn fd_path_key(tgid: u32, fd: i32) -> u64 {
+    ((tgid as u64) << 32) | fd as u32 as u64
+}
+
+/// Highest descriptor number whose kept path is removed when a process
+/// exits. A process that exits closes no descriptor through `close`, so
+/// its entries are removed here; those of a higher number stay until a
+/// later open reuses the key or the table evicts them.
+const FD_PATH_EXIT_SWEEP: i32 = 128;
+
+/// Remove the kept paths of a process that exits. Every number up to the
+/// bound is tried: the table cannot be walked from a probe, and the bound
+/// keeps the work independent of the size of the table.
+fn forget_fd_paths(tgid: u32) {
+    let mut fd = 0;
+    while fd < FD_PATH_EXIT_SWEEP {
+        let _ = FD_PATH.remove(&fd_path_key(tgid, fd));
+        fd += 1;
+    }
+}
+
+/// After an open: remember the path of the descriptor, from the staged open
+/// of the same syscall. The staged entry is removed whatever the result, so
+/// a failed open leaves nothing behind for a later open of the same thread.
 fn remember_open_fd(ctx: &TracePointContext) -> Result<(), i64> {
     // SAFETY: sys_exit_* tracepoints have ret at offset 16.
     let ret: i64 = unsafe { ctx.read_at(16)? };
-    if ret < 0 {
-        return Ok(());
-    }
     let ids = bpf_get_current_pid_tgid();
     let tid = ids as u32;
     // SAFETY: read-only map borrow; the value is copied before any removal.
-    let Some(staged) = (unsafe { OPEN_STAGE.get(&tid) }) else {
+    let Some(staged) = (unsafe { OPEN_STAGE.get(&tid) })
+        .map(|staged| FdPath {
+            path: staged.path,
+            dirfd: staged.dirfd,
+        })
+    else {
         return Ok(());
     };
-    OPEN_STAGE.remove(&tid)?;
-    let fd_path = FdPath {
-        path: staged.path,
-        dirfd: staged.dirfd,
-    };
-    let key = ids & 0xffff_ffff_0000_0000 | ret as u64;
-    let _ = FD_PATH.insert(&key, &fd_path, 0);
+    let _ = OPEN_STAGE.remove(&tid);
+    if ret < 0 {
+        return Ok(());
+    }
+    let key = fd_path_key((ids >> 32) as u32, ret as i32);
+    let _ = FD_PATH.insert(&key, &staged, 0);
     Ok(())
 }
 
@@ -2260,6 +2290,10 @@ fn try_emit_truncate(ctx: &TracePointContext) -> Result<(), i64> {
             (*p).length = staged.length;
             (*p).result = ret;
             (*p).path = staged.path;
+            // A cleared record holds a zero here, which is a valid descriptor
+            // number: a path without a directory descriptor is relative to
+            // the working directory.
+            (*p).dirfd = AT_FDCWD;
             if (*p).path[0] == 0 && staged.fd >= 0 {
                 // An ftruncate: the path is the one of the open of the descriptor.
                 let key = ids & 0xffff_ffff_0000_0000 | staged.fd as u64;
@@ -2467,7 +2501,12 @@ fn try_emit_write(ctx: &TracePointContext) -> Result<(), i64> {
             (*p).uid = uidgid as u32;
             (*p).gid = (uidgid >> 32) as u32;
             (*p).syscall = staged.syscall;
-            (*p).fd = staged.fd;            (*p).bytes_written = ret;
+            (*p).fd = staged.fd;
+            (*p).bytes_written = ret;
+            // A cleared record holds a zero here, which is a valid descriptor
+            // number: without the directory of the open, a path is relative
+            // to the working directory.
+            (*p).dirfd = AT_FDCWD;
             if staged.fd >= 0 {
                 // The path is the one of the open of the descriptor.
                 let key = ids & 0xffff_ffff_0000_0000 | staged.fd as u64;
