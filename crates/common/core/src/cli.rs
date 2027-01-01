@@ -24,28 +24,35 @@ use uuid::Uuid;
 
 /// Dispatch on argv[1]. `None` = no/unknown subcommand → caller runs the
 /// normal collection loop; `Some(code)` = subcommand handled → exit with code.
+///
+/// Arguments are read as OS strings: one that is not valid UTF-8 cannot be a
+/// subcommand, and as a subcommand argument it is reported as unknown instead
+/// of panicking before any parsing.
 pub fn dispatch() -> Option<i32> {
-    let args: Vec<String> = std::env::args().collect();
-    if args.len() < 2 {
-        return None; // no subcommand → fall through to normal loop
-    }
-    match args[1].as_str() {
+    let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    let subcommand = args.get(1)?.to_str()?;
+    let rest = |args: &[std::ffi::OsString]| -> Vec<String> {
+        args.iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect()
+    };
+    match subcommand {
         "--check-filter" | "check-filter" => {
-            let rest = &args[2..];
+            let rest = rest(&args[2..]);
             if rest.len() == 1 && (rest[0] == "--help" || rest[0] == "-h") {
                 print_check_filter_help();
                 Some(0)
             } else {
-                Some(cmd_check_filter(rest))
+                Some(cmd_check_filter(&rest))
             }
         }
         "--list-rules" | "list-rules" => {
-            let rest = &args[2..];
+            let rest = rest(&args[2..]);
             if rest.len() == 1 && (rest[0] == "--help" || rest[0] == "-h") {
                 print_list_rules_help();
                 Some(0)
             } else {
-                Some(cmd_list_rules(rest))
+                Some(cmd_list_rules(&rest))
             }
         }
         _ => None, // unknown subcommand → normal loop

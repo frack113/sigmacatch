@@ -39,6 +39,15 @@ sigmacatch [OPTIONS]
   --help, -h         Print help and exit
 ```
 
+A flag that takes a value (`--author`, `--branch`, `--evtx`, `--hir-cache`,
+`--inputs`, `-r/--max-runs`) is rejected when it is given twice, with the
+reason on stderr and exit 1 — the last value is never kept silently. An
+argument that is not valid UTF-8 (a file name with such bytes) is accepted as
+the value of `--evtx` and `--hir-cache` only; anywhere else it is rejected the
+same way instead of crashing. An empty author — `author: ""` in
+`config.yaml` or `--author ""` — is refused like the placeholder one, unless
+the run is offline.
+
 `--diagnostics` writes the session's diagnostics file: a session header, one
 cycle object per 30-second generation cycle and a final object after the final
 flush. One line naming the file is printed on stderr at start; nothing else

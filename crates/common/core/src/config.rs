@@ -795,12 +795,20 @@ impl Config {
                     .to_string(),
             ));
         }
-        if !self.git.author.is_empty()
-            && !self
-                .git
-                .author
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-')
+        // An empty author is not a GitHub username either: the commits would
+        // be made without an author name.
+        if self.git.author.is_empty() {
+            return Err(ConfigError::Invalid(
+                "config: 'git.author' is required. \
+                 Set 'author' to your GitHub username in config.yaml or with --author <NAME>"
+                    .to_string(),
+            ));
+        }
+        if !self
+            .git
+            .author
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-')
         {
             return Err(ConfigError::Invalid(format!(
                 "config: 'git.author' must be a valid GitHub username (alphanumeric + hyphens), got {:?}",
@@ -1106,135 +1114,125 @@ OPTIONS:
                               logs/diagnostics.jsonl (truncated at start)
 ";
 
-/// Parse CLI arguments from environment.
+/// Parse CLI arguments from the environment, exiting like a rejected
+/// argument when one is: the reason on stderr, status 1.
 pub fn parse_args() -> CliArgs {
-    let args: Vec<String> = std::env::args().collect();
-    parse_args_from(&args)
+    let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    match parse_args_from(&args) {
+        Ok(cli) => cli,
+        Err(reason) => {
+            eprintln!("Error: {reason}");
+            std::process::exit(1);
+        }
+    }
 }
 
 /// Core argument parsing over an explicit argv (`args[0]` = program name).
-fn parse_args_from(args: &[String]) -> CliArgs {
-    for arg in args {
-        if arg == "--help" || arg == "-h" {
-            print!("{HELP}");
-            std::process::exit(0);
-        }
+/// `Err` carries the reason without the `Error: ` prefix.
+///
+/// An argument that is not valid UTF-8 is accepted as the path of `--evtx`
+/// and `--hir-cache` only: a flag name, an author, a branch, an input list or
+/// a number must be UTF-8. A value flag given twice is rejected, as an
+/// unknown flag is: keeping the last value silently hides a mistake.
+fn parse_args_from(args: &[std::ffi::OsString]) -> std::result::Result<CliArgs, String> {
+    let args: Vec<&std::ffi::OsStr> = args.iter().map(std::ffi::OsString::as_os_str).collect();
+    if args[1..].iter().any(|arg| *arg == "--help" || *arg == "-h") {
+        print!("{HELP}");
+        std::process::exit(0);
     }
-    let mut author = None;
-    let mut all_rules = false;
-    let mut offline = false;
-    let mut contrib = false;
-    let mut verbose = false;
-    let mut max_runs: Option<u32> = None;
-    let mut dry_run = false;
-    let mut evtx_path: Option<PathBuf> = None;
-    let mut branch = None;
-    let mut hir_cache: Option<PathBuf> = None;
-    let mut inputs: Option<Vec<String>> = None;
-    let mut diagnostics = false;
+    let mut cli = CliArgs::default();
+    let mut max_runs_given = false;
     let mut i = 1;
     while i < args.len() {
-        match args[i].as_str() {
+        let flag = args[i].to_str().ok_or_else(|| {
+            format!(
+                "argument {} is not valid UTF-8 (only a --evtx or --hir-cache path may not be)",
+                args[i].to_string_lossy()
+            )
+        })?;
+        match flag {
             "--author" => {
+                once(cli.author.is_some(), flag)?;
+                cli.author = Some(text_value(&args, i + 1, flag)?);
                 i += 1;
-                match args.get(i) {
-                    Some(v) if !v.starts_with('-') => author = Some(v.clone()),
-                    _ => {
-                        eprintln!("Error: --author requires a value");
-                        std::process::exit(1);
-                    }
-                }
             }
-            "-a" | "--all-rules" => all_rules = true,
-            "-c" | "--contrib" => contrib = true,
-            "-o" | "--offline" => offline = true,
+            "-a" | "--all-rules" => cli.all_rules = true,
+            "-c" | "--contrib" => cli.contrib = true,
+            "-o" | "--offline" => cli.offline = true,
             "-r" | "--max-runs" => {
+                once(max_runs_given, flag)?;
+                max_runs_given = true;
+                let value = text_value(&args, i + 1, flag)?;
+                cli.max_runs = match value.parse::<u32>() {
+                    // 0 = unlimited (documented in --help): mapped to no limit.
+                    Ok(v) if v > 0 => Some(v),
+                    Ok(_) => None,
+                    Err(_) => return Err("--max-runs requires a numeric value".to_string()),
+                };
                 i += 1;
-                if let Some(n) = args.get(i) {
-                    match n.parse::<u32>() {
-                        // 0 = unlimited (documented in --help): mapped to no limit.
-                        Ok(v) if v > 0 => max_runs = Some(v),
-                        Ok(_) => max_runs = None,
-                        Err(_) => {
-                            eprintln!("Error: --max-runs requires a numeric value");
-                            std::process::exit(1);
-                        }
-                    }
-                } else {
-                    eprintln!("Error: --max-runs requires a value");
-                    std::process::exit(1);
-                }
             }
-            "-v" | "--verbose" => verbose = true,
-            "-n" | "--dry-run" => dry_run = true,
+            "-v" | "--verbose" => cli.verbose = true,
+            "-n" | "--dry-run" => cli.dry_run = true,
             "--evtx" => {
+                once(cli.evtx_path.is_some(), flag)?;
+                cli.evtx_path = Some(PathBuf::from(value(&args, i + 1, flag)?));
                 i += 1;
-                match args.get(i) {
-                    Some(v) if !v.starts_with('-') => evtx_path = Some(PathBuf::from(v)),
-                    _ => {
-                        eprintln!("Error: --evtx requires a value");
-                        std::process::exit(1);
-                    }
-                }
             }
             "--branch" => {
+                once(cli.branch.is_some(), flag)?;
+                cli.branch = Some(text_value(&args, i + 1, flag)?);
                 i += 1;
-                match args.get(i) {
-                    Some(v) if !v.starts_with('-') => branch = Some(v.clone()),
-                    _ => {
-                        eprintln!("Error: --branch requires a value");
-                        std::process::exit(1);
-                    }
-                }
             }
             "--hir-cache" => {
+                once(cli.hir_cache.is_some(), flag)?;
+                cli.hir_cache = Some(PathBuf::from(value(&args, i + 1, flag)?));
                 i += 1;
-                match args.get(i) {
-                    Some(v) if !v.starts_with('-') => hir_cache = Some(PathBuf::from(v)),
-                    _ => {
-                        eprintln!("Error: --hir-cache requires a value");
-                        std::process::exit(1);
-                    }
-                }
             }
             "--inputs" => {
+                once(cli.inputs.is_some(), flag)?;
+                cli.inputs = Some(parse_input_list(&text_value(&args, i + 1, flag)?)?);
                 i += 1;
-                match args.get(i) {
-                    Some(v) if !v.starts_with('-') => match parse_input_list(v) {
-                        Ok(list) => inputs = Some(list),
-                        Err(message) => {
-                            eprintln!("Error: {message}");
-                            std::process::exit(1);
-                        }
-                    },
-                    _ => {
-                        eprintln!("Error: --inputs requires a value");
-                        std::process::exit(1);
-                    }
-                }
             }
-            "--diagnostics" => diagnostics = true,
-            unknown => {
-                eprintln!("Error: unknown flag `{}`", unknown);
-                std::process::exit(1);
-            }
+            "--diagnostics" => cli.diagnostics = true,
+            unknown => return Err(format!("unknown flag `{unknown}`")),
         }
         i += 1;
     }
-    CliArgs {
-        author,
-        all_rules,
-        offline,
-        contrib,
-        verbose,
-        max_runs,
-        dry_run,
-        evtx_path,
-        branch,
-        hir_cache,
-        inputs,
-        diagnostics,
+    Ok(cli)
+}
+
+/// Reject a second occurrence of the value flag `flag`; `given` says whether
+/// it was already given.
+fn once(given: bool, flag: &str) -> std::result::Result<(), String> {
+    if given {
+        return Err(format!("`{flag}` is given more than once"));
     }
+    Ok(())
+}
+
+/// The value of the flag `flag` at `args[i]`: the next argument, which must
+/// exist and not be a flag itself. Any bytes are accepted: it may be a path.
+fn value<'a>(
+    args: &[&'a std::ffi::OsStr],
+    i: usize,
+    flag: &str,
+) -> std::result::Result<&'a std::ffi::OsStr, String> {
+    match args.get(i) {
+        Some(value) if !value.as_encoded_bytes().starts_with(b"-") => Ok(value),
+        _ => Err(format!("{flag} requires a value")),
+    }
+}
+
+/// [`value`] as text.
+fn text_value(
+    args: &[&std::ffi::OsStr],
+    i: usize,
+    flag: &str,
+) -> std::result::Result<String, String> {
+    value(args, i, flag)?
+        .to_str()
+        .map(str::to_string)
+        .ok_or_else(|| format!("{flag} requires a UTF-8 value"))
 }
 
 /// Split a `--inputs` value into source names, dropping duplicates and
@@ -1260,40 +1258,45 @@ fn parse_input_list(value: &str) -> std::result::Result<Vec<String>, String> {
 mod cli_tests {
     use super::*;
 
-    fn args(list: &[&str]) -> Vec<String> {
+    fn args(list: &[&str]) -> Vec<std::ffi::OsString> {
         std::iter::once("sigmacatch")
             .chain(list.iter().copied())
-            .map(String::from)
+            .map(std::ffi::OsString::from)
             .collect()
+    }
+
+    /// Parse `argv`, which must be valid.
+    fn parse(argv: &[std::ffi::OsString]) -> CliArgs {
+        parse_args_from(argv).expect("valid arguments")
     }
 
     #[test]
     fn test_parse_author_takes_next_token() {
-        let parsed = parse_args_from(&args(&["--author", "frack113"]));
+        let parsed = parse(&args(&["--author", "frack113"]));
         assert_eq!(parsed.author.as_deref(), Some("frack113"));
     }
 
     #[test]
     fn test_parse_diagnostics_flag_is_opt_in() {
-        assert!(!parse_args_from(&args(&[])).diagnostics);
-        assert!(parse_args_from(&args(&["--diagnostics"])).diagnostics);
+        assert!(!parse(&args(&[])).diagnostics);
+        assert!(parse(&args(&["--diagnostics"])).diagnostics);
     }
 
     #[test]
     fn test_parse_max_runs_zero_means_unlimited() {
-        let parsed = parse_args_from(&args(&["-r", "0"]));
+        let parsed = parse(&args(&["-r", "0"]));
         assert_eq!(parsed.max_runs, None);
     }
 
     #[test]
     fn test_parse_max_runs_positive() {
-        let parsed = parse_args_from(&args(&["--max-runs", "3"]));
+        let parsed = parse(&args(&["--max-runs", "3"]));
         assert_eq!(parsed.max_runs, Some(3));
     }
 
     #[test]
     fn test_parse_flags_combined() {
-        let parsed = parse_args_from(&args(&["-a", "-c", "-o", "-v", "--author", "bob"]));
+        let parsed = parse(&args(&["-a", "-c", "-o", "-v", "--author", "bob"]));
         assert!(parsed.all_rules);
         assert!(parsed.contrib);
         assert!(parsed.offline);
@@ -1305,15 +1308,15 @@ mod cli_tests {
 
     #[test]
     fn test_parse_dry_run() {
-        let parsed = parse_args_from(&args(&["--dry-run"]));
+        let parsed = parse(&args(&["--dry-run"]));
         assert!(parsed.dry_run);
-        let parsed = parse_args_from(&args(&["-n"]));
+        let parsed = parse(&args(&["-n"]));
         assert!(parsed.dry_run);
     }
 
     #[test]
     fn test_parse_inputs_splits_and_dedupes() {
-        let parsed = parse_args_from(&args(&["--inputs", "auditd, syslog,auditd"]));
+        let parsed = parse(&args(&["--inputs", "auditd, syslog,auditd"]));
         assert_eq!(
             parsed.inputs,
             Some(vec!["auditd".to_string(), "syslog".to_string()])
@@ -1322,7 +1325,7 @@ mod cli_tests {
 
     #[test]
     fn test_parse_inputs_absent_by_default() {
-        let parsed = parse_args_from(&args(&[]));
+        let parsed = parse(&args(&[]));
         assert_eq!(parsed.inputs, None);
     }
 
@@ -1338,7 +1341,7 @@ mod cli_tests {
 
     #[test]
     fn test_parse_evtx_path() {
-        let parsed = parse_args_from(&args(&["--evtx", "/data/logs"]));
+        let parsed = parse(&args(&["--evtx", "/data/logs"]));
         assert_eq!(
             parsed.evtx_path.as_deref(),
             Some(std::path::Path::new("/data/logs"))
@@ -1347,26 +1350,125 @@ mod cli_tests {
 
     #[test]
     fn test_parse_evtx_absent_is_none() {
-        let parsed = parse_args_from(&args(&["--verbose"]));
+        let parsed = parse(&args(&["--verbose"]));
         assert_eq!(parsed.evtx_path, None);
     }
 
     #[test]
     fn test_parse_branch_takes_next_token() {
-        let parsed = parse_args_from(&args(&["--branch", "sigmacatch/my-experiment"]));
+        let parsed = parse(&args(&["--branch", "sigmacatch/my-experiment"]));
         assert_eq!(parsed.branch.as_deref(), Some("sigmacatch/my-experiment"));
     }
 
     #[test]
     fn test_parse_branch_empty_is_some_empty() {
-        let parsed = parse_args_from(&args(&["--branch", ""]));
+        let parsed = parse(&args(&["--branch", ""]));
         assert_eq!(parsed.branch.as_deref(), Some(""));
     }
 
     #[test]
     fn test_parse_branch_absent_is_none() {
-        let parsed = parse_args_from(&args(&["--author", "bob"]));
+        let parsed = parse(&args(&["--author", "bob"]));
         assert_eq!(parsed.branch, None);
+    }
+
+    #[test]
+    fn a_value_flag_given_twice_is_rejected() {
+        let parsed = parse_args_from(&args(&["--evtx", "a", "--evtx", "b"]));
+        assert_eq!(parsed.unwrap_err(), "`--evtx` is given more than once");
+        // The reason names the flag as typed.
+        let parsed = parse_args_from(&args(&["--max-runs", "0", "-r", "3"]));
+        assert_eq!(parsed.unwrap_err(), "`-r` is given more than once");
+    }
+
+    #[test]
+    fn a_value_flag_still_requires_its_value() {
+        assert_eq!(
+            parse_args_from(&args(&["--author"])).unwrap_err(),
+            "--author requires a value"
+        );
+    }
+
+    #[test]
+    fn an_empty_author_value_is_parsed_and_left_to_the_config() {
+        assert_eq!(parse(&args(&["--author", ""])).author.as_deref(), Some(""));
+    }
+
+    /// An OS-string argument that is not valid UTF-8.
+    #[cfg(unix)]
+    fn invalid_utf8() -> std::ffi::OsString {
+        use std::os::unix::ffi::OsStringExt;
+        std::ffi::OsString::from_vec(vec![b'/', 0xff, b'x'])
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_non_utf8_path_is_a_path_value() {
+        let mut argv = args(&["--evtx"]);
+        argv.push(invalid_utf8());
+        assert_eq!(
+            parse_args_from(&argv).unwrap().evtx_path,
+            Some(PathBuf::from(invalid_utf8()))
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_non_utf8_argument_in_flag_position_is_an_error_not_a_panic() {
+        let mut argv = args(&["--verbose"]);
+        argv.push(invalid_utf8());
+        let reason = parse_args_from(&argv).unwrap_err();
+        assert!(reason.contains("is not valid UTF-8"), "{reason}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_non_utf8_text_value_is_an_error() {
+        let mut argv = args(&["--author"]);
+        argv.push(invalid_utf8());
+        assert_eq!(
+            parse_args_from(&argv).unwrap_err(),
+            "--author requires a UTF-8 value"
+        );
+    }
+
+    #[test]
+    fn an_empty_author_is_rejected_unless_offline() {
+        let mut config = Config::default();
+        config.git.author.clear();
+        config.git.email = "user@example.com".to_string();
+        let err = config.validate_git_credentials().unwrap_err();
+        assert!(
+            err.to_string().contains("'git.author' is required"),
+            "{err}"
+        );
+        assert!(err.to_string().contains("GitHub username"), "{err}");
+
+        config.git.offline = Some(true);
+        assert!(config.validate_git_credentials().is_ok());
+    }
+
+    /// `--author ""` overrides a valid author of the file with an empty one,
+    /// which the config validation then refuses.
+    #[test]
+    fn an_empty_author_flag_value_is_rejected_by_the_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.yaml");
+        std::fs::write(
+            &path,
+            "git:\n  author: my-user\n  email: user@example.com\n  sigma_repo_path: sigma\n",
+        )
+        .unwrap();
+        let cli = CliArgs {
+            author: Some(String::new()),
+            ..Default::default()
+        };
+
+        let err = Config::load_with_cli(&path, &cli).unwrap_err();
+        assert!(
+            err.to_string().contains("'git.author' is required"),
+            "{err}"
+        );
     }
 }
 /// Load custom channel mappings from a YAML file.
