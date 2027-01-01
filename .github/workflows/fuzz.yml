@@ -66,7 +66,7 @@ jobs:
             evtx_reader) cp crates/common/core/tests/fixtures/sample.evtx "$corpus/" ;;
             winevt_xml) cp crates/common/core/tests/fixtures/sample.xml "$corpus/" ;;
             syslog_reader) cp tests/sigma-rules/regression_data/rules/linux/builtin/sshd/mr_ssh_failed_login_event_count/sshd.log "$corpus/" ;;
-            audit_reader) cp tests/sigma-rules/regression_data/rules/linux/correlation/mr_ssh_failed_login_multisource_event_count/audit.log "$corpus/" ;;
+            audit_reader) cp tests/sigma-rules/regression_data/rules/linux/correlation/mr_ssh_failed_login_multisource_event_count/audit.log "$corpus/" ; cp fuzz/seeds/audit_reader/overflowing-event-id "$corpus/" ;;
             config_yaml) cp tests/sigma-rules/config.yaml "$corpus/" ;;
           esac
       - name: Fuzz ${{ matrix.target }}

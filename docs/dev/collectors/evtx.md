@@ -15,5 +15,12 @@ keeps the shared 30-second generation cycle (and `--max-runs` bounds it). Its `E
 absence to trigger the imaging rule); the raw view keeps it. Because it is pure
 Rust it also builds and runs on Linux.
 
+A record that cannot be decoded, or whose XML violates the event schema, is
+skipped and counted: the records around it are still read, and a warning gives
+the count with the first failure. A file fails — and is skipped with a
+warning — only when none of its records can be read. A file copied while in
+use typically ends with an incomplete chunk, which the parser stops at
+without an error; the records before it are read in full.
+
 The user-facing semantics (flags, commit/push, dry-run) are in
 [CLI — `--evtx`](../../user/cli.md#-evtx-one-shot-evtx-input-single-run).

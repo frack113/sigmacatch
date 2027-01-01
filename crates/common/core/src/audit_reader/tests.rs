@@ -224,3 +224,63 @@ fn replay_events_keep_detection_view_and_time() {
             .all(|event| event.event_json_raw.get("stamp").is_some())
     );
 }
+
+/// The line of `fuzz/seeds/audit_reader/overflowing-event-id`: its id
+/// cannot be multiplied by 1000 in a `u64`.
+const OVERFLOWING_ID: &[u8] = b"type=EXECVE msg=audit(18446744073709551615.0:1): argc=0\n";
+
+#[test]
+fn an_oversized_event_id_is_rejected_without_panicking() {
+    // Under overflow checks this call panicked inside the parser before the
+    // id was checked in `parse_line`.
+    assert!(parse_line(OVERFLOWING_ID).is_none());
+
+    let raw = [SYSCALL, OVERFLOWING_ID, EXECVE].concat();
+    let (events, dropped) = parse_auditd_lines(&raw);
+    assert_eq!(dropped, 1, "the crafted line counts as unparsable");
+    // The group before it stays open and is closed by the next id as usual.
+    assert_eq!(events.len(), 2);
+    assert!(events.iter().all(|event| {
+        !event
+            .event_raw
+            .windows(OVERFLOWING_ID.len() - 1)
+            .any(|w| w == &OVERFLOWING_ID[..OVERFLOWING_ID.len() - 1])
+    }));
+}
+
+#[test]
+fn an_event_id_outside_wall_clock_bounds_is_rejected() {
+    let line = |time: &str| format!("type=EXECVE msg=audit({time}:1): argc=0\n");
+    for time in [
+        // One millisecond before 2000-01-01, and one before 2100-01-01.
+        "946684799.999",
+        "4102444800.000",
+        "253402300799.999",
+        "18446744073709551.615",
+        // Not a number.
+        "x.1",
+        "1.",
+        ".1",
+    ] {
+        assert!(
+            parse_line(line(time).as_bytes()).is_none(),
+            "{time} must be rejected"
+        );
+    }
+    for time in ["946684800.000", "4102444799.999", "1717056137.482"] {
+        assert!(
+            parse_line(line(time).as_bytes()).is_some(),
+            "{time} must parse"
+        );
+    }
+    // The check reads the id of the header, not a look-alike in the body.
+    let node_line = b"node=host type=SYSCALL msg=audit(18446744073709551615.0:1): a=b\n";
+    assert!(parse_line(node_line).is_none());
+}
+
+#[test]
+fn the_fuzz_seed_is_the_rejected_line() {
+    let seed = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../fuzz/seeds/audit_reader/overflowing-event-id");
+    assert_eq!(std::fs::read(&seed).unwrap(), OVERFLOWING_ID);
+}

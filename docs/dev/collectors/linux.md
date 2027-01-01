@@ -9,7 +9,10 @@ bails at startup.
   `sigmacatch_core::audit_reader::EventGrouper`; `regressiondata-check` replays
   `.log` entries with `EventGrouper::replay()`, a detection-only view: the same
   fields (`node` included), a minimal `{stamp}` raw view for event time, and no
-  group lines or raw field map.
+  group lines or raw field map. A line whose event id is not a wall-clock time
+  (before 2000-01-01, or from 2100-01-01 on) is dropped like an unparsable
+  line: the audit parser multiplies the id's seconds unchecked, which panics
+  or wraps on an oversized value.
 - **builtin syslog** — tails every existing file among central
   (`/var/log/messages`, `/var/log/syslog`), authpriv (`/var/log/secure`,
   `/var/log/auth.log`) and cron (`/var/log/cron`, `/var/log/cron.log`):

@@ -1,0 +1,2 @@
+# Fuzz seeds are byte-exact inputs: no end-of-line conversion on checkout.
+fuzz/seeds/** -text
