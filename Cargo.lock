@@ -2594,6 +2594,7 @@ version = "0.13.0"
 dependencies = [
  "anyhow",
  "sigmacatch-core",
+ "tempfile",
  "tokio",
  "tracing",
 ]

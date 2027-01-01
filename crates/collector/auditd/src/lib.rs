@@ -14,8 +14,9 @@
 //! complete original audit event lines — required for the `.log` regression
 //! data file. The replay grouper (`EventGrouper::replay`) builds
 //! detection-only events (no lines). The blocking tail loop runs in `spawn_blocking`; stopping is
-//! done via the `stop` watch or by dropping the receiver. Log rotation (inode
-//! change) is detected and the file re-opened.
+//! done via the `stop` watch or by dropping the receiver. Log rotation (a new
+//! inode, or a truncation in place) is detected and the unread tail of the old
+//! file is drained before the new one is read.
 //! The crate is Linux-only: on any other target it compiles to nothing.
 
 #![cfg(target_os = "linux")]
@@ -84,8 +85,9 @@ impl EventProducer for EventCollector {
 }
 
 /// Feeds the tailed lines to the grouper. An audit event is closed when a
-/// record with a different id arrives or when the tail reports an idle poll;
-/// an unparsable line is skipped.
+/// record with a different id arrives, when the tail reports an idle poll,
+/// or when the tail reports the end of a replaced or truncated file; an
+/// unparsable line is skipped.
 #[derive(Default)]
 struct AuditdHandler {
     grouper: EventGrouper,
