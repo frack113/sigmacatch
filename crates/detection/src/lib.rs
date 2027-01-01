@@ -91,8 +91,7 @@ pub use pipelines::{
     WIN_FIELD_PIPELINE, WIN_LOGSOURCE_PIPELINE,
 };
 use pipelines::{
-    Pipelines, add_collection_with_filters, add_rules, add_rules_parallel,
-    placeholder_accepted_rules,
+    Pipelines, add_collection_with_filters, add_rules, add_rules_parallel, routed_variants,
 };
 
 /// A rule dropped at build time because it cannot be evaluated: it matches on
@@ -210,6 +209,28 @@ fn scan_placeholder_rejections(
             Some(skipped_rule(rules, rule, error.to_string()))
         })
         .collect()
+}
+
+/// One pass of the placeholder policy over every rule: the rules it
+/// rejects, to report them, and the ones it accepts with their routed
+/// variants, to compile them.
+fn partition_placeholders(
+    rules: &dyn RuleProvider,
+    pipelines: &Pipelines,
+) -> (Vec<SkippedRule>, Vec<SigmaRule>) {
+    let mut skipped = Vec::new();
+    let mut accepted = Vec::new();
+    for rule in rules.rules() {
+        match pipelines.rejection(rule) {
+            Some(error) => skipped.push(skipped_rule(rules, rule, error.to_string())),
+            None => accepted.extend(
+                routed_variants(rule)
+                    .into_iter()
+                    .map(|variant| variant.into_owned()),
+            ),
+        }
+    }
+    (skipped, accepted)
 }
 
 /// Describe one rule left out at load time.
@@ -358,16 +379,19 @@ impl DetectionEngine {
             // `save_hir` still refuses to write without it). Enable it only
             // when a cache is configured: retaining HIR costs memory on every
             // run.
-            if hir_cache_path.is_some() {
+            // A filtered load never writes the cache: retaining HIR would
+            // only cost memory there.
+            if hir_cache_path.is_some() && !has_filters {
                 engine.set_retain_hir(true);
             }
 
             if has_filters {
                 // One collection load, so the pipelines rewrite each filter in
                 // the context of the rules it targets; a placeholder rejection
-                // is a skip here too, and must not reach the collection.
-                skipped_rules = scan_placeholder_rejections(rules, &pipelines);
-                let accepted = placeholder_accepted_rules(rules.rules(), &pipelines);
+                // is a skip here too, and must not reach the collection. The
+                // accepted rules go in with their routed variants.
+                let (skipped, accepted) = partition_placeholders(rules, &pipelines);
+                skipped_rules = skipped;
                 add_collection_with_filters(&mut engine, &accepted, rules.filters())
                     .map_err(DetectionError::AddCollection)?;
             } else {
@@ -525,45 +549,44 @@ impl DetectionEngine {
         let skipped_rules = if loaded {
             scan_placeholder_rejections(rules, &pipelines)
         } else {
-            if hir_cache_path.is_some() {
+            if hir_cache_path.is_some() && !has_filters {
                 engine.set_retain_hir(true);
             }
             if has_filters {
                 // A collection load stops at the first failure: locate the
                 // failing rules with the per-rule compiler (filters aside),
                 // report them, and load the rest with their filters.
-                let skipped = scan_placeholder_rejections(rules, &pipelines);
-                let candidates: Vec<(usize, SigmaRule)> = rules
-                    .rules()
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, rule)| pipelines.rejection(rule).is_none())
-                    .map(|(idx, rule)| (idx, rule.clone()))
-                    .collect();
-                if let Err(error) = add_collection_with_filters(
-                    &mut engine,
-                    &placeholder_accepted_rules(rules.rules(), &pipelines),
-                    rules.filters(),
-                ) {
+                let (skipped, accepted) = partition_placeholders(rules, &pipelines);
+                if let Err(error) =
+                    add_collection_with_filters(&mut engine, &accepted, rules.filters())
+                {
                     let mut probe = Self::create_engine(&pipelines, &engine_config);
-                    let probed: Vec<SigmaRule> =
-                        candidates.iter().map(|(_, rule)| rule.clone()).collect();
-                    let errors = add_rules_parallel(&mut probe, &pipelines, &probed);
+                    let errors = add_rules_parallel(&mut probe, &pipelines, &accepted);
                     drop(probe);
                     if errors.is_empty() {
                         // No rule fails on its own: the filter itself does.
                         return Err(DetectionError::AddCollection(error));
                     }
-                    let failing: HashSet<usize> = errors.iter().map(|(idx, _)| *idx).collect();
+                    // The failure is reported at the rule of the input it comes from:
+                    // a routed variant is that rule with its service set.
+                    let input_of = |variant: &SigmaRule| {
+                        rules
+                            .rules()
+                            .iter()
+                            .position(|rule| rule.id == variant.id)
+                            .unwrap_or_default()
+                    };
+                    let failing: std::collections::HashSet<usize> =
+                        errors.iter().map(|(idx, _)| *idx).collect();
                     failed = errors
                         .into_iter()
                         .map(|(idx, err)| {
-                            let input = candidates[idx].0;
                             tracing::warn!(
-                                "Rule at index {input} failed to compile (lenient): {err}"
+                                "Rule {:?} failed to compile (lenient): {err}",
+                                accepted[idx].title
                             );
                             (
-                                input,
+                                input_of(&accepted[idx]),
                                 DetectionError::AddRules {
                                     count: 1,
                                     total: rules.len(),
@@ -571,11 +594,11 @@ impl DetectionEngine {
                             )
                         })
                         .collect();
-                    let remaining: Vec<SigmaRule> = candidates
+                    let remaining: Vec<SigmaRule> = accepted
                         .iter()
                         .enumerate()
                         .filter(|(idx, _)| !failing.contains(idx))
-                        .map(|(_, (_, rule))| rule.clone())
+                        .map(|(_, rule)| rule.clone())
                         .collect();
                     let mut fresh = Self::create_engine(&pipelines, &engine_config);
                     add_collection_with_filters(&mut fresh, &remaining, rules.filters())
@@ -660,23 +683,19 @@ impl DetectionEngine {
         // Reuse cached pipelines (clone, not re-parse YAML) for the new engine.
         let mut engine = Self::create_engine(&self.pipelines, &self.engine_config);
 
-        // Retain HIR only when a cache path is set, so `save_hir` below can
-        // persist the freshly compiled rule set (rsigma-eval keeps rule HIR
-        // only on request).
-        if self.hir_cache_path.is_some() {
+        let has_filters = !rules.filters().is_empty();
+        // Retain HIR only when a cache path is set and the cache will be
+        // written, so `save_hir` below can persist the freshly compiled rule
+        // set (rsigma-eval keeps rule HIR only on request).
+        if self.hir_cache_path.is_some() && !has_filters {
             engine.set_retain_hir(true);
         }
 
-        let has_filters = !rules.filters().is_empty();
         let (errors, skipped_rules) = if has_filters {
             // One collection load so the pipelines reach the filters (see
             // `new_with_correlation_options`); a failure keeps the current engine.
-            let skipped = scan_placeholder_rejections(rules, &self.pipelines);
-            match add_collection_with_filters(
-                &mut engine,
-                &placeholder_accepted_rules(rules.rules(), &self.pipelines),
-                rules.filters(),
-            ) {
+            let (skipped, accepted) = partition_placeholders(rules, &self.pipelines);
+            match add_collection_with_filters(&mut engine, &accepted, rules.filters()) {
                 Ok(()) => (Vec::new(), skipped),
                 Err(e) => return Err(DetectionError::AddCollection(e)),
             }

@@ -190,20 +190,6 @@ pub(crate) fn add_collection_with_filters(
     engine.add_collection(&collection)
 }
 
-/// The rules the placeholder policy accepts: a rejected rule must not reach
-/// [`add_collection_with_filters`], which stops at the first failure instead of
-/// skipping it.
-pub(crate) fn placeholder_accepted_rules(
-    rules: &[SigmaRule],
-    pipelines: &Pipelines,
-) -> Vec<SigmaRule> {
-    rules
-        .iter()
-        .filter(|rule| pipelines.rejection(rule).is_none())
-        .cloned()
-        .collect()
-}
-
 /// Add `rules` to `engine` like `Engine::add_rules`, but lower and compile the
 /// rules (and their routed variants) in parallel.
 ///

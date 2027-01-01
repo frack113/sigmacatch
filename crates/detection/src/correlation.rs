@@ -290,6 +290,7 @@ impl CorrelationState {
             clamp_future_timestamps: options.bound_by_wall_clock,
             ..CorrelationConfig::default()
         };
+        let config_for_probe = config.clone();
         let mut engine = CorrelationEngine::new(config);
         for pipeline in pipelines.ordered() {
             engine.add_pipeline(pipeline.clone());
@@ -378,10 +379,44 @@ impl CorrelationState {
             collection.rules = base_rules;
             collection.filters = template.filters.clone();
             if let Err(e) = engine.add_collection(&collection) {
+                // One base rule that does not compile must not cost every
+                // correlation: find it with a rule-by-rule load, report it, and
+                // load the others with their filters.
                 tracing::warn!(
-                    "Correlation base rules could not be loaded with their global filters: {e}"
+                    "Correlation base rules could not be loaded with their global filters: {e}; \
+                     locating the base rule(s) that do not compile"
                 );
-                return None;
+                let total = collection.rules.len();
+                let mut kept = Vec::new();
+                for rule in collection.rules {
+                    let mut probe = CorrelationEngine::new(config_for_probe.clone());
+                    for pipeline in pipelines.ordered() {
+                        probe.add_pipeline(pipeline.clone());
+                    }
+                    match probe.add_rule(&rule) {
+                        Ok(()) => kept.push(rule),
+                        Err(e) => tracing::warn!(
+                            "Correlation base rule {:?} could not be added: {e}",
+                            rule.title
+                        ),
+                    }
+                }
+                if kept.len() == total {
+                    // No rule fails on its own: the filter itself does.
+                    return None;
+                }
+                collection.rules = kept;
+                let mut fresh = CorrelationEngine::new(config_for_probe.clone());
+                for pipeline in pipelines.ordered() {
+                    fresh.add_pipeline(pipeline.clone());
+                }
+                if let Err(e) = fresh.add_collection(&collection) {
+                    tracing::warn!(
+                        "Correlation base rules could not be loaded with their global filters: {e}"
+                    );
+                    return None;
+                }
+                engine = fresh;
             }
         }
 
