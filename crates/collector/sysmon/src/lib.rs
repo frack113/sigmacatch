@@ -23,9 +23,10 @@
 //! - Implements `EventProducer` — calls `run(tx, stop)` to collect
 //!
 //! The blocking tail loop runs in `spawn_blocking`; stopping is via the `stop`
-//! watch or by dropping the receiver. Log rotation (inode change) is detected
-//! and the file re-opened. The crate is Linux-only: on any other target it
-//! compiles to nothing.
+//! watch or by dropping the receiver. Log rotation (a new inode, or a
+//! truncation in place) is detected and the unread tail of the old file is
+//! drained before the new one is read. The crate is Linux-only: on any other
+//! target it compiles to nothing.
 
 #![cfg(target_os = "linux")]
 

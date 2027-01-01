@@ -20,5 +20,8 @@ sigmacatch-core = { path = "../../common/core" }
 tokio = { workspace = true, features = ["rt", "sync", "time"] }
 tracing.workspace = true
 
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+tempfile.workspace = true
+
 [lints]
 workspace = true

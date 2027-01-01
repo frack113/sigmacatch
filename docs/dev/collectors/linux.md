@@ -60,9 +60,24 @@ renders JSON, and `FanIn` merges the selected sources.*
 
 The `sigmacatch-input-tail` crate (`crates/collector/tail/src/lib.rs`) is the
 shared tail driver for the Linux file collectors (auditd, builtin syslog,
-sysmon): it owns the file handle, the 100 ms poll loop, rotation
-detection (dev/ino change → re-open from offset 0) and the channel, and drives a
-pure `LineHandler` per collector. Each `LineHandler` turns whole lines into
+sysmon): it owns the file handle, the 100 ms poll loop, replacement
+detection and the channel, and drives a pure `LineHandler` per collector. A
+poll reads up to 1 MiB and goes on reading at once when that budget is spent,
+so a burst is read at parsing speed. Two kinds of replacement are detected
+before a read:
+
+- **rotation** — a new inode at the path: the unread tail of the replaced file
+  is drained first, within the same per-poll budget, then the new file is read
+  from offset 0. The lines written to the old file since the previous poll are
+  not lost;
+- **truncation in place** (`copytruncate`) — the same inode, shorter than the
+  read offset: the read restarts at offset 0.
+
+`LineHandler::on_rotate` fires once between the last line of the old content
+and the first one of the new; just before it, `LineHandler::on_idle` fires at
+the end of the replaced (or truncated) file, so an audit event still grouped
+there is emitted. The unterminated tail of a replaced file is dropped. An unterminated line is held up to 1 MiB; a longer one is dropped up
+to its newline with a warning. Each `LineHandler` turns whole lines into
 events (`auditd` groups records by event id and flushes on sequence change or
 idle poll; `syslog` emits one event per RFC3164 line, excluding `sysmon` lines;
 `sysmon` parses XML bodies, skipping truncated ones). Gated on the tailing

@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Release cycle: the workspace version is 0.13.0; the `regression-check` and `overlap-check` action defaults stay on the latest published release, `v0.12.0`, until 0.13.0 is tagged.
 - CI: the macOS, Windows, MSRV and stable coverage jobs use a `rust-cache` `shared-key` like the Linux job instead of hashing `Cargo.lock` into the key, so a manifest or lockfile edit restores the previous cache and Cargo rebuilds only the changed crates instead of running cold; the macOS clippy step runs once on arm64; the release workflow builds each Linux and Windows flavour in its own job so the uncached builds run in parallel. (#269)
 
+### Fixed
+
+- Linux file collectors (auditd, builtin syslog, Sysmon tail) no longer lose lines in the shared tail driver. A poll read one 8 KiB buffer per 100 ms tick (about 80 KB/s per file) and a backlog grew without bound until the next rotation discarded it: a poll now reads up to 1 MiB and reads on at once while that budget is spent, so a burst is read at parsing speed and stop stays honoured within one poll. A rotation (new inode at the path) dropped every line appended to the old file since the previous poll: the unread tail of the replaced file is now drained first, within the same budget and before the new file, so lines keep their order and `on_rotate` fires between the two. A `copytruncate` rotation (same inode, truncated in place) went unnoticed and the tail idled until the file outgrew its old offset, resuming mid-line: a file shorter than the read offset now restarts the read at offset 0. The audit event still grouped when the file is replaced is flushed before the grouping state is dropped, where it was lost — one audit event per rotation under load, as measured on the AlmaLinux 10 test VM. An unterminated line is bounded to 1 MiB; a longer one is dropped up to its newline with a warning. (#312)
+
 ## [0.12.0] - 2026-12-29
 
 ### Added

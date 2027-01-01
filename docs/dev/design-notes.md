@@ -52,7 +52,11 @@ by `rules[].id` (SigmaHQ/sigma#6471). The full set format is specified in
   source, so its failure is returned — the fan-in logs it and the remaining
   sources keep running. When every source has failed, a live run stops with
   that error after the final flush instead of idling.
-- **Linux tails.** A rotated tail file (inode change) is detected and re-opened.
+- **Linux tails.** A replaced tail file is detected before each read: a
+  rotation (inode change) drains the unread tail of the old file, then re-opens
+  the new one from offset 0; a truncation in place (same inode, shorter than
+  the read offset) rewinds the handle. A poll reads up to 1 MiB and skips the
+  tick when that budget is spent.
   The builtin syslog collector excludes lines tagged `sysmon` to avoid double
   capture (the dedicated Sysmon-for-Linux collector handles them).
 
