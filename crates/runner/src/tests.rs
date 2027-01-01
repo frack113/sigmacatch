@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 sigmacatch contributors
 
 use super::*;
+use crate::drive::send_with;
 use async_trait::async_trait;
 use sigmacatch_core::regression::DataFormat;
 use sigmacatch_core::types::{Alert, ChannelResolver, Event, EventProducer, ProducerError};
@@ -523,4 +524,89 @@ fn zero_rules_loaded_names_the_real_cause() {
         ..LoadStats::default()
     };
     assert!(ensure_rules_loaded(&config, &loaded, 0).is_ok());
+/// A batch whose upload failed is sent again with the next upload, together
+
+/// with the new batches; a second failure keeps everything, and a successful
+/// upload clears it.
+#[test]
+fn a_failed_upload_keeps_its_batches_for_the_next_one() {
+    let repo = SigmaRepo::new();
+    let mut upload = crate::drive::Upload {
+        repo: &repo,
+        branch: "sigmacatch/test",
+        branch_pushed: false,
+        unsent: Vec::new(),
+    };
+    let first = (Uuid::new_v4(), vec!["a".to_string()]);
+    let second = (Uuid::new_v4(), vec!["b".to_string()]);
+
+    assert!(
+        send_with(
+            &mut upload.unsent,
+            vec![first.clone()],
+            |_| -> Result<PushStatus> { anyhow::bail!("commit failed") }
+        )
+        .is_err()
+    );
+    assert_eq!(upload.unsent_rules(), [first.0]);
+
+    let mut sent = Vec::new();
+    let status = send_with(&mut upload.unsent, vec![second.clone()], |batches| {
+        sent = batches.to_vec();
+        Ok(PushStatus::CommittedOnly)
+    })
+    .unwrap();
+    assert_eq!(status, PushStatus::CommittedOnly);
+    assert_eq!(
+        sent,
+        [first.clone(), second.clone()],
+        "the unsent batch goes first"
+    );
+    assert!(
+        upload.unsent_rules().is_empty(),
+        "a successful upload clears them"
+    );
+
+    assert!(
+        send_with(
+            &mut upload.unsent,
+            vec![first.clone()],
+            |_| -> Result<PushStatus> { anyhow::bail!("commit failed") }
+        )
+        .is_err()
+    );
+    assert!(
+        send_with(
+            &mut upload.unsent,
+            vec![second.clone()],
+            |_| -> Result<PushStatus> { anyhow::bail!("commit failed") }
+        )
+        .is_err()
+    );
+    let mut rules = vec![first.0, second.0];
+    rules.sort();
+    assert_eq!(
+        upload.unsent_rules(),
+        rules,
+        "every failed batch stays, once per rule"
+    );
+    assert_eq!(
+        upload.unsent.len(),
+        2,
+        "the batches themselves are kept for the retry"
+    );
+
+    assert_eq!(
+        send_with(&mut upload.unsent, Vec::new(), |batches| {
+            assert_eq!(
+                batches.len(),
+                2,
+                "an upload with nothing new sends the unsent batches"
+            );
+            Ok(PushStatus::CommittedOnly)
+        })
+        .unwrap(),
+        PushStatus::CommittedOnly
+    );
+    assert!(upload.unsent.is_empty());
 }
