@@ -329,6 +329,13 @@ static CLOSE_STAGE: LruHashMap<u32, i32> = LruHashMap::with_max_entries(FILE_STA
 static WRITE_STAGE: LruHashMap<u32, PendingWrite> =
     LruHashMap::with_max_entries(WRITE_STAGE_MAX, 0);
 
+// A descriptor copy staged for the exit of the syscall: the source and the
+// destination descriptor of a `dup2`, a `dup3` or an `fcntl(F_DUPFD*)`,
+// packed as `(old_fd << 32) | new_fd`. The kept path follows the copy from
+// the source to the destination descriptor (#341).
+#[map(name = "DUP_STAGE")]
+static DUP_STAGE: LruHashMap<u32, u64> = LruHashMap::with_max_entries(WRITE_STAGE_MAX, 0);
+
 #[map(name = "MODUNLOAD_STAGE")]
 static MODUNLOAD_STAGE: LruHashMap<u64, PendingModUnload> =
     LruHashMap::with_max_entries(MODUNLOAD_STAGE_MAX, 0);
@@ -864,6 +871,134 @@ fn remember_open_fd(ctx: &TracePointContext) -> Result<(), i64> {
     let key = fd_path_key((ids >> 32) as u32, ret as i32);
     let _ = FD_PATH.insert(&key, &staged, 0);
     Ok(())
+}
+
+/// The kept path follows a descriptor copy from the source to the destination
+/// descriptor (#341): a write through a descriptor received from `dup2`,
+/// `dup3` or `fcntl(F_DUPFD*)` — the shell redirection hands the file to the
+/// command through such a copy — carries the path the open kept. The entry of
+/// the destination is removed first: the copy replaces whatever the descriptor
+/// numbered `new_fd` held before, and on a source without a kept path the old
+/// entry would be a wrong path for the new target.
+fn copy_fd_path(tgid: u32, old_fd: i32, new_fd: i32) {
+    // `dup2` with the same descriptor is a no-op the kernel accepts without
+    // touching the descriptor table: the entry of the source is the one that
+    // must stay, and removing it first would destroy it.
+    if old_fd == new_fd {
+        return;
+    }
+    let new_key = fd_path_key(tgid, new_fd);
+    let _ = FD_PATH.remove(&new_key);
+    // SAFETY: read-only map borrow; the value is copied before any mutation.
+    let copy = unsafe { FD_PATH.get(&fd_path_key(tgid, old_fd)) }
+        .map(|opened| FdPath {
+            path: opened.path,
+            dirfd: opened.dirfd,
+        });
+    if let Some(copy) = copy {
+        let _ = FD_PATH.insert(&new_key, &copy, 0);
+    }
+}
+
+#[tracepoint(category = "syscalls", name = "sys_enter_dup2")]
+fn sys_enter_dup2(ctx: TracePointContext) -> i32 {
+    // SAFETY: sys_enter_dup2 has oldfd at 16 and newfd at 24.
+    let old_fd: i32 = unsafe { ctx.read_at(16).unwrap_or(-1) };
+    // SAFETY: bounds-checked read from tracepoint context.
+    let new_fd: i32 = unsafe { ctx.read_at(24).unwrap_or(-1) };
+    if old_fd >= 0 && new_fd >= 0 {
+        let tid = bpf_get_current_pid_tgid() as u32;
+        let packed = (old_fd as u64) << 32 | new_fd as u32 as u64;
+        let _ = DUP_STAGE.insert(&tid, &packed, 0);
+    }
+    0
+}
+
+#[tracepoint(category = "syscalls", name = "sys_exit_dup2")]
+fn sys_exit_dup2(ctx: TracePointContext) -> i32 {
+    // SAFETY: sys_exit_* tracepoints have ret at offset 16.
+    let ret: i64 = unsafe { ctx.read_at(16).unwrap_or(-1) };
+    let ids = bpf_get_current_pid_tgid();
+    let tid = ids as u32;
+    // SAFETY: read-only map borrow; the value is copied before any removal.
+    let Some(packed) = (unsafe { DUP_STAGE.get(&tid) }).copied() else {
+        return 0;
+    };
+    let _ = DUP_STAGE.remove(&tid);
+    if ret >= 0 {
+        copy_fd_path((ids >> 32) as u32, (packed >> 32) as i32, packed as u32 as i32);
+    }
+    0
+}
+
+#[tracepoint(category = "syscalls", name = "sys_enter_dup3")]
+fn sys_enter_dup3(ctx: TracePointContext) -> i32 {
+    // SAFETY: sys_enter_dup3 has oldfd at 16 and newfd at 24.
+    let old_fd: i32 = unsafe { ctx.read_at(16).unwrap_or(-1) };
+    // SAFETY: bounds-checked read from tracepoint context.
+    let new_fd: i32 = unsafe { ctx.read_at(24).unwrap_or(-1) };
+    if old_fd >= 0 && new_fd >= 0 {
+        let tid = bpf_get_current_pid_tgid() as u32;
+        let packed = (old_fd as u64) << 32 | new_fd as u32 as u64;
+        let _ = DUP_STAGE.insert(&tid, &packed, 0);
+    }
+    0
+}
+
+#[tracepoint(category = "syscalls", name = "sys_exit_dup3")]
+fn sys_exit_dup3(ctx: TracePointContext) -> i32 {
+    // SAFETY: sys_exit_* tracepoints have ret at offset 16.
+    let ret: i64 = unsafe { ctx.read_at(16).unwrap_or(-1) };
+    let ids = bpf_get_current_pid_tgid();
+    let tid = ids as u32;
+    // SAFETY: read-only map borrow; the value is copied before any removal.
+    let Some(packed) = (unsafe { DUP_STAGE.get(&tid) }).copied() else {
+        return 0;
+    };
+    let _ = DUP_STAGE.remove(&tid);
+    if ret >= 0 {
+        copy_fd_path((ids >> 32) as u32, (packed >> 32) as i32, packed as u32 as i32);
+    }
+    0
+}
+
+// The commands of `fcntl` that copy a descriptor: `F_DUPFD` (0),
+// `F_DUPFD_CLOEXEC` (1030) and `F_DUPFD_RANDOM` (1031).
+const F_DUPFD: i64 = 0;
+const F_DUPFD_CLOEXEC: i64 = 1030;
+const F_DUPFD_RANDOM: i64 = 1031;
+
+#[tracepoint(category = "syscalls", name = "sys_enter_fcntl")]
+fn sys_enter_fcntl(ctx: TracePointContext) -> i32 {
+    // SAFETY: sys_enter_fcntl has fd at 16 and cmd at 24.
+    let fd: i32 = unsafe { ctx.read_at(16).unwrap_or(-1) };
+    // SAFETY: bounds-checked read from tracepoint context.
+    let cmd: i64 = unsafe { ctx.read_at(24).unwrap_or(-1) };
+    if fd >= 0 && (cmd == F_DUPFD || cmd == F_DUPFD_CLOEXEC || cmd == F_DUPFD_RANDOM) {
+        let tid = bpf_get_current_pid_tgid() as u32;
+        // The destination number is the one the call returns; the source is
+        // packed in the high half, the destination placeholder in the low one.
+        let packed = (fd as u64) << 32;
+        let _ = DUP_STAGE.insert(&tid, &packed, 0);
+    }
+    0
+}
+
+#[tracepoint(category = "syscalls", name = "sys_exit_fcntl")]
+fn sys_exit_fcntl(ctx: TracePointContext) -> i32 {
+    // SAFETY: sys_exit_* tracepoints have ret at offset 16.
+    let ret: i64 = unsafe { ctx.read_at(16).unwrap_or(-1) };
+    let ids = bpf_get_current_pid_tgid();
+    let tid = ids as u32;
+    // SAFETY: read-only map borrow; the value is copied before any removal.
+    let Some(packed) = (unsafe { DUP_STAGE.get(&tid) }).copied() else {
+        return 0;
+    };
+    let _ = DUP_STAGE.remove(&tid);
+    if ret >= 0 {
+        copy_fd_path((ids >> 32) as u32, (packed >> 32) as i32, ret as i32);
+    }
+    0
 }
 
 #[tracepoint(category = "syscalls", name = "sys_enter_close")]

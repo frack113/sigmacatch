@@ -48,6 +48,9 @@ const HASH_CACHE_CAP: usize = 4096;
 /// event on kernels where a tracepoint is unavailable.
 const FORK_CACHE_CAP: usize = 16_384;
 
+/// Upper bound for the working-directory cache, like the lineage cache.
+const CWD_CACHE_CAP: usize = 16_384;
+
 /// Embedded internal taxonomy mapping (eBPF/kernel → Sigma fields).
 pub const EBPF_TAXONOMY_JSON: &str = include_str!("../ebpf_taxonomy.json");
 
@@ -65,6 +68,11 @@ pub struct EventBuilder {
     hostname: String,
     parents: HashMap<u32, ParentInfo>,
     fork_parents: HashMap<u32, u32>,
+    /// Working directory of a process, read while it was alive (a fork or an
+    /// exec event). A write whose kept path is relative resolves against it
+    /// once the writing process has exited and `/proc/<pid>/cwd` is gone
+    /// (#341).
+    cwds: HashMap<u32, String>,
     users: HashMap<u32, String>,
     hashes: HashMap<String, (SystemTime, String)>,
     hash_order: VecDeque<String>,
@@ -88,6 +96,7 @@ impl EventBuilder {
             hostname,
             parents: HashMap::new(),
             fork_parents: HashMap::new(),
+            cwds: HashMap::new(),
             users: HashMap::new(),
             hashes: HashMap::new(),
             hash_order: VecDeque::new(),
@@ -184,6 +193,10 @@ impl EventBuilder {
             ev.image_str().to_string()
         };
         let cmdline = full_cmdline(ev);
+        // Keep the working directory while the process is alive: a write
+        // whose kept path is relative resolves against it once the process
+        // has exited and `/proc/<pid>/cwd` is gone (#341).
+        self.remember_cwd(ev.pid);
         let user = self.user_name(ev.uid);
         let ppid = read_ppid(ev.pid).or_else(|| self.fork_parents.get(&ev.pid).copied());
         self.fork_parents.remove(&ev.pid);
@@ -286,6 +299,9 @@ impl EventBuilder {
         // Threads are recorded by sched_process_fork but never appear in
         // `parents`; remove their lineage entry before the group-leader check.
         self.fork_parents.remove(&ev.tid);
+        // The working directory of the task is no longer readable once it is
+        // gone; its cache entry goes with it.
+        self.cwds.remove(&ev.tid);
         if ev.tid != ev.pid {
             return None;
         }
@@ -310,6 +326,36 @@ impl EventBuilder {
             self.fork_parents.remove(&victim);
         }
         self.fork_parents.insert(ev.child_pid, ev.parent_tgid);
+        // The child inherits the working directory of the parent, which is
+        // alive while the fork is processed; keep it under both ids, so a
+        // write whose kept path is relative resolves once the writer has
+        // exited (#341).
+        if let Some(cwd) = process_cwd(ev.parent_tgid) {
+            self.remember_cwd_of(ev.child_pid, &cwd);
+            self.remember_cwd_of(ev.parent_tgid, &cwd);
+        }
+    }
+
+    /// Keep the working directory of a process that is still alive, for the
+    /// writes whose kept path is relative (#341). The cache is bounded like
+    /// the lineage cache; the entry of a process that exits is removed by
+    /// [`EventBuilder::exit_event`].
+    fn remember_cwd(&mut self, pid: u32) {
+        if let Some(cwd) = process_cwd(pid) {
+            self.remember_cwd_of(pid, &cwd);
+        }
+    }
+
+    /// Keep a known working directory under a process id, bounded like the
+    /// lineage cache.
+    fn remember_cwd_of(&mut self, pid: u32, cwd: &str) {
+        if self.cwds.len() >= CWD_CACHE_CAP
+            && !self.cwds.contains_key(&pid)
+            && let Some(victim) = self.cwds.keys().next().copied()
+        {
+            self.cwds.remove(&victim);
+        }
+        self.cwds.insert(pid, cwd.to_string());
     }
 
     /// Build a network_connection (EID 3) event.
@@ -630,7 +676,13 @@ impl EventBuilder {
     /// file. Writes to sockets, pipes and terminals are not file changes and
     /// are discarded.
     pub fn file_change_event(&mut self, ev: &FileChangeEvent) -> Option<Event> {
-        let target = write_target(ev.pid, ev.fd, ev.dirfd, ev.path_str())?;
+        let target = write_target(
+            ev.pid,
+            ev.fd,
+            ev.dirfd,
+            ev.path_str(),
+            self.cwds.get(&ev.pid).map(String::as_str),
+        )?;
         let now = OffsetDateTime::now_utc();
         let (guid, image) = match self.parents.get(&ev.pid) {
             Some(info) => (info.guid.clone(), info.image.clone()),
@@ -1137,6 +1189,19 @@ fn socket_inode(pid: u32, fd: i32) -> Option<u64> {
 }
 
 fn resolve_target_path(pid: u32, dirfd: i32, raw: &str) -> String {
+    resolve_target_path_with_cwd(pid, dirfd, raw, None)
+}
+
+/// Resolve a kept path against the directory of the open, then — when that
+/// directory can no longer be read — against the working directory the
+/// builder kept from the live process (`cached_cwd`, #341). A path that stays
+/// relative has no base left and is returned as given.
+fn resolve_target_path_with_cwd(
+    pid: u32,
+    dirfd: i32,
+    raw: &str,
+    cached_cwd: Option<&str>,
+) -> String {
     if raw.starts_with('/') || raw.is_empty() {
         return raw.to_string();
     }
@@ -1145,11 +1210,13 @@ fn resolve_target_path(pid: u32, dirfd: i32, raw: &str) -> String {
     } else {
         fs::read_link(format!("/proc/{pid}/cwd"))
     }
+    .ok()
     .map(|p| p.to_string_lossy().into_owned())
-    .unwrap_or_default();
-    match base.as_str() {
-        "" => raw.to_string(),
-        b => format!("{b}/{raw}"),
+    .filter(|base| !base.is_empty())
+    .or_else(|| cached_cwd.map(str::to_string));
+    match base {
+        Some(base) => format!("{base}/{raw}"),
+        None => raw.to_string(),
     }
 }
 
@@ -1506,6 +1573,15 @@ fn fd_target(pid: u32, fd: i32) -> FdTarget {
     FdTarget::File(path.to_string_lossy().into_owned())
 }
 
+/// The working directory of a process, `None` when the process is gone or the
+/// link cannot be read.
+fn process_cwd(pid: u32) -> Option<String> {
+    fs::read_link(format!("/proc/{pid}/cwd"))
+        .ok()
+        .map(|p| p.to_string_lossy().into_owned())
+        .filter(|cwd| !cwd.is_empty())
+}
+
 /// The file a write went to, when it is a regular file; `None` for any other
 /// target and when the target cannot be established.
 ///
@@ -1516,9 +1592,19 @@ fn fd_target(pid: u32, fd: i32) -> FdTarget {
 /// fallback for a write followed by a close at once, which leaves no link in
 /// `/proc`, and for a process that has exited: nothing can then be asked
 /// about the descriptor, so the path must resolve to an existing regular
-/// file. A relative path whose directory can no longer be read is dropped
-/// rather than resolved against another directory.
-fn write_target(pid: u32, fd: i32, dirfd: i32, kept_path: &str) -> Option<String> {
+/// file. A relative path resolves against the directory of the open while it
+/// can be read, then against the working directory the builder kept from the
+/// live process (`cached_cwd`, #341 — a shell redirection writes through a
+/// `dup2` copy and the command is gone by the time the event is read); a
+/// path that stays relative is dropped rather than resolved against another
+/// directory.
+fn write_target(
+    pid: u32,
+    fd: i32,
+    dirfd: i32,
+    kept_path: &str,
+    cached_cwd: Option<&str>,
+) -> Option<String> {
     match fd_target(pid, fd) {
         FdTarget::File(path) => return Some(path),
         FdTarget::Other => return None,
@@ -1527,7 +1613,7 @@ fn write_target(pid: u32, fd: i32, dirfd: i32, kept_path: &str) -> Option<String
     if kept_path.is_empty() {
         return None;
     }
-    let path = resolve_target_path(pid, dirfd, kept_path);
+    let path = resolve_target_path_with_cwd(pid, dirfd, kept_path, cached_cwd);
     if !path.starts_with('/') || !fs::metadata(&path).is_ok_and(|m| m.is_file()) {
         return None;
     }

@@ -115,6 +115,14 @@ const ATTACHMENTS: &[(&str, &str, &str, bool)] = &[
     // The close forgets the path a write or a truncation reads back (#288, #289).
     ("sys_enter_close", "syscalls", "sys_enter_close", false),
     ("sys_exit_close", "syscalls", "sys_exit_close", false),
+    // A descriptor copy carries the kept path to the destination descriptor:
+    // a shell redirection hands the file to the command through dup2 (#341).
+    ("sys_enter_dup2", "syscalls", "sys_enter_dup2", false),
+    ("sys_exit_dup2", "syscalls", "sys_exit_dup2", false),
+    ("sys_enter_dup3", "syscalls", "sys_enter_dup3", false),
+    ("sys_exit_dup3", "syscalls", "sys_exit_dup3", false),
+    ("sys_enter_fcntl", "syscalls", "sys_enter_fcntl", false),
+    ("sys_exit_fcntl", "syscalls", "sys_exit_fcntl", false),
     ("sys_enter_unlink", "syscalls", "sys_enter_unlink", false),
     ("sys_exit_unlink", "syscalls", "sys_exit_unlink", false),
     (

@@ -6,7 +6,7 @@ use crate::ebpf_common::PATH_LEN;
 use crate::ebpf_common::{
     ARG0_LEN, ARG1_LEN, ARG2_LEN, AT_FDCWD, DnsEvent, DnsResponseEvent, EVENT_DNS,
     EVENT_DNS_RESPONSE, EVENT_EXEC, EVENT_FILE_CHANGE, EVENT_FILE_TRUNCATE, EVENT_FORK, EVENT_NET,
-    ExecEvent, ExitEvent, FileChangeEvent, FileTruncateEvent, IMAGE_LEN, NetEvent,
+    ExecEvent, ExitEvent, FileChangeEvent, FileTruncateEvent, ForkEvent, IMAGE_LEN, NetEvent,
     TRUNCATE_FTRUNCATE, TRUNCATE_TRUNCATE,
 };
 use std::net::{TcpListener, TcpStream, UdpSocket};
@@ -404,6 +404,76 @@ fn relative_kept_path_resolves_against_its_directory_descriptor() {
         b.file_change_event(&sample_write(CLOSED_FD, directory.as_raw_fd(), "missing"))
             .is_none()
     );
+}
+
+#[test]
+fn write_through_a_descriptor_received_from_dup2_is_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("target");
+    let file = fs::File::create(&path).unwrap();
+    let mut b = EventBuilder::new();
+
+    // The shape of a shell redirection: the file is opened on one descriptor,
+    // the descriptor is copied and the first one closed at once. The write
+    // goes through the copy — the probe kept the path for it, and the link of
+    // the copy in /proc names the file while the process holds it.
+    let copy = file.try_clone().unwrap();
+    drop(file);
+    let event = b
+        .file_change_event(&sample_write(copy.as_raw_fd(), AT_FDCWD, "target"))
+        .expect("write through a copied descriptor must be emitted");
+    assert_eq!(
+        event.event_json["Event"]["EventData"]["TargetFilename"],
+        path.to_string_lossy().as_ref()
+    );
+}
+
+#[test]
+fn write_through_a_copied_descriptor_resolves_against_the_remembered_cwd() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::File::create(dir.path().join("target")).unwrap();
+    let mut b = EventBuilder::new();
+
+    // The test process forks the writer: the builder keeps the working
+    // directory of the live parent, which the child inherits.
+    b.fork_event(&ForkEvent {
+        kind: EVENT_FORK,
+        parent_tgid: std::process::id(),
+        child_pid: FAKE_PID,
+        _pad0: 0,
+    });
+
+    // The writer is gone and its descriptor closed when the event is read —
+    // a shell command exits at once. The kept path is relative, as the
+    // redirection gives it; it resolves against the remembered working
+    // directory, not against another one.
+    let kept = "Cargo.toml";
+    let mut ev = FileChangeEvent {
+        kind: EVENT_FILE_CHANGE,
+        pid: FAKE_PID,
+        uid: 0,
+        gid: 0,
+        syscall: WRITE_WRITE,
+        fd: CLOSED_FD,
+        dirfd: AT_FDCWD,
+        _pad0: 0,
+        bytes_written: 1,
+        path: [0; PATH_LEN],
+        comm: [0; 16],
+    };
+    ev.path[..kept.len()].copy_from_slice(kept.as_bytes());
+    let event = b
+        .file_change_event(&ev)
+        .expect("relative kept path must resolve against the remembered cwd");
+    assert_eq!(
+        target_filename(Some(event)).as_deref(),
+        Some(fs::canonicalize(kept).unwrap().to_string_lossy().as_ref())
+    );
+
+    // Without the remembered directory the relative path has no base left and
+    // the event is not written with a guessed name.
+    let mut b = EventBuilder::new();
+    assert!(b.file_change_event(&ev).is_none());
 }
 
 #[test]

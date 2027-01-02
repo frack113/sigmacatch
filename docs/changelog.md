@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- eBPF: a write made through a descriptor received from `dup2`, `dup3` or `fcntl(F_DUPFD*)` — the shape a shell redirection hands the file to a command (`echo x > file`, `dd of=file`, `exec 3>file; echo x >&3`) — is reported as a file-change event with the file's path. The probe kept the open path under the descriptor `open` returned; the shell copied it to the standard output and closed the original, so the write went through a descriptor with no kept path and no `/proc` link left when the event was read. The kept path now follows the copy at the exit of `dup2`/`dup3`/`fcntl(F_DUPFD*)`, and the event renderer resolves a relative kept path against the working directory it kept from the live process when the writer has already exited. (#341)
+
 ## [0.13.0] - 2027-01-01
 
 ### Added
