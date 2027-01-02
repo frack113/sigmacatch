@@ -867,20 +867,22 @@ impl LocalRemotes {
 
     /// Start a run on a clone of the upstream at `repo_path`, as the runner
     /// does: clone or pull, then the working branch. `fork_url` is the push
-    /// target.
+    /// target. `shallow_clone` picks the depth=1 clone the default config
+    /// uses.
     fn start(
         &self,
         repo_path: &Path,
         branch: &str,
         contrib: bool,
+        shallow_clone: bool,
     ) -> std::result::Result<SigmaRepo, Box<dyn std::error::Error>> {
         let mut repo = SigmaRepo::new();
         repo.set_repo_path(repo_path.to_path_buf());
         repo.set_info_user("testuser", "test@example.com");
         repo.set_fork_url(self.fork_url());
         repo.set_git_operations(false, contrib);
-        // Full clone, no retry delay: everything here is local.
-        repo.set_clone_optimizations(false, false, 5, 5, 0);
+        // No retry delay: everything here is local.
+        repo.set_clone_optimizations(shallow_clone, false, 5, 5, 0);
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -901,7 +903,7 @@ fn test_a_stop_during_an_upload_pushes_what_was_committed() {
     let remotes = LocalRemotes::new(&tmp);
     let repo_path = tmp.path().join("sigma");
     let branch = "sigmacatch/20260102";
-    let repo = remotes.start(&repo_path, branch, true).unwrap();
+    let repo = remotes.start(&repo_path, branch, true, false).unwrap();
     let fork_ref = || {
         git_in(
             &remotes.fork,
@@ -941,6 +943,59 @@ fn test_a_stop_during_an_upload_pushes_what_was_committed() {
     assert!(outcome.uncommitted.is_empty());
     assert_eq!(fork_ref(), repo.working_branch_oid().unwrap().to_string());
     assert_eq!(git_in(&repo_path, &["status", "--porcelain"]), "");
+}
+
+/// The default config clones shallow, and the unshallow fetch before the
+/// first push must target the upstream's default branch — the branch the
+/// clone cut from — never the working branch under HEAD, which lives on the
+/// fork only. The old refspec failed the first push of every run with
+/// `remote has no ref matching fetch source` and rolled the commits back.
+#[test]
+fn test_a_shallow_clone_pushes_after_unshallowing_the_default_branch() {
+    let tmp = tempfile::tempdir().unwrap();
+    let remotes = LocalRemotes::new(&tmp);
+    // Three upstream commits: the shallow clone holds only the tip, so the
+    // unshallow fetch has real history to deepen.
+    std::fs::write(remotes.seed.join("rules/b.yml"), "title: b\n").unwrap();
+    remotes.push_to_upstream("b");
+    std::fs::write(remotes.seed.join("rules/c.yml"), "title: c\n").unwrap();
+    remotes.push_to_upstream("c");
+
+    let repo_path = tmp.path().join("sigma");
+    let branch = "sigmacatch/20260102";
+    let repo = remotes.start(&repo_path, branch, true, true).unwrap();
+    let git_dir = repo_path.join(".git");
+    assert!(
+        git_dir.join("shallow").exists(),
+        "the default-config clone is shallow"
+    );
+
+    std::fs::write(repo_path.join("r.txt"), "r\n").unwrap();
+    let outcome = repo
+        .upload_rule_batches(vec![(Uuid::new_v4(), vec!["r.txt".to_string()])], &|| true)
+        .unwrap();
+
+    assert!(outcome.pushed, "the first push goes through: {outcome:?}");
+    assert!(outcome.uncommitted.is_empty());
+    assert!(
+        !git_dir.join("shallow").exists(),
+        "the unshallow fetch lifted the shallow boundary"
+    );
+    // Full history: the three upstream commits plus the regression commit.
+    assert_eq!(
+        git_in(&repo_path, &["rev-list", "--count", branch]).trim(),
+        "4"
+    );
+    let tip = repo.working_branch_oid().unwrap();
+    assert_eq!(
+        git_in(
+            &remotes.fork,
+            &["rev-parse", &format!("refs/heads/{branch}")]
+        )
+        .trim(),
+        tip.to_string(),
+        "the fork holds the pushed history"
+    );
 }
 
 /// A commit, child of `parent`, whose tree holds exactly the regression
@@ -1065,7 +1120,7 @@ fn test_next_day_start_keeps_the_local_commits_on_a_clone() {
     let repo_path = tmp.path().join("sigma");
     let start = || {
         remotes
-            .start(&repo_path, "sigmacatch/local", false)
+            .start(&repo_path, "sigmacatch/local", false, false)
             .unwrap()
     };
 
