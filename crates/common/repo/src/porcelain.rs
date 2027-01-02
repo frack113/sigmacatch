@@ -13,7 +13,7 @@ use crate::plumbing::{
     checkout_main_branch, commit_tree, discover_and_fetch, fast_forward_local_branch,
     fetch_options_for_branches, fetch_options_for_shallow_clone, fetch_options_for_unshallow,
     fetch_remote, init_repo, open_odb, patch_tree, read_remote_url_from_config, resolve_head,
-    set_head_after_fetch, setup_sparse_checkout, symbolic_ref_target, write_index_for_tree,
+    set_head_after_fetch, setup_sparse_checkout, write_index_for_tree,
 };
 use crate::transport::https_to_ssh_url;
 
@@ -24,13 +24,6 @@ fn fmt_dur(d: std::time::Duration) -> String {
     } else {
         format!("{} ms", d.as_millis())
     }
-}
-
-/// Branch name (e.g. `master`) that HEAD currently points at, when HEAD is on
-/// a symbolic ref. Returns `None` for a detached HEAD.
-fn current_branch_name(git_dir: &Path) -> Result<Option<String>> {
-    Ok(symbolic_ref_target(git_dir, "HEAD")?
-        .and_then(|target| target.strip_prefix("refs/heads/").map(String::from)))
 }
 
 /// Clone a repository over SSH (full history).
@@ -146,15 +139,24 @@ pub(crate) fn git_clone_shallow(
 /// Unshallow a shallow repository over SSH (fetch full history).
 /// Used before push when repo was cloned with shallow_clone=true.
 ///
-/// `timeout` bounds the fetch phase (`git.fetch_timeout_secs`).
+/// The fetch targets the upstream's default branch — the branch the shallow
+/// clone cut its history from — never the branch under HEAD: the working
+/// branch lives on the fork or nowhere, and a fetch whose refspec names a
+/// branch the remote does not have fails as a whole.
+///
+/// `timeout` bounds the fetch phase (`git.fetch_timeout_secs`); ref discovery
+/// has no deadline (grit-lib 0.5.x `list_refs` takes no cancel token).
 pub(crate) fn git_unshallow(git_dir: &Path, timeout: Duration) -> Result<()> {
     let remote_url = read_remote_url_from_config(git_dir, "origin")?;
     let ssh_url = https_to_ssh_url(&remote_url).unwrap_or(remote_url);
-    let branch = current_branch_name(git_dir)?
-        .ok_or_else(|| RepoError::State("Cannot unshallow — HEAD is detached".to_string()))?;
-    let opts = fetch_options_for_unshallow(&[branch.as_str()]);
 
-    fetch_remote(git_dir, &ssh_url, &opts, timeout)?;
+    let (_, default_branch) = discover_and_fetch(
+        git_dir,
+        &ssh_url,
+        |branch| fetch_options_for_unshallow(&[branch]),
+        timeout,
+    )?;
+    info!("Unshallowed the full history of '{default_branch}'");
     crate::plumbing::pack_loose_objects(git_dir)?;
 
     let work_tree = git_dir
@@ -304,20 +306,6 @@ mod tests {
         std::fs::write(git_dir.join("HEAD"), b"ref: refs/heads/main\n").unwrap();
 
         (git_dir, tmp.to_path_buf(), commit_oid.to_string())
-    }
-
-    #[test]
-    fn current_branch_name_symbolic_and_detached() {
-        let tmp = tempfile::tempdir().unwrap();
-        let (git_dir, _, oid) = setup_repo(tmp.path());
-
-        assert_eq!(
-            current_branch_name(&git_dir).unwrap().as_deref(),
-            Some("main")
-        );
-
-        std::fs::write(git_dir.join("HEAD"), format!("{oid}\n")).unwrap();
-        assert_eq!(current_branch_name(&git_dir).unwrap(), None);
     }
 
     #[test]
